@@ -1503,7 +1503,7 @@ enum ClaudeSessionStore {
   }
 
   /// A summed cost estimate. `approximate` is set when at least one assistant message carried
-  /// real token usage but a model `Pricing` couldn't price (a family not in the table) — its
+  /// real token usage but a model `Pricing` couldn't price (a model not in its table) — its
   /// tokens are omitted, so the dollar total is a floor (but `tokens` still counts them).
   /// Synthetic records (`<synthetic>`, zero tokens) never trip this.
   struct CostEstimate {

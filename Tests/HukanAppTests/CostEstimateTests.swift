@@ -55,3 +55,56 @@ final class CostEstimateTests: XCTestCase {
     XCTAssertEqual(estimate.tokens.output, 200)
   }
 }
+
+/// Prices differ between point releases now, and so does the cache-hit multiplier — a family
+/// match priced Opus 5.5 as Opus 4.8 and its cache reads at twice the rate.
+final class PricingTests: XCTestCase {
+  private let million = 1_000_000
+
+  private func cost(_ model: String, _ usage: [String: Any]) -> Double? {
+    Pricing.cost(model: model, usage: usage)
+  }
+
+  func testPointReleasesHaveTheirOwnRates() {
+    let usage: [String: Any] = ["input_tokens": million, "output_tokens": million]
+    XCTAssertEqual(cost("claude-opus-5-5", usage) ?? 0, 24, accuracy: 1e-9)
+    XCTAssertEqual(cost("claude-opus-5", usage) ?? 0, 30, accuracy: 1e-9)
+    XCTAssertEqual(cost("claude-fable-5-2", usage) ?? 0, 48, accuracy: 1e-9)
+    XCTAssertEqual(cost("claude-sonnet-5-5", usage) ?? 0, 12, accuracy: 1e-9)
+    XCTAssertEqual(cost("claude-sonnet-4-6", usage) ?? 0, 18, accuracy: 1e-9)
+  }
+
+  func testCacheHitsUseEachModelsMultiplier() {
+    let usage: [String: Any] = ["cache_read_input_tokens": million]
+    XCTAssertEqual(cost("claude-opus-5-5", usage) ?? 0, 0.20, accuracy: 1e-9)
+    XCTAssertEqual(cost("claude-fable-5-1", usage) ?? 0, 0.25, accuracy: 1e-9)
+    XCTAssertEqual(cost("claude-opus-4-8", usage) ?? 0, 0.50, accuracy: 1e-9)
+  }
+
+  func testCacheWritesSplitByTTL() {
+    let usage: [String: Any] = [
+      "cache_creation": [
+        "ephemeral_5m_input_tokens": million, "ephemeral_1h_input_tokens": million,
+      ]
+    ]
+    XCTAssertEqual(cost("claude-opus-5-5", usage) ?? 0, 5 + 8, accuracy: 1e-9)
+  }
+
+  func testHaikuPricesALongPromptHigher() {
+    let short: [String: Any] = ["input_tokens": 50_000, "output_tokens": million]
+    XCTAssertEqual(cost("claude-haiku-5-5", short) ?? 0, 0.005 + 0.5, accuracy: 1e-9)
+    // Cache reads count toward the prompt's length and are charged at the higher rate too.
+    let long: [String: Any] = [
+      "input_tokens": 1_000, "cache_read_input_tokens": 100_000, "output_tokens": million,
+    ]
+    XCTAssertEqual(
+      cost("claude-haiku-5-5", long) ?? 0, 0.0005 + 0.005 + 2.5, accuracy: 1e-9)
+  }
+
+  func testIdsWithSuffixesResolveAndUnknownOnesDoNot() {
+    XCTAssertNotNil(Pricing.rate(forModel: "claude-opus-5-5[1m]"))
+    XCTAssertNotNil(Pricing.rate(forModel: "claude-haiku-4-5-20251001"))
+    XCTAssertNil(Pricing.rate(forModel: "claude-opus-6"))
+    XCTAssertNil(Pricing.rate(forModel: "<synthetic>"))
+  }
+}
