@@ -33,7 +33,8 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
   still opens as a repository of its own, the degenerate case.
 - **Repository identity is `git rev-parse --git-common-dir`'s parent.** Worktrees are
   enumerated from git, never opened or closed individually. A worktree leaving does not take
-  its sessions: they move to the main checkout and keep the branch, struck through.
+  its sessions: they move to the main checkout and keep the branch, struck through. A
+  repository is open in one window at most; opening it elsewhere brings that window forward.
 - **Open Recent and the session notes are hukan's two stores outside a window.** Open Recent is
   a list of repository paths, not a dimmed row on the rail, since a closed repository has nothing
   to say. The notes are what a row says that nothing else records — tags, archive, order — one

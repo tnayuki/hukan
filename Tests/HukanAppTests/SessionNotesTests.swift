@@ -11,7 +11,7 @@ final class SessionNotesTests: XCTestCase {
   /// Set `notes` outright, as a caller that had seen nothing before would.
   private func put(_ notes: [UUID: SessionNote], _ repository: String, in store: SessionNotesStore)
   {
-    store.update(notes.mapValues { (SessionNote(), $0) }, inRepository: repository)
+    store.update(notes, inRepository: repository)
   }
 
   override func setUpWithError() throws {
@@ -263,36 +263,6 @@ final class SessionNotesTests: XCTestCase {
     XCTAssertEqual(reread.note(for: id, inRepository: "/code/team-tools")?.tags, ["B: 1"])
   }
 
-  /// The same repository open in two windows: each holds its own sessions, and a save from one
-  /// must not put back what the other just changed.
-  func testTwoWindowsOnOneRepositoryEachWriteOnlyWhatTheyChanged() {
-    let store = SessionNotesStore(directory: directory)
-    let id = UUID()
-    put(
-      [id: SessionNote(instructedAt: Date(timeIntervalSinceReferenceDate: 1))], "/repo/main",
-      in: store)
-    func window() -> (Workspace, AgentSession) {
-      let (workspace, main) = workspace(store: store)
-      let session = AgentSession(id: id, worktreeID: main.id, isDetached: true)
-      workspace.applyNote(to: session, inRepository: "/repo/main", fallback: .distantPast)
-      workspace.sessions = [session]
-      workspace.saveNotes()
-      return (workspace, session)
-    }
-    let (first, inFirst) = window()
-    let (second, inSecond) = window()
-
-    inFirst.setTags(["PR: #1"])
-    first.saveNotes()
-    XCTAssertTrue(second.setArchived(true, for: [inSecond]))
-    second.saveNotes()
-
-    let note = SessionNotesStore(directory: directory).note(for: id, inRepository: "/repo/main")
-    XCTAssertEqual(
-      note?.tags, ["PR: #1"], "the second window's stale copy of the tags is not written")
-    XCTAssertEqual(note?.archived, true)
-  }
-
   /// A model picked for a session that has not run yet in this launch is still worth keeping.
   func testAPickedModelIsKeptBeforeTheEngineReportsOne() {
     let (workspace, main) = workspace(store: SessionNotesStore(directory: directory))
@@ -302,28 +272,5 @@ final class SessionNotesTests: XCTestCase {
     workspace.saveNotes()
     XCTAssertNil(session.reportedModel)
     XCTAssertEqual(rediscover(session.id).1.model, "opus")
-  }
-
-  /// A repository moved to another window brings what was last saved for its sessions, so the
-  /// window it lands in does not write every field it holds as an edit of its own.
-  func testAMovedRepositoryCarriesWhatWasLastSaved() throws {
-    let store = SessionNotesStore(directory: directory)
-    let id = UUID()
-    put([id: SessionNote(tags: ["OLD: 1"])], "/repo/main", in: store)
-    let (source, main) = workspace(store: store)
-    let session = AgentSession(id: id, worktreeID: main.id, isDetached: true)
-    source.applyNote(to: session, inRepository: "/repo/main", fallback: .distantPast)
-    source.sessions = [session]
-    source.saveNotes()
-    // Another window changes the tags behind this one's back.
-    put([id: SessionNote(tags: ["NEW: 1"])], "/repo/main", in: store)
-
-    let destination = Workspace()
-    destination.notes = store
-    XCTAssertTrue(destination.adoptRepository(try XCTUnwrap(source.detachRepository("/repo/main"))))
-    destination.saveNotes()
-    XCTAssertEqual(
-      SessionNotesStore(directory: directory).note(for: id, inRepository: "/repo/main")?.tags,
-      ["NEW: 1"])
   }
 }

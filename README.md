@@ -123,10 +123,11 @@ session inside it is working or waiting on you. Groups belong to the window and 
 it, and a repository closed out of one goes back into it when it is opened again here. Dragging a
 repository's heading onto another window's rail moves it there whole and still running — its
 agents mid-turn, its terminals, its tabs with their pages and unsaved edits — which is how several
-windows become one. A repository that window already has open is not offered the drop. The open panel
-takes several at once, and *Open Recent* offers the ones this app has had open and this window has
-not — in the File menu, on the rail's right-click, and beside the empty window's button. An entry
-that is no longer a directory drops itself.
+windows become one. A repository is open in one window at a time: opening it from another —
+the open panel, *Open Recent*, a Finder drop, the command line — brings forward the window that
+has it. The open panel takes several at once, and *Open Recent* offers the ones this app has had
+open and this window has not — in the File menu, on the rail's right-click, and beside the empty
+window's button. An entry that is no longer a directory drops itself.
 
 **Change review.** Branch and diffstat against `HEAD` in the toolbar, the changed files in the
 panel's ± scope, the changed lines in the open file's gutter. A file git has never seen counts as

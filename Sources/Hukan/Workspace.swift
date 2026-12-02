@@ -27,9 +27,6 @@ final class Workspace {
   var notes = SessionNotesStore.shared
   /// A save is queued for the end of this turn of the run loop (see `notesChanged`).
   var notesSavePending = false
-  /// Each live session's note as this workspace last read or wrote it — what a save diffs
-  /// against, so it writes only what changed here (see `SessionNote.applying`).
-  var savedNotes: [UUID: SessionNote] = [:]
   /// Whether Claude Code still has a conversation, which is what lets a note go. A property so a
   /// test's made-up sessions can say yes.
   var transcriptExists: (UUID) -> Bool = ClaudeSessionStore.transcriptExists
@@ -745,9 +742,6 @@ final class Workspace {
     let sessions: [AgentSession]
     let terminals: [TerminalSession]
     let archivedSessionIDs: Set<UUID>
-    /// The sessions' note baselines (`Workspace.savedNotes`), so the adopting window diffs
-    /// against what was last saved rather than writing every field as its own edit.
-    let savedNotes: [UUID: SessionNote]
     let collapsedRepositories: Set<String>
     let expandedArchives: Set<String>
   }
@@ -762,14 +756,12 @@ final class Workspace {
       repository: repository, sessions: movingSessions,
       terminals: terminals.filter { sessionIDs.contains($0.deskID) },
       archivedSessionIDs: archivedSessionIDs.intersection(sessionIDs),
-      savedNotes: savedNotes.filter { sessionIDs.contains($0.key) },
       collapsedRepositories: collapsedRepositories.intersection([id]),
       expandedArchives: expandedArchives.intersection([id]))
     repositories.removeAll { $0.id == id }
     sessions.removeAll { worktreeIDs.contains($0.worktreeID) }
     terminals.removeAll { sessionIDs.contains($0.deskID) }
     archivedSessionIDs.subtract(sessionIDs)
-    for sessionID in sessionIDs { savedNotes[sessionID] = nil }
     collapsedRepositories.remove(id)
     expandedArchives.remove(id)
     for i in groups.indices { groups[i].repositoryIDs.removeAll { $0 == id } }
@@ -789,8 +781,6 @@ final class Workspace {
   func adoptRepository(_ detached: DetachedRepository) -> Bool {
     guard !repositories.contains(where: { $0.id == detached.repository.id }) else { return false }
     repositories.append(detached.repository)
-    // Before the sessions land, since landing them saves.
-    savedNotes.merge(detached.savedNotes) { _, moved in moved }
     sessions.append(contentsOf: detached.sessions)
     terminals.append(contentsOf: detached.terminals)
     archivedSessionIDs.formUnion(detached.archivedSessionIDs)
@@ -813,11 +803,17 @@ final class Workspace {
     // Closing is what usually puts a repository in Open Recent, and it goes to the head of that
     // list: the one you just closed is the one you are likeliest to want back.
     RecentRepositories.shared.note(repositoryID)
+    dropRepository(repo)
+  }
+
+  /// Take a repository out of the window, stopping what runs in it — closing without the note in
+  /// Open Recent, for a repository that is not being closed so much as found open elsewhere.
+  func dropRepository(_ repo: Repository) {
     // Before the sessions go: a change still waiting for the coalesced save would find none.
     saveNotes()
     dropWorktrees(repo.worktrees)
-    repositories.removeAll { $0.id == repositoryID }
-    railOrder.removeAll { $0 == "r:" + repositoryID }
+    repositories.removeAll { $0.id == repo.id }
+    railOrder.removeAll { $0 == "r:" + repo.id }
   }
 
   /// Move a repository in the rail's order, landing it before `otherID` — or last, when that is
@@ -931,7 +927,6 @@ final class Workspace {
       // next discovery, and it should come back as it was.
       if ClaudeSessionStore.delete(id: session.id, worktree: home), let repository {
         self?.notes.remove(session.id, inRepository: repository)
-        self?.savedNotes[session.id] = nil
       }
       self?.closingSessions.removeAll { $0 === session }
     }
@@ -1676,17 +1671,12 @@ extension Workspace {
   /// of a repository this window does not hold is not this window's to speak for.
   func saveNotes() {
     notesSavePending = false
-    var byRepository: [String: [UUID: (from: SessionNote, to: SessionNote)]] = [:]
+    var byRepository: [String: [UUID: SessionNote]] = [:]
     for session in sessions {
       guard let repository = worktree(id: session.worktreeID)?.repositoryID else { continue }
-      let old = savedNotes[session.id] ?? SessionNote()
-      let new = note(for: session)
-      if new != old { byRepository[repository, default: [:]][session.id] = (old, new) }
+      byRepository[repository, default: [:]][session.id] = note(for: session)
     }
-    for (repository, changes) in byRepository
-    where notes.update(changes, inRepository: repository) {
-      for (id, change) in changes { savedNotes[id] = change.to }
-    }
+    for (repository, notes) in byRepository { self.notes.update(notes, inRepository: repository) }
   }
 
   /// What `session` would be written down as.
@@ -1717,9 +1707,6 @@ extension Workspace {
   /// rows on every restart.
   func applyNote(to session: AgentSession, inRepository repository: String?, fallback: Date) {
     let note = repository.flatMap { notes.note(for: session.id, inRepository: $0) } ?? SessionNote()
-    // What the file says is what a save diffs against — so the mtime seed below, which it does
-    // not say, is written down the first time this session is saved.
-    savedNotes[session.id] = note
     if let mode = note.permissionMode.flatMap(PermissionMode.init(rawValue:)) {
       session.permissionMode = mode
     }

@@ -34,21 +34,6 @@ struct SessionNote: Codable, Equatable {
       permissionMode: permissionMode ?? other.permissionMode, effort: effort ?? other.effort,
       model: model ?? other.model)
   }
-
-  /// This note with whatever changed between `old` and `new` applied, field by field, and the
-  /// rest left as it is — so two windows holding the same repository each write only what they
-  /// changed, rather than the later one's stale copy of the other's edit.
-  func applying(from old: SessionNote, to new: SessionNote) -> SessionNote {
-    var result = self
-    if new.tags != old.tags { result.tags = new.tags }
-    if new.archived != old.archived { result.archived = new.archived }
-    if new.instructedAt != old.instructedAt { result.instructedAt = new.instructedAt }
-    if new.origin != old.origin { result.origin = new.origin }
-    if new.permissionMode != old.permissionMode { result.permissionMode = new.permissionMode }
-    if new.effort != old.effort { result.effort = new.effort }
-    if new.model != old.model { result.model = new.model }
-    return result
-  }
 }
 
 /// The session notes, one file per repository.
@@ -167,20 +152,14 @@ final class SessionNotesStore {
     return merged
   }
 
-  /// Apply what changed in each session of `repository` — `from` is the note as this caller last
-  /// saw it, `to` as it is now — to what the file says; a note left empty drops the entry.
-  /// Sessions not named are left alone, since they may be live in no window right now. Says
-  /// whether it reached the disk.
-  @discardableResult
-  func update(
-    _ changes: [UUID: (from: SessionNote, to: SessionNote)], inRepository repository: String
-  ) -> Bool {
+  /// Replace the notes of the sessions in `notes`, all of `repository`; an empty note drops the
+  /// entry. Sessions not named are left alone — they may be live in no window right now. One
+  /// window holds a repository at a time (`WorkspaceWindowController.holding`), so what it says
+  /// about its live sessions is the whole truth about them.
+  func update(_ notes: [UUID: SessionNote], inRepository repository: String) {
     var stored = load(repository)
-    for (id, change) in changes {
-      let note = (stored[id] ?? SessionNote()).applying(from: change.from, to: change.to)
-      stored[id] = note.isEmpty ? nil : note
-    }
-    return store(stored, for: repository)
+    for (id, note) in notes { stored[id] = note.isEmpty ? nil : note }
+    store(stored, for: repository)
   }
 
   func remove(_ session: UUID, inRepository repository: String) {

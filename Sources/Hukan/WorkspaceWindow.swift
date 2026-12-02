@@ -63,6 +63,39 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     return all.first
   }
 
+  /// The window that has `url` open — a path inside one of its worktrees, or of a repository it
+  /// holds. A repository is open in one window at most: two would hold two unrelated buffers of
+  /// one file, and two sessions objects for one conversation of which only one can run, so every
+  /// route in asks this first and goes where the repository already is.
+  ///
+  /// The repository's own window wins over one whose checkout merely encloses the path, so a
+  /// repository nested inside another's directory is found where it is open.
+  /// Failing that, the window with the deepest checkout around the path, as `worktreeContaining`
+  /// picks within one window.
+  static func holding(_ url: URL) -> WorkspaceWindowController? {
+    let url = url.standardizedFileURL.resolvingSymlinksInPath()
+    if let window = holdingRepository(url) { return window }
+    // Deepest is the shortest path left over inside the checkout.
+    return all.compactMap { window in
+      window.workspace.worktreeContaining(url.path).map { (window, $0.relativePath.count) }
+    }.min { $0.1 < $1.1 }?.0
+  }
+
+  /// The window holding the repository `url` is in, by identity alone — what the open panel asks,
+  /// since a repository picked there is meant to open even when another window's checkout
+  /// encloses it (a submodule, say).
+  static func holdingRepository(_ url: URL) -> WorkspaceWindowController? {
+    let url = url.standardizedFileURL.resolvingSymlinksInPath()
+    let repository = Git.discoverRepository(containing: url) ?? url.path
+    return all.first { $0.workspace.repositories.contains { $0.id == repository } }
+  }
+
+  /// Under a `.git` directory: a commit message, a rebase todo — what a terminal's `$EDITOR` is
+  /// handed by git, which belongs on that terminal's desk whichever window holds the repository.
+  static func isGitMetadata(_ url: URL) -> Bool {
+    url.standardizedFileURL.resolvingSymlinksInPath().pathComponents.contains(".git")
+  }
+
   /// The app-wide cascade point, threaded through successive New Windows the way
   /// NSDocumentController does its own: the first window centres and seeds this, and each
   /// window after steps down-right from the last instead of landing on top of it. `nil`
@@ -1595,6 +1628,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
 
   func window(_ window: NSWindow, didDecodeRestorableState state: NSCoder) {
     workspace.decodeState(from: state)
+    // A state saved while one repository could be open in two windows: the window restored first
+    // keeps it.
+    for repository in workspace.repositories
+    where Self.all.contains(where: { other in
+      other !== self && other.workspace.repositories.contains { $0.id == repository.id }
+    }) {
+      workspace.dropRepository(repository)
+    }
     materializeRestoredTerminals()
     files.desk.restoreBrowserTabs(workspace.takeRestoredBrowserTabs())
     files.desk.restoreFileTabs(workspace.takeRestoredFileTabs())
@@ -2955,8 +2996,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     panel.allowsMultipleSelection = true
     panel.prompt = "Open Repository"
     guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-    let opened = panel.urls.map { workspace.openRepository($0) }
-    workspace.selectedWorktreeID = opened.first?.id
+    var opened: [Worktree] = []
+    for url in panel.urls {
+      if let holder = Self.holdingRepository(url), holder !== self {
+        holder.window?.makeKeyAndOrderFront(nil)
+        _ = holder.openPath(url)
+      } else {
+        opened.append(workspace.openRepository(url))
+      }
+    }
+    guard let first = opened.first else { return }
+    workspace.selectedWorktreeID = first.id
     reload()
   }
 
@@ -2993,12 +3043,24 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// `terminalID` is who asked, when a terminal did: a file that belongs to no worktree — a
   /// COMMIT_EDITMSG under `.git`, a `crontab -e` scratch file — opens on the desk of the
   /// worktree the request came from, not on whichever one happened to be selected.
+  ///
+  /// A path whose repository another window holds is that window's to open, and it comes to the
+  /// front with it; the result is then about that window's worktrees, which a caller that reads it
+  /// avoids by asking `holding` first (see the `edit` verb).
   @discardableResult
   func openPath(_ raw: URL, terminalID: UUID? = nil) -> OpenedPath? {
     let url = raw.standardizedFileURL.resolvingSymlinksInPath()
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
       return nil
+    }
+    if let holder = Self.holding(url), holder !== self {
+      // git waiting on a terminal's editor: the file is the asker's, not the holder's.
+      if terminalID != nil, Self.isGitMetadata(url) {
+        return openOutsideFile(url, terminalID: terminalID)
+      }
+      holder.window?.makeKeyAndOrderFront(nil)
+      return holder.openPath(url)
     }
     return isDirectory.boolValue ? openDirectory(url) : openFile(url, terminalID: terminalID)
   }

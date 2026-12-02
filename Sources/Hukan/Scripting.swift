@@ -587,6 +587,17 @@ enum EditRequest {
         break
       }
     }
+    // The window holding the path's repository opens it, whoever asked: the result is read back
+    // against that window's worktrees. The terminal's desk is only a fallback inside its own —
+    // save for git's own files, which stay with the terminal that is waiting on them.
+    let url = URL(fileURLWithPath: text)
+    if let holder = WorkspaceWindowController.holding(url), holder !== controller,
+      terminalID == nil || !WorkspaceWindowController.isGitMetadata(url)
+    {
+      controller = holder
+      terminalID = nil
+      holder.window?.makeKeyAndOrderFront(nil)
+    }
     guard let controller = controller ?? frontController() else { return .failed("no window") }
     guard let opened = controller.openPath(URL(fileURLWithPath: text), terminalID: terminalID)
     else {

@@ -22,6 +22,14 @@ and the reasoning behind it; read the file before changing the area it covers.
   window's restorable state, since no listing of the worktrees there are will reach it again.
   Closing the repository takes the rest, the main checkout included: git will not remove that
   one, so nothing but a decision can.
+- **A repository is open in one window at most.** Opening it anywhere else — the open panel, Open
+  Recent, a Finder drop, the command line, the `edit` verb — brings forward the window that holds
+  it, with the path shown there, the way a document already open is brought forward rather than
+  opened twice. Two windows on one repository held two unrelated buffers of one file, so a save in
+  one met the other's unsaved edit; two objects for each session, of which only one could run;
+  and two writers of its session notes, each with its own copy of every tag. A second window on
+  the same work is what moving the repository is for. A state saved before this, holding a
+  repository in two windows, keeps it in the window restored first.
 - **What was open and is not is a list, not a row.** Open Recent — in the File menu, on the rail's
   right-click and beside the empty window's button, the three places Open Repository… is already
   reached from — offers the repositories this app has had open that the window it would add to has

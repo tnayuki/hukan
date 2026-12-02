@@ -130,9 +130,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   sessions keep their engines, the terminals their shells, the tabs their pages, grants and undo
   stacks, and only the closures that name a window are rewired. The tabs leave the source desk
   before the source redraws, since that redraw closes whatever no longer has a worktree. Only a
-  repository crosses — a group is a window's own arrangement, and one already open on the other
-  side is refused rather than merged, there being no rule for two sets of live objects standing
-  for one checkout. It is not a close, so Open Recent does not hear of it, and the source forgets
+  repository crosses — a group is a window's own arrangement, and the other side cannot already
+  hold it (`docs/model.md`). It is not a close, so Open Recent does not hear of it, and the source forgets
   its membership there, the move having been the decision.
 - **A session leaves the rail by being archived, not by getting old.** The rail carried time
   buckets — Today, Yesterday, Last 7 days, Older, the last folded — and the proxy was wrong in
