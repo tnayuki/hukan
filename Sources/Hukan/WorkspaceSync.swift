@@ -56,19 +56,13 @@ extension Workspace {
             session = AgentSession(id: entry.id, worktreeID: owner.id, isDetached: true)
             applyRestoredPrefs(to: session)
             // `updatedAt` is "when this last emitted", which the transcript's mtime does
-            // answer. The rail's key is not that question: a stored stamp wins outright, and
-            // mtime is only the seed for a session this window has never seen — one started in
-            // a terminal, or a worktree opened here for the first time.
+            // answer. The rail's key is not that question (see `applyNote`).
             session.updatedAt = entry.modified
-            session.lastInstructedAt = restoredInstruction(
-              for: entry.id, fallback: entry.modified)
+            applyNote(to: session, inRepository: owner.repositoryID, fallback: entry.modified)
           }
           session.worktreeID = owner.id
           // Found under a worktree git lists, so whatever it once stood in, it stands here now.
           session.goneWorktree = nil
-          // Discovery has an answer for this id now, so the live archive set speaks for it from
-          // here on rather than the carry-forward one (see `unresolvedArchived`).
-          resolveArchivedID(entry.id)
           rebuilt.append(session)
         }
       }
@@ -98,11 +92,10 @@ extension Workspace {
         session = AgentSession(id: id, worktreeID: main.id, isDetached: true)
         applyRestoredPrefs(to: session)
         session.updatedAt = entry.modified
-        session.lastInstructedAt = restoredInstruction(for: id, fallback: entry.modified)
+        applyNote(to: session, inRepository: main.repositoryID, fallback: entry.modified)
       }
       session.worktreeID = main.id
       session.goneWorktree = mark.worktree
-      resolveArchivedID(id)
       rebuilt.append(session)
     }
 
@@ -116,6 +109,7 @@ extension Workspace {
     for session in sessions where session.onHeldChange == nil {
       session.onHeldChange = { [weak self] in self?.onSessionsChanged?() }
     }
+    pruneNotes()
     startSessionsRegistryWatcher()
     rescanHeldSessions()
     loadTitles()
@@ -463,8 +457,7 @@ extension Workspace {
       // It started just now, which is the honest answer for both — and the stored stamp still
       // wins for a session this window has instructed before, exactly as in discovery.
       session.updatedAt = Date()
-      session.lastInstructedAt = restoredInstruction(for: id, fallback: session.updatedAt)
-      resolveArchivedID(id)
+      applyNote(to: session, inRepository: home.repositoryID, fallback: session.updatedAt)
       adopted.append((session, owner.pid))
     }
     guard !adopted.isEmpty else { return }

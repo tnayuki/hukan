@@ -34,8 +34,10 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
 - **Repository identity is `git rev-parse --git-common-dir`'s parent.** Worktrees are
   enumerated from git, never opened or closed individually. A worktree leaving does not take
   its sessions: they move to the main checkout and keep the branch, struck through.
-- **Open Recent is hukan's one app-global store** — a list of repository paths, not a dimmed
-  row on the rail, since a closed repository has nothing to say.
+- **Open Recent and the session notes are hukan's two stores outside a window.** Open Recent is
+  a list of repository paths, not a dimmed row on the rail, since a closed repository has nothing
+  to say. The notes are what a row says that nothing else records — tags, archive, order — one
+  file per repository, since a window closing or failing to restore must not take them.
 - **Where a session is, is read off `EnterWorktree`/`ExitWorktree`**, and the system prompt
   carries one line per tool the window depends on the agent calling, plus one section on when work
   becomes a session of its own — and nothing about what hukan is.
@@ -46,8 +48,8 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
   checkout — except a tab holding an unsaved edit, which stays on the buffer it was typed into;
   a file the new checkout lacks closes. No session, no desk.
 - **Master data lives where it already is.** git owns worktrees, Claude Code owns sessions and
-  transcripts; hukan stores open repositories and UI state only — plus the composer choices the engine
-  forgets across `--resume` — and never writes a transcript.
+  transcripts; hukan stores open repositories, UI state and the session notes — the composer
+  choices the engine forgets across `--resume` among them — and never writes a transcript.
 - **What the engine knows, the engine is asked — over the stream, never by sending a message.**
   A probe must not be a turn. What the engine spells, hukan shows as it arrives.
 - **A failed turn is `is_error`, not the subtype**; what it failed of is `terminal_reason`.

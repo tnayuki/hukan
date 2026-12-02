@@ -71,32 +71,6 @@ final class RestorableStateTests: XCTestCase {
     XCTAssertEqual(try roundTrip(workspace).columnFolds, workspace.columnFolds)
   }
 
-  func testArchivedSessionsRoundTripAndPruneOnlyWhatWasResolved() throws {
-    // A real main worktree behind them: only main's sessions can be archived at all.
-    let repo = Repository(id: "/repo/main")
-    let main = Worktree(url: URL(fileURLWithPath: "/repo/main"), branch: "main", repository: repo)
-    repo.worktrees = [main]
-    let workspace = Workspace()
-    workspace.repositories = [repo]
-    let kept = AgentSession(worktreeID: main.id)
-    let plain = AgentSession(worktreeID: main.id)
-    workspace.sessions = [kept, plain]
-    XCTAssertTrue(workspace.setArchived(true, for: [kept]))
-
-    let restored = try roundTrip(workspace)
-    XCTAssertEqual(restored.archivedSessionIDs, [kept.id])
-
-    // An id no discovery has claimed belongs to a repository this window has not opened, so it
-    // rides through untouched — dropping it would silently unarchive a whole repository the next
-    // time it is opened.
-    XCTAssertEqual(try roundTrip(restored).archivedSessionIDs, [kept.id])
-
-    // Once discovery *has* answered for it and the session is gone, the id goes with it: that is
-    // what keeps the set bounded by what is on disk rather than by how long hukan has run.
-    restored.resolveArchivedID(kept.id)
-    XCTAssertTrue(try roundTrip(restored).archivedSessionIDs.isEmpty)
-  }
-
   func testRosterRoundTripsPerSession() throws {
     let workspace = Workspace()
     let first = AgentSession(worktreeID: UUID())
@@ -315,28 +289,6 @@ final class RestorableStateTests: XCTestCase {
     // not its neighbour's list.
     XCTAssertEqual(revived(kept, by: workspace).availableModels.map(\.value), ["default"])
     XCTAssertTrue(revived(orphan, by: workspace).availableModels.isEmpty)
-  }
-
-  func testInstructionStampRoundTripsAndOutranksTheTranscriptMtime() throws {
-    let workspace = Workspace()
-    let instructed = AgentSession(worktreeID: UUID())
-    instructed.lastInstructedAt = Date(timeIntervalSinceReferenceDate: 800_000)
-    let untouched = AgentSession(worktreeID: UUID())
-    workspace.sessions = [instructed, untouched]
-
-    let restored = try roundTrip(workspace)
-
-    // The mtime stands in for what discovery reads off the transcript: later than the real
-    // instruction, the way a quitting engine's `last-prompt` line leaves it.
-    let mtime = Date(timeIntervalSinceReferenceDate: 900_000)
-    XCTAssertEqual(
-      restored.restoredInstruction(for: instructed.id, fallback: mtime),
-      instructed.lastInstructedAt,
-      "a stored stamp outranks the mtime, so the rail's order survives a restart")
-    // Never instructed, so nothing was stored: the mtime is all there is to sort by.
-    XCTAssertEqual(restored.restoredInstruction(for: untouched.id, fallback: mtime), mtime)
-    // A session this window has never seen — started in a terminal — seeds from its mtime too.
-    XCTAssertEqual(restored.restoredInstruction(for: UUID(), fallback: mtime), mtime)
   }
 
   func testSeedModelsNeverOverwritesAnExistingRoster() {

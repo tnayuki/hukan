@@ -76,30 +76,6 @@ final class SessionTagsTests: XCTestCase {
     XCTAssertEqual(session.tags, [])
   }
 
-  func testTagsRoundTripThroughTheWindowsState() throws {
-    let workspace = Workspace()
-    let tagged = AgentSession(worktreeID: UUID())
-    tagged.setTags(["JIRA: ABC-1", "PR: #2"])
-    workspace.sessions = [tagged, AgentSession(worktreeID: UUID())]
-
-    let archiver = NSKeyedArchiver(requiringSecureCoding: true)
-    workspace.encodeState(to: archiver)
-    archiver.finishEncoding()
-    let restored = Workspace()
-    restored.decodeState(from: try NSKeyedUnarchiver(forReadingFrom: archiver.encodedData))
-
-    let revived = AgentSession(id: tagged.id, worktreeID: UUID(), isDetached: true)
-    restored.applyRestoredPrefs(to: revived)
-    XCTAssertEqual(revived.tags, ["JIRA: ABC-1", "PR: #2"])
-
-    // What the tags became in this run is what a session rebuilt later in it comes back with.
-    revived.setTags([])
-    restored.rememberTags(of: revived)
-    let again = AgentSession(id: tagged.id, worktreeID: UUID(), isDetached: true)
-    restored.applyRestoredPrefs(to: again)
-    XCTAssertEqual(again.tags, [])
-  }
-
   // MARK: - The rail's tag lines
 
   /// The tags wrap at a width worked out before any row exists, from insets the source-list style

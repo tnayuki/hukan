@@ -34,7 +34,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   fold the moment it is working. A closed repository can never come back out, because closing it
   stopped everything in it. The rail is also per-window, and the window that held a repository is
   exactly what is gone by the time you want it back.
-  **So it is hukan's one app-global store**, a list of paths in the defaults — not a preference
+  **So it is an app-global store**, a list of paths in the defaults — not a preference
   (there is no settings window, and nothing in it is a choice) and not master data (every entry is
   a path git answers for, and losing the list costs one trip through the open panel). An entry is a
   *repository* id, the path git's common dir sits under, so opening a linked worktree records the
@@ -102,16 +102,39 @@ and the reasoning behind it; read the file before changing the area it covers.
   stood in keeps only its web tabs, given to the repository's latest session, since a page is the
   one tab that costs something to find again.
 - **Master data lives where it already is.** git owns worktrees, Claude Code owns sessions and
-  transcripts; hukan stores only open repositories plus UI state — plus the one session-side
-  exception, the composer choices the engine forgets across `--resume`. The rail's order is UI
-  state and is stored as such, keyed by session id: it is when *you* last instructed a session,
-  which nothing on disk records. It was re-derived from the transcript's mtime instead, and that
-  answers a different question — mtime moves for the agent's own output, and again for the
-  `last-prompt` line a quitting engine appends, which re-stamps every attached session within the
-  same second and so reshuffled the day's rows on every restart. Stored stamp wins; mtime is only
-  the seed for a session this window has never seen. What a session's mods last drew is UI state of
-  the same kind as its last-seen model roster: a picture of the engine's answer, shown until the
-  engine answers again and never read back as a source (`docs/mods.md`).
+  transcripts; hukan stores open repositories, UI state, and **the session notes: what a
+  session's row says that nothing else records** — its tags, whether it is archived, when you last
+  instructed it, the session that started it, and the composer choices the engine forgets across
+  `--resume`. The order is one of them: it is when *you* last instructed a session, which nothing
+  on disk records. It was re-derived from the transcript's mtime instead, and that answers a
+  different question — mtime moves for the agent's own output, and again for the `last-prompt`
+  line a quitting engine appends, which re-stamps every attached session within the same second
+  and so reshuffled the day's rows on every restart. Stored stamp wins; mtime is only the seed for
+  a session no window has seen.
+  **The notes are one file per repository, not the window's restorable state.** They rode the
+  window first, as UI state, and that lost them two ways. The encoder could write only the
+  sessions the window held, so a repository closed and reopened after a relaunch came back with
+  no tags, nothing archived and the mtime's order; and anything that is not a restoration — the
+  window closed, the repository opened in another window, a launch macOS chose not to restore —
+  lost every one. A tag the agent wrote and an archive you decided are facts about the session,
+  not about how a window was left. Per repository because the repository is what opens and
+  closes: its file is read when it opens and written as its sessions change, and one nobody has
+  open is a file nobody reads. Plain JSON rewritten whole and atomically, under the bundle's own
+  Application Support directory — one writer, a few kilobytes, nothing SQLite would add — so the
+  Dev app keeps its own, as it keeps its own window state. Not an extended attribute on the
+  transcript, which would have made the note leave with the conversation for free: Claude Code
+  compacts a transcript past 5 MB by writing a copy and renaming it over the original (as read
+  in 2.1.330), and the attribute does not survive the rename — on the long sessions most worth
+  tagging. A note leaves when Claude Code has removed the conversation, checked once per
+  repository per run, and not merely because a discovery missed it: a checkout git briefly fails
+  to list hides its sessions from one rebuild, and their tags must not go with them. What older
+  window state held was imported once into an unclaimed file, since the state never said which
+  repository a session is from, and each note moves to its repository's file when discovery
+  finds the session.
+  What stays with the window is what is about the window or only bridges a relaunch: the folds,
+  the order's kind, groups, the tabs, drafts and type-ahead, and what a session's mods last drew —
+  UI state of the same kind as its last-seen model roster, a picture of the engine's answer shown
+  until the engine answers again and never read back as a source (`docs/mods.md`).
 - **What the engine knows, the engine is asked — over the stream, and never by sending it a
   message.** The model roster, the slash commands, the account's plan usage and how full the
   context window is are all the engine's own facts, so none of them is a table here or a file to
@@ -222,8 +245,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   desktop app caps them without saying the number, and eight fits a plan's four parallel steps and
   their own pieces while stopping a runaway. **A family shares a notes folder**, under the app's
   caches and outside the repository, named in each side session's prompt for hand-over notes too
-  large for a report. The result is a session like any other, and the link adds three facts, recorded with
-  the window like the tags since the transcript records nothing of who started it. **The rail nests
+  large for a report. The result is a session like any other, and the link adds three facts, kept
+  in the session's notes like the tags since the transcript records nothing of who started it. **The rail nests
   it under its starter**, as deep as the starts go (`docs/rail.md`).
   **Each turn it ends is reported to its starter** — the opening of its final message, 400
   characters, the desktop app's figure, which the side session is told so it can put the outcome

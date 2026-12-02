@@ -112,8 +112,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   gather under named groups, and the membership is made by hand rather than read off the remote's
   owner: that was the obvious derivation and the one the checkouts here refute, one customer
   spanning two GitHub organizations and another a GitHub one and an SVN host, so the rule would
-  have needed a table of exceptions written by hand anyway. **It is view state, not a second
-  app-global store** — saved with the window beside the folds and the order, keyed by repository
+  have needed a table of exceptions written by hand anyway. **It is view state, not a session
+  note** — saved with the window beside the folds and the order's kind, keyed by repository
   path, and kept for a repository that has closed, so opening it again in the same window puts it
   back where it was. Nothing of a closed member is drawn: the membership waits in the state, which
   is not the dimmed row Open Recent was chosen over. Opened in another window it arrives loose,
@@ -254,12 +254,12 @@ and the reasoning behind it; read the file before changing the area it covers.
   the label is cut to what a row holds while the address never is — a shortened address is a
   different page. A chip with no address leaves the click to the row, so labelling a session
   costs nothing in how its row is chosen.
-  **They are view state, not master data.** Claude Code has a `tag` record of its own — one
+  **They are hukan's, not master data.** Claude Code has a `tag` record of its own — one
   string, last one wins, carried across a resume — but nothing in the engine writes it, so using it
   would mean hukan appending to a transcript, which it never does; and a tag exists to find a row
-  on this rail, which nothing outside hukan draws. So they ride the window's restorable state keyed
-  by session id beside the rail's order, and they live on the session object, so a repository
-  moved to another window takes them with it. The engine's `pr-link` record is pointedly not read
+  on this rail, which nothing outside hukan draws. So they are kept in the session's notes beside
+  the archive flag and the order (`docs/model.md`), and they live on the session object, so a
+  repository moved to another window takes them with it. The engine's `pr-link` record is pointedly not read
   into them either: a pull request is tagged by the agent like every other tag, so there is one
   rule for where a tag comes from rather than two.
   **The agent sets them through a hosted tool, `set_tags`, which replaces the whole list** — the

@@ -2350,7 +2350,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       at: SideSessionReports.notesFolder(family: family), withIntermediateDirectories: true)
     attach(session)
     workspace.sessions.append(session)
-    workspace.rememberOrigin(of: session)
     session.note("Started from session \u{201C}\(caller.title ?? "New session")\u{201D}.")
     session.start(at: place.url, holdIdle: true)
     guard session.isRunning else {
@@ -2612,7 +2611,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     guard var origin = session.origin, !origin.detached else { return }
     origin.detached = true
     session.origin = origin
-    workspace.rememberOrigin(of: session)
     if let parent = parent(of: session) {
       parent.sideNotes.removeAll { $0.sessionID == session.id }
     }
@@ -2752,21 +2750,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     session.suggestTitle(done: done)
   }
 
-  /// A session's tags moved — the agent's `set_tags`, or an edit from the rail. The row redraws and
-  /// the window saves them, since nothing else records them.
+  /// A session's tags moved — the agent's `set_tags`, or an edit from the rail. The row redraws;
+  /// the session's note saves itself (`Workspace.notesChanged`).
   private func tagsChanged(_ session: AgentSession) {
-    workspace.rememberTags(of: session)
     reload()
-    window?.invalidateRestorableState()
   }
 
   /// A send takes a session out of the archive (see `Workspace.noteInstruction`), which the rail
-  /// has to be told about: the row moves out of the folded section, and the flag rides in the
-  /// window's restorable state.
+  /// has to be told about: the row moves out of the folded section.
   private func unarchiveOnInstruction(_ session: AgentSession) {
     guard workspace.noteInstruction(from: session) else { return }
     reload()
-    window?.invalidateRestorableState()
   }
 
   /// Spawn `claude` for a session that has none yet — the deferred start, reached from the first

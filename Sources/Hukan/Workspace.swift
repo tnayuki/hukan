@@ -14,7 +14,25 @@ final class Workspace {
   /// list; `worktrees` is a flattening of it, so the two can never fall out of step.
   var repositories: [Repository] = []
   var worktrees: [Worktree] { repositories.flatMap(\.worktrees) }
-  var sessions: [AgentSession] = []
+  var sessions: [AgentSession] = [] {
+    didSet {
+      // Rewired on every change rather than once per session, so a session adopted from another
+      // window reports here from then on, not to the workspace it left.
+      for session in sessions { session.onNoteChange = { [weak self] in self?.notesChanged() } }
+      notesChanged()
+    }
+  }
+  /// Where each session's notes are kept (`SessionNotesStore`). A property so a test can give a
+  /// workspace a store of its own.
+  var notes = SessionNotesStore.shared
+  /// A save is queued for the end of this turn of the run loop (see `notesChanged`).
+  var notesSavePending = false
+  /// Each live session's note as this workspace last read or wrote it — what a save diffs
+  /// against, so it writes only what changed here (see `SessionNote.applying`).
+  var savedNotes: [UUID: SessionNote] = [:]
+  /// Whether Claude Code still has a conversation, which is what lets a note go. A property so a
+  /// test's made-up sessions can say yes.
+  var transcriptExists: (UUID) -> Bool = ClaudeSessionStore.transcriptExists
   /// This window's terminals, each a tab on one session's desk. A desk shows
   /// `terminals(inDesk:)`; the array is the one store, so a terminal outlives tab switches.
   var terminals: [TerminalSession] = []
@@ -267,25 +285,15 @@ final class Workspace {
   var collapsedRepositories: Set<String> = []
   var expandedArchives: Set<String> = []
 
-  /// The sessions you archived — put below the fold because you are done with them. Held here
-  /// rather than on `AgentSession` for the reason the rail's order is: sessions are rebuilt from
-  /// disk on every discovery, and this is a decision of yours that nothing on disk records.
+  /// The sessions you archived — put below the fold because you are done with them. A decision
+  /// of yours that nothing on disk records, so it is kept with the session's notes
+  /// (`SessionNotesStore`) and read back into this set as discovery builds each session.
   ///
   /// Archiving is not deleting: the transcript stays exactly where Claude Code wrote it, and the
   /// session comes back the moment you unarchive it. Compare `deleteSession`, which unlinks the
   /// file and cannot be undone.
-  var archivedSessionIDs: Set<UUID> = []
-  /// Archived ids restored from disk that no discovery has claimed yet. They belong to
-  /// repositories this window has not opened, so they ride through untouched instead of being
-  /// pruned as gone — an id discovery *has* resolved once is governed by `archivedSessionIDs`
-  /// alone, which is what keeps a session that has genuinely vanished (its worktree removed, its
-  /// transcript deleted) from lingering in the stored set for good.
-  private var unresolvedArchived: Set<String> = []
-
-  /// Take an id out of the carry-forward set: discovery has resolved it, so from here on the
-  /// live set is the only thing that speaks for it. Called for every session discovery builds.
-  func resolveArchivedID(_ id: UUID) {
-    unresolvedArchived.remove(id.uuidString)
+  var archivedSessionIDs: Set<UUID> = [] {
+    didSet { notesChanged() }
   }
 
   /// Whether this session sits below the fold *right now*. Being archived is your decision and it
@@ -392,40 +400,21 @@ final class Workspace {
   }
   var columnFolds = ColumnFolds()
 
-  /// Per-session composer choices: the permission mode and reasoning effort the engine does not
-  /// remember across --resume, plus the model — which the engine does remember, so it is kept
-  /// for display continuity only, never forced (see `applyRestoredPrefs`).
-  /// Restored from disk keyed by session id string and applied as discovery rebuilds the
-  /// sessions, so a session set to Bypass comes back as Bypass. This is a preference map, never
-  /// the session list — sessions stay disk-derived — so it cannot corrupt what git and Claude
-  /// Code own, and a stale entry for a gone session is simply ignored.
-  private var restoredPrefs: [String: (mode: PermissionMode, effort: String, model: String)] = [:]
   /// Type-ahead restored from disk, keyed by session id, applied as discovery rebuilds the
-  /// sessions. Same disposable, disk-derived-list philosophy as the prefs map.
+  /// sessions. A map, never the session list — sessions stay disk-derived — so it cannot corrupt
+  /// what git and Claude Code own, and a stale entry for a gone session is simply ignored.
   private var restoredQueues: [String: [String]] = [:]
-  /// Unsent composer drafts restored from disk, keyed by session id. Same philosophy again.
+  /// Unsent composer drafts restored from disk, keyed by session id. Same philosophy.
   private var restoredDrafts: [String: String] = [:]
   /// What each session's mods last drew (`ModMemory`), as JSON keyed by session id: shown on a
   /// session brought back unstarted, until its engine draws again.
   private var restoredModMemories: [String: String] = [:]
-  /// Each session's tags, keyed by session id. View state with no owner elsewhere, like the
-  /// rail's order below — the same map-not-list rule as the drafts.
-  private var restoredTags: [String: [String]] = [:]
-  private var restoredOrigins: [String: SessionOrigin] = [:]
   /// The model roster each session last saw the engine advertise, keyed by session id. Held per
   /// session, not shared — so a restored session that has not connected yet shows the list it
   /// itself saw, and seeds its own picker with it (see `applyRestoredPrefs`) rather than borrowing
   /// another session's. A New Session eager-starts and learns its own; a session's live reply wins
   /// the moment it arrives (`seedModels` never overwrites it).
   private var restoredRosters: [String: [ClaudeModel]] = [:]
-  /// When you last instructed each session, keyed by session id — the rail's sort key, restored
-  /// rather than re-derived. It is view state: nothing outside the rail's order reads it, and
-  /// nobody else records it (Claude Code's transcript knows its own user turns, not
-  /// which of them you delegated from this window). Without it, discovery fell back to the
-  /// transcript's mtime, which moves for reasons that are not instructions — the agent's own
-  /// output, and the `last-prompt` line a quitting engine appends, which re-stamps every attached
-  /// session within the same second and so reshuffled the day's rows on every restart.
-  private var restoredInstructedAt: [String: Date] = [:]
 
   /// Terminals decoded from restoration state, waiting for the window controller to turn them into
   /// live `TerminalSession`s (it owns the callback wiring). Each carries the desk to reopen on
@@ -502,35 +491,10 @@ final class Workspace {
     return pendingRestoredTabSelection
   }
 
-  /// Set a freshly-discovered session's mode/effort/model from what was restored, if anything
-  /// was. The model is display continuity only — it is shown until the engine confirms the real
-  /// one on resume; it is never forced onto the engine (the engine remembers the model itself).
-  /// Restored type-ahead rides along here too: put back as drafts, never re-sent on its own.
-  /// The rail's sort key for a session discovery just rebuilt: what this window stored for it,
-  /// or `fallback` (the transcript's mtime) for one it has never seen. Kept here, beside the map,
-  /// so the precedence — stored always wins over mtime — is stated in one place. Not folded into
-  /// `applyRestoredPrefs`, which knows nothing about the transcript the caller is looking at.
-  func restoredInstruction(for id: UUID, fallback: Date) -> Date {
-    restoredInstructedAt[id.uuidString] ?? fallback
-  }
-
-  /// Keep what a session's tags became beside the restored ones, so a repository closed and opened
-  /// again in the same window brings back the tags it had rather than the ones it launched with.
-  func rememberTags(of session: AgentSession) {
-    restoredTags[session.id.uuidString] = session.tags.isEmpty ? nil : session.tags
-  }
-
-  /// The same for a side session's link (see `SessionOrigin`), for the same reason.
-  func rememberOrigin(of session: AgentSession) {
-    restoredOrigins[session.id.uuidString] = session.origin
-  }
-
+  /// Give a session discovery just built what the window state holds for it: restored type-ahead,
+  /// put back as drafts and never re-sent on its own, what its mods last drew, and its last-seen
+  /// roster. Its notes come from `applyNote`.
   func applyRestoredPrefs(to session: AgentSession) {
-    if let prefs = restoredPrefs[session.id.uuidString] {
-      session.permissionMode = prefs.mode
-      session.effort = prefs.effort
-      if !prefs.model.isEmpty { session.model = prefs.model }
-    }
     if let queue = restoredQueues[session.id.uuidString] {
       session.restoreQueue(queue)
     }
@@ -539,12 +503,6 @@ final class Workspace {
     }
     if let json = restoredModMemories[session.id.uuidString], let memory = ModMemory(json: json) {
       session.restoreModMemory(memory)
-    }
-    if let tags = restoredTags[session.id.uuidString] {
-      session.setTags(tags)
-    }
-    if let origin = restoredOrigins[session.id.uuidString] {
-      session.origin = origin
     }
     // Show this session's own last-seen roster until it connects and reports a fresh one (a
     // restored session stays lazy, so without this its picker would flash the fallback until the
@@ -787,12 +745,16 @@ final class Workspace {
     let sessions: [AgentSession]
     let terminals: [TerminalSession]
     let archivedSessionIDs: Set<UUID>
+    /// The sessions' note baselines (`Workspace.savedNotes`), so the adopting window diffs
+    /// against what was last saved rather than writing every field as its own edit.
+    let savedNotes: [UUID: SessionNote]
     let collapsedRepositories: Set<String>
     let expandedArchives: Set<String>
   }
 
   func detachRepository(_ id: String) -> DetachedRepository? {
     guard let repository = repositories.first(where: { $0.id == id }) else { return nil }
+    saveNotes()
     let worktreeIDs = Set(repository.worktrees.map(\.id))
     let movingSessions = sessions.filter { worktreeIDs.contains($0.worktreeID) }
     let sessionIDs = Set(movingSessions.map(\.id))
@@ -800,12 +762,14 @@ final class Workspace {
       repository: repository, sessions: movingSessions,
       terminals: terminals.filter { sessionIDs.contains($0.deskID) },
       archivedSessionIDs: archivedSessionIDs.intersection(sessionIDs),
+      savedNotes: savedNotes.filter { sessionIDs.contains($0.key) },
       collapsedRepositories: collapsedRepositories.intersection([id]),
       expandedArchives: expandedArchives.intersection([id]))
     repositories.removeAll { $0.id == id }
     sessions.removeAll { worktreeIDs.contains($0.worktreeID) }
     terminals.removeAll { sessionIDs.contains($0.deskID) }
     archivedSessionIDs.subtract(sessionIDs)
+    for sessionID in sessionIDs { savedNotes[sessionID] = nil }
     collapsedRepositories.remove(id)
     expandedArchives.remove(id)
     for i in groups.indices { groups[i].repositoryIDs.removeAll { $0 == id } }
@@ -825,6 +789,8 @@ final class Workspace {
   func adoptRepository(_ detached: DetachedRepository) -> Bool {
     guard !repositories.contains(where: { $0.id == detached.repository.id }) else { return false }
     repositories.append(detached.repository)
+    // Before the sessions land, since landing them saves.
+    savedNotes.merge(detached.savedNotes) { _, moved in moved }
     sessions.append(contentsOf: detached.sessions)
     terminals.append(contentsOf: detached.terminals)
     archivedSessionIDs.formUnion(detached.archivedSessionIDs)
@@ -847,6 +813,8 @@ final class Workspace {
     // Closing is what usually puts a repository in Open Recent, and it goes to the head of that
     // list: the one you just closed is the one you are likeliest to want back.
     RecentRepositories.shared.note(repositoryID)
+    // Before the sessions go: a change still waiting for the coalesced save would find none.
+    saveNotes()
     dropWorktrees(repo.worktrees)
     repositories.removeAll { $0.id == repositoryID }
     railOrder.removeAll { $0 == "r:" + repositoryID }
@@ -888,6 +856,7 @@ final class Workspace {
   /// on its own once git stops listing it (see `reconcileWorktrees`). Nothing on disk is touched;
   /// the transcripts stay where Claude Code put them, so a path that comes back brings them back.
   func dropWorktrees(_ leaving: [Worktree]) {
+    saveNotes()
     let doomed = Set(leaving.map(\.id))
     let desks = Set(sessions.filter { doomed.contains($0.worktreeID) }.map(\.id))
     for session in sessions where doomed.contains(session.worktreeID) { session.stop() }
@@ -943,14 +912,14 @@ final class Workspace {
   func deleteSession(_ session: AgentSession) -> Bool {
     guard session.heldByPID == nil else { return false }
     guard let home = transcriptHome(of: session) else { return false }
+    let repository = worktree(id: session.worktreeID)?.repositoryID
     sessions.removeAll { $0 === session }
     // A terminal is a tab on its session's desk, so it leaves with the session — as it does in
     // `dropWorktrees`. Left in the store, its shell ran on with no tab to reach it until the app
     // quit, along with whatever had been started in it.
     for terminal in terminals where terminal.deskID == session.id { terminal.terminate() }
     terminals.removeAll { $0.deskID == session.id }
-    // The archive flag goes with it. Nothing would read a flag for an id that no longer resolves,
-    // but leaving it would keep the id in the stored set for as long as the window lives.
+    // The archive flag goes with it; the note waits for the transcript to be gone (below).
     archivedSessionIDs.remove(session.id)
     // Leave the worktree selected — only the session goes. The rail lands on the worktree
     // heading, which is where a deleted session's row was hanging.
@@ -958,7 +927,12 @@ final class Workspace {
     // Held off `sessions` but held: the wait below is the app-quit teardown's business too.
     closingSessions.append(session)
     session.stop { [weak self] in
-      ClaudeSessionStore.delete(id: session.id, worktree: home)
+      // Only once the transcript is gone: a delete that fails brings the session back on the
+      // next discovery, and it should come back as it was.
+      if ClaudeSessionStore.delete(id: session.id, worktree: home), let repository {
+        self?.notes.remove(session.id, inRepository: repository)
+        self?.savedNotes[session.id] = nil
+      }
       self?.closingSessions.removeAll { $0 === session }
     }
     onSessionsChanged?()
@@ -1124,26 +1098,12 @@ final class Workspace {
     // Keyed by repository id since the rail lists sessions under the repository alone; a key
     // saved by worktree id names nothing now and leaves its Archived folded, which is its default.
     static let expandedArchives = "rail.expandedArchives"
-    // The sessions you put below the fold, by session id — the one piece of the rail's state
-    // that is a decision rather than a disclosure. Strings like every other per-session map
-    // here: secure restorable state keeps strings, numbers and arrays, and at a UUID apiece a
-    // few hundred of these is a few kilobytes against the tens the web tabs' interaction state
-    // already costs.
-    static let archivedSessionIDs = "rail.archivedSessions"
-    // Per-session composer choices: mode and effort the engine forgets across --resume, plus
-    // the model for display continuity. Parallel arrays because secure restorable state only
-    // keeps strings, numbers and arrays.
-    static let prefSessionIDs = "sessionPrefs.ids"
-    static let prefModes = "sessionPrefs.modes"
-    static let prefEfforts = "sessionPrefs.efforts"
-    static let prefModels = "sessionPrefs.models"
     static let queueSessionIDs = "queue.ids"
     static let queueMessages = "queue.messages"
     static let draftSessionIDs = "draft.ids"
     static let draftTexts = "draft.texts"
     static let modMemorySessionIDs = "modMemory.sessionIDs"
     static let modMemories = "modMemory.json"
-    // Each session's tags, keyed by session id; nested like `queue.messages`.
     // Sessions whose worktree git stopped listing: the worktree, for the row's mark and for where
     // the transcript is filed, and the checkout the session was put on.
     static let strandedIDs = "stranded.ids"
@@ -1151,20 +1111,7 @@ final class Workspace {
     static let strandedBranches = "stranded.branches"
     static let strandedHomes = "stranded.homes"
     static let strandedRepositories = "stranded.repositories"
-    static let tagSessionIDs = "tags.ids"
-    static let tagValues = "tags.values"
-    // Side sessions' links, keyed by session id: the starter, the handle ("" for none), and
-    // whether the session was moved to top level ("1").
-    static let originSessionIDs = "origin.ids"
-    static let originParents = "origin.parents"
-    static let originNames = "origin.names"
-    static let originDetached = "origin.detached"
-    static let originFamilies = "origin.families"
-    // The rail's order: when you last instructed each session, as seconds since the reference
-    // date. Keyed by session id like the choices above.
-    static let instructedSessionIDs = "instructed.ids"
-    static let instructedDates = "instructed.dates"
-    // Each session's last-seen model roster, keyed by session id like the choices above — not one
+    // Each session's last-seen model roster, keyed by session id — not one
     // shared list. `ids` names the sessions; the three field arrays are nested (one inner array per
     // session), the same shape `queue.messages` uses (secure restorable state keeps only strings,
     // numbers and arrays).
@@ -1229,6 +1176,23 @@ final class Workspace {
       static let commitWorktreeIDs = "commits.worktreeIDs"
       static let tabOrderWorktreeIDs = "tabs.orderWorktreeIDs"
       static let tabSelectedWorktreeIDs = "tabs.selectedWorktreeIDs"
+      // What is now each session's note (`SessionNotesStore`) rode here, keyed by session id in
+      // parallel arrays. Read once, on the first launch after, and handed to the store
+      // (see `importLegacyNotes`).
+      static let archivedSessionIDs = "rail.archivedSessions"
+      static let prefSessionIDs = "sessionPrefs.ids"
+      static let prefModes = "sessionPrefs.modes"
+      static let prefEfforts = "sessionPrefs.efforts"
+      static let prefModels = "sessionPrefs.models"
+      static let tagSessionIDs = "tags.ids"
+      static let tagValues = "tags.values"
+      static let originSessionIDs = "origin.ids"
+      static let originParents = "origin.parents"
+      static let originNames = "origin.names"
+      static let originDetached = "origin.detached"
+      static let originFamilies = "origin.families"
+      static let instructedSessionIDs = "instructed.ids"
+      static let instructedDates = "instructed.dates"
     }
   }
 
@@ -1274,30 +1238,6 @@ final class Workspace {
       coder.encode("tag" as NSString, forKey: Key.railSort)
       coder.encode(kind as NSString, forKey: Key.railSortKind)
     }
-    // Archived ids worth keeping: the live sessions that carry the flag, plus the ids no
-    // discovery has claimed — those belong to repositories this window has not opened, and
-    // dropping them would silently unarchive a whole repository the next time it is opened.
-    // What that leaves out is exactly the sessions this window watched disappear, which is
-    // what keeps the set bounded by what is on disk rather than by how long hukan has run.
-    let archivedLive = sessions.filter { archivedSessionIDs.contains($0.id) }
-      .map(\.id.uuidString)
-    coder.encode(
-      Array(Set(archivedLive).union(unresolvedArchived)) as NSArray,
-      forKey: Key.archivedSessionIDs)
-
-    // Sessions worth storing: a non-default mode/effort, or one that has run (so its model is
-    // known and can be shown instantly next launch instead of flashing the default). This is a
-    // preference map, not the session list — sessions stay disk-derived — so a stale entry for
-    // a session that is gone is simply ignored.
-    let customised = sessions.filter {
-      $0.permissionMode != AgentSession.defaultPermissionMode || $0.effort != "default"
-        || $0.reportedModel != nil
-    }
-    coder.encode(customised.map(\.id.uuidString) as NSArray, forKey: Key.prefSessionIDs)
-    coder.encode(customised.map(\.permissionMode.rawValue) as NSArray, forKey: Key.prefModes)
-    coder.encode(customised.map(\.effort) as NSArray, forKey: Key.prefEfforts)
-    coder.encode(customised.map(\.model) as NSArray, forKey: Key.prefModels)
-
     // Type-ahead the agent has not consumed yet: kept per session so a restart does not throw
     // away lines you queued while it was working. Restored as drafts, not re-sent (see
     // applyRestoredPrefs) — nested arrays because a queued line can itself contain newlines.
@@ -1310,7 +1250,7 @@ final class Workspace {
       forKey: Key.queueMessages)
 
     // The composer draft you were part-way through typing, kept per session so a restart does
-    // not lose it. Parallel string arrays, same map-not-list rule as everything above.
+    // not lose it. Parallel string arrays, a map rather than a list like the queue above.
     let withDraft = sessions.filter { !$0.draft.isEmpty }
     coder.encode(withDraft.map(\.id.uuidString) as NSArray, forKey: Key.draftSessionIDs)
     coder.encode(withDraft.map(\.draft) as NSArray, forKey: Key.draftTexts)
@@ -1323,7 +1263,7 @@ final class Workspace {
     coder.encode(memories.map(\.1) as NSArray, forKey: Key.modMemories)
 
     // A stranding is kept while its session is here, and carried forward untouched while its
-    // repository is not open in this window — the archive flags' rule (see `unresolvedArchived`).
+    // repository is not open in this window, so opening it again finds the session.
     var strandings: [UUID: Stranding] = [:]
     let openRepositories = Set(repositories.map(\.id))
     for (id, mark) in restoredStrandings where !openRepositories.contains(mark.repositoryID) {
@@ -1344,27 +1284,6 @@ final class Workspace {
     coder.encode(stranded.map(\.value.home.uuidString) as NSArray, forKey: Key.strandedHomes)
     coder.encode(
       stranded.map(\.value.repositoryID) as NSArray, forKey: Key.strandedRepositories)
-
-    let withTags = sessions.filter { !$0.tags.isEmpty }
-    coder.encode(withTags.map(\.id.uuidString) as NSArray, forKey: Key.tagSessionIDs)
-    coder.encode(withTags.map { $0.tags as NSArray } as NSArray, forKey: Key.tagValues)
-
-    let withOrigin = sessions.compactMap { session in session.origin.map { (session.id, $0) } }
-    coder.encode(withOrigin.map(\.0.uuidString) as NSArray, forKey: Key.originSessionIDs)
-    coder.encode(withOrigin.map(\.1.parentID.uuidString) as NSArray, forKey: Key.originParents)
-    coder.encode(withOrigin.map { $0.1.name ?? "" } as NSArray, forKey: Key.originNames)
-    coder.encode(withOrigin.map { $0.1.detached ? "1" : "" } as NSArray, forKey: Key.originDetached)
-    coder.encode(withOrigin.map(\.1.familyID.uuidString) as NSArray, forKey: Key.originFamilies)
-
-    // When you last instructed each session — the rail's sort key. Stored because it is view
-    // state with no owner elsewhere; the mtime it used to be re-derived from answers a different
-    // question and so reordered the rail on every restart. Only an instructed session is worth a
-    // slot; the rest seed from mtime the first time they are seen.
-    let instructed = sessions.filter { $0.lastInstructedAt != .distantPast }
-    coder.encode(instructed.map(\.id.uuidString) as NSArray, forKey: Key.instructedSessionIDs)
-    coder.encode(
-      instructed.map { NSNumber(value: $0.lastInstructedAt.timeIntervalSinceReferenceDate) }
-        as NSArray, forKey: Key.instructedDates)
 
     // Each session's own last-seen roster, so next launch its picker shows the real list before it
     // reconnects. Kept per session (not one shared list), nested arrays keyed by session id — a
@@ -1489,26 +1408,7 @@ final class Workspace {
     case "tag": railSort = sortKind.map { .tag($0) } ?? .lastInstructed
     default: railSort = .lastInstructed
     }
-    // Both forms: the parsed set is what the rail reads, the raw strings are the
-    // carry-forward for ids no session has claimed yet (see `unresolvedArchived`).
-    let archived = strings(coder, Key.archivedSessionIDs)
-    unresolvedArchived = Set(archived)
-    archivedSessionIDs = Set(archived.compactMap(UUID.init(uuidString:)))
-
-    // Hold the per-session preferences until discoverSessions builds the sessions to apply them
-    // to (via applyRestoredPrefs). Kept as a map so it survives repeated discovery.
-    let prefIDs = strings(coder, Key.prefSessionIDs)
-    let prefModes = strings(coder, Key.prefModes)
-    let prefEfforts = strings(coder, Key.prefEfforts)
-    let prefModels = strings(coder, Key.prefModels)
-    restoredPrefs = [:]
-    for (index, idString) in prefIDs.enumerated() {
-      let mode =
-        index < prefModes.count ? PermissionMode(rawValue: prefModes[index]) ?? .default : .default
-      let effort = index < prefEfforts.count ? prefEfforts[index] : "default"
-      let model = index < prefModels.count ? prefModels[index] : ""
-      restoredPrefs[idString] = (mode, effort, model)
-    }
+    importLegacyNotes(from: coder)
 
     let queueIDs = strings(coder, Key.queueSessionIDs)
     let queueBlocks =
@@ -1551,37 +1451,6 @@ final class Workspace {
         worktree: GoneWorktree(
           url: URL(fileURLWithPath: strandedPaths[index]), branch: branch.isEmpty ? nil : branch),
         home: home, repositoryID: strandedRepositories[index])
-    }
-
-    let tagIDs = strings(coder, Key.tagSessionIDs)
-    let tagValues = nestedStrings(coder, Key.tagValues)
-    restoredTags = [:]
-    for (index, idString) in tagIDs.enumerated() where index < tagValues.count {
-      restoredTags[idString] = tagValues[index]
-    }
-
-    let originIDs = strings(coder, Key.originSessionIDs)
-    let originParents = strings(coder, Key.originParents)
-    let originNames = strings(coder, Key.originNames)
-    let originDetached = strings(coder, Key.originDetached)
-    let originFamilies = strings(coder, Key.originFamilies)
-    restoredOrigins = [:]
-    for (index, idString) in originIDs.enumerated() where index < originParents.count {
-      guard let parent = UUID(uuidString: originParents[index]) else { continue }
-      let name = index < originNames.count ? originNames[index] : ""
-      restoredOrigins[idString] = SessionOrigin(
-        parentID: parent, name: name.isEmpty ? nil : name,
-        detached: index < originDetached.count && originDetached[index] == "1",
-        familyID: index < originFamilies.count ? UUID(uuidString: originFamilies[index]) : nil)
-    }
-
-    let instructedIDs = strings(coder, Key.instructedSessionIDs)
-    let instructedDates =
-      (coder.decodeArrayOfObjects(ofClass: NSNumber.self, forKey: Key.instructedDates) ?? [])
-      .map(\.doubleValue)
-    restoredInstructedAt = [:]
-    for (index, idString) in instructedIDs.enumerated() where index < instructedDates.count {
-      restoredInstructedAt[idString] = Date(timeIntervalSinceReferenceDate: instructedDates[index])
     }
 
     // Rebuild each session's roster before discovery, so `applyRestoredPrefs` can seed it into that
@@ -1789,5 +1658,147 @@ final class Workspace {
   /// session's roster fields). Decoding the outer and inner `NSArray`/`NSString` in one call.
   private func nestedStrings(_ coder: NSCoder, _ key: String) -> [[String]] {
     (coder.decodeObject(of: [NSArray.self, NSString.self], forKey: key) as? [[String]]) ?? []
+  }
+}
+
+// MARK: - Session notes
+
+extension Workspace {
+  /// Something a session's note is made of changed; save at the end of this turn of the run loop,
+  /// once however many changes it carries.
+  func notesChanged() {
+    guard !notesSavePending else { return }
+    notesSavePending = true
+    DispatchQueue.main.async { [weak self] in self?.saveNotes() }
+  }
+
+  /// Write every live session's note to its repository's file. Only the live sessions: a session
+  /// of a repository this window does not hold is not this window's to speak for.
+  func saveNotes() {
+    notesSavePending = false
+    var byRepository: [String: [UUID: (from: SessionNote, to: SessionNote)]] = [:]
+    for session in sessions {
+      guard let repository = worktree(id: session.worktreeID)?.repositoryID else { continue }
+      let old = savedNotes[session.id] ?? SessionNote()
+      let new = note(for: session)
+      if new != old { byRepository[repository, default: [:]][session.id] = (old, new) }
+    }
+    for (repository, changes) in byRepository
+    where notes.update(changes, inRepository: repository) {
+      for (id, change) in changes { savedNotes[id] = change.to }
+    }
+  }
+
+  /// What `session` would be written down as.
+  func note(for session: AgentSession) -> SessionNote {
+    return SessionNote(
+      tags: session.tags.isEmpty ? nil : session.tags,
+      archived: archivedSessionIDs.contains(session.id) ? true : nil,
+      instructedAt: session.lastInstructedAt == .distantPast ? nil : session.lastInstructedAt,
+      origin: session.origin.map {
+        SessionNote.Origin(
+          parentID: $0.parentID, name: $0.name, detached: $0.detached ? true : nil,
+          familyID: $0.familyID)
+      },
+      permissionMode: session.permissionMode == AgentSession.defaultPermissionMode
+        ? nil : session.permissionMode.rawValue,
+      effort: session.effort == "default" ? nil : session.effort,
+      // A picked model is display continuity only — the engine remembers its own across a
+      // resume, and this is never forced onto it (see `applyNote`).
+      model: session.model == "default" ? nil : session.model)
+  }
+
+  /// Give a session discovery just built its note. `fallback` is the rail's sort key when the note
+  /// has none — the transcript's mtime, which answers "when did this last emit" rather than "when
+  /// did you last instruct it", so a stored stamp always wins and mtime only seeds a session no
+  /// window has seen. It used to be the key outright, and it moves for reasons that are not
+  /// instructions: the agent's own output, and the `last-prompt` line a quitting engine appends,
+  /// which re-stamps every attached session within the same second and so reshuffled the day's
+  /// rows on every restart.
+  func applyNote(to session: AgentSession, inRepository repository: String?, fallback: Date) {
+    let note = repository.flatMap { notes.note(for: session.id, inRepository: $0) } ?? SessionNote()
+    // What the file says is what a save diffs against — so the mtime seed below, which it does
+    // not say, is written down the first time this session is saved.
+    savedNotes[session.id] = note
+    if let mode = note.permissionMode.flatMap(PermissionMode.init(rawValue:)) {
+      session.permissionMode = mode
+    }
+    if let effort = note.effort { session.effort = effort }
+    if let model = note.model, !model.isEmpty { session.model = model }
+    if let tags = note.tags { session.setTags(tags) }
+    if let origin = note.origin {
+      session.origin = SessionOrigin(
+        parentID: origin.parentID, name: origin.name, detached: origin.detached ?? false,
+        familyID: origin.familyID)
+    }
+    session.lastInstructedAt = note.instructedAt ?? fallback
+    if note.archived == true {
+      archivedSessionIDs.insert(session.id)
+    } else {
+      archivedSessionIDs.remove(session.id)
+    }
+  }
+
+  /// Drop the notes of sessions Claude Code no longer has, once per repository per run — after
+  /// the first discovery, which is the first moment the live sessions are known.
+  func pruneNotes() {
+    for repository in repositories {
+      let worktreeIDs = Set(repository.worktrees.map(\.id))
+      let live = Set(sessions.filter { worktreeIDs.contains($0.worktreeID) }.map(\.id))
+      notes.prune(
+        repository: repository.id, keeping: live, exists: transcriptExists)
+    }
+  }
+
+  /// Hand what an older window state kept per session to the store, once: the keys are not
+  /// written any more, so the next save drops them from the state.
+  func importLegacyNotes(from coder: NSCoder) {
+    typealias Legacy = Key.Legacy
+    var imported: [UUID: SessionNote] = [:]
+    func edit(_ idString: String, _ change: (inout SessionNote) -> Void) {
+      guard let id = UUID(uuidString: idString) else { return }
+      change(&imported[id, default: SessionNote()])
+    }
+    for idString in strings(coder, Legacy.archivedSessionIDs) {
+      edit(idString) { $0.archived = true }
+    }
+    let modes = strings(coder, Legacy.prefModes)
+    let efforts = strings(coder, Legacy.prefEfforts)
+    let models = strings(coder, Legacy.prefModels)
+    for (index, idString) in strings(coder, Legacy.prefSessionIDs).enumerated() {
+      edit(idString) {
+        $0.permissionMode = index < modes.count ? modes[index] : nil
+        $0.effort = index < efforts.count ? efforts[index] : nil
+        $0.model = index < models.count && !models[index].isEmpty ? models[index] : nil
+      }
+    }
+    let tagValues = nestedStrings(coder, Legacy.tagValues)
+    for (index, idString) in strings(coder, Legacy.tagSessionIDs).enumerated()
+    where index < tagValues.count && !tagValues[index].isEmpty {
+      edit(idString) { $0.tags = tagValues[index] }
+    }
+    let parents = strings(coder, Legacy.originParents)
+    let names = strings(coder, Legacy.originNames)
+    let detached = strings(coder, Legacy.originDetached)
+    let families = strings(coder, Legacy.originFamilies)
+    for (index, idString) in strings(coder, Legacy.originSessionIDs).enumerated()
+    where index < parents.count {
+      guard let parent = UUID(uuidString: parents[index]) else { continue }
+      let name = index < names.count ? names[index] : ""
+      edit(idString) {
+        $0.origin = SessionNote.Origin(
+          parentID: parent, name: name.isEmpty ? nil : name,
+          detached: index < detached.count && detached[index] == "1" ? true : nil,
+          familyID: index < families.count ? UUID(uuidString: families[index]) ?? parent : parent)
+      }
+    }
+    let dates =
+      (coder.decodeArrayOfObjects(ofClass: NSNumber.self, forKey: Legacy.instructedDates) ?? [])
+      .map(\.doubleValue)
+    for (index, idString) in strings(coder, Legacy.instructedSessionIDs).enumerated()
+    where index < dates.count {
+      edit(idString) { $0.instructedAt = Date(timeIntervalSinceReferenceDate: dates[index]) }
+    }
+    notes.importLegacy(imported, exists: transcriptExists)
   }
 }

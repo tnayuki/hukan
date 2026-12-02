@@ -155,7 +155,13 @@ final class AgentSession {
   /// precisely on each send — and on each message the engine replays from Remote Control or from
   /// another session, which are instructions too. `/login` and a dropped signed-out send do not
   /// count.
-  var lastInstructedAt = Date.distantPast
+  var lastInstructedAt = Date.distantPast {
+    didSet { if lastInstructedAt != oldValue { onNoteChange?() } }
+  }
+
+  /// Something the session's note is made of changed — its tags, origin, instruction stamp or
+  /// composer choices (`SessionNote`). The workspace holding it saves.
+  var onNoteChange: (() -> Void)?
 
   /// How long ago `date` was, at the coarsest unit that still says something — `12s`, `3m`, `5h`,
   /// `2d` — or nil for the distant past, which is a session nobody has instructed yet. The rail's
@@ -283,15 +289,23 @@ final class AgentSession {
   /// Per-session choices shown in the composer. Both apply at launch (`--model`,
   /// `--permission-mode`) and can be changed on a live session, so a picker is honest at any
   /// point in the conversation, not just before the first message.
-  var model = "default"
-  var permissionMode: PermissionMode = AgentSession.defaultPermissionMode
+  var model = "default" {
+    didSet { if model != oldValue { onNoteChange?() } }
+  }
+  var permissionMode: PermissionMode = AgentSession.defaultPermissionMode {
+    didSet { if permissionMode != oldValue { onNoteChange?() } }
+  }
   /// The model the engine reported running (a resolved id like `claude-sonnet-5`), from
   /// system/init. Drives the picker's display so it shows what is actually running — in
   /// particular the model the engine remembered across a resume, which our default would not.
-  var reportedModel: String?
+  var reportedModel: String? {
+    didSet { if reportedModel != oldValue { onNoteChange?() } }
+  }
   /// Reasoning effort passed as `--effort`. Launch-only (no runtime control), so a change lands
   /// the next time the session starts — which the app's restart makes easy.
-  var effort = "default"
+  var effort = "default" {
+    didSet { if effort != oldValue { onNoteChange?() } }
+  }
 
   /// The models the engine advertised for this session (from its initialize reply). Empty until
   /// the session has connected; the picker falls back to a small fixed list until then.
@@ -358,8 +372,10 @@ final class AgentSession {
   var draft: String = ""
 
   /// The session that started this one through `start_session`, if one did (see `SessionOrigin`).
-  /// View state like the tags: the window saves it, and nothing on disk outside hukan knows of it.
-  var origin: SessionOrigin?
+  /// Kept with the session's notes like the tags, since nothing on disk outside hukan knows of it.
+  var origin: SessionOrigin? {
+    didSet { if origin != oldValue { onNoteChange?() } }
+  }
 
   /// Whose message opened the turn now running — the person's, another session's, or one of
   /// hukan's own reports from the sessions this one started. A turn the person did not open may
@@ -393,9 +409,11 @@ final class AgentSession {
   var onEngineFailed: ((String) -> Void)?
 
   /// What the session is labelled with on the rail — `kind: value` strings, set by the agent
-  /// through the hosted `set_tags` or by hand from the rail (see `SessionTags`). View state: the
-  /// window saves it, nothing on disk outside hukan knows of it.
-  private(set) var tags: [String] = []
+  /// through the hosted `set_tags` or by hand from the rail (see `SessionTags`). Kept with the
+  /// session's notes (`SessionNotesStore`), since nothing on disk outside hukan knows of it.
+  private(set) var tags: [String] = [] {
+    didSet { onNoteChange?() }
+  }
   /// The agent changed the tags, so the rail has a row to redraw and the window state to save.
   /// Only the agent's change is reported here: the window makes the others itself.
   var onTagsChange: (() -> Void)?

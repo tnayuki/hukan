@@ -115,6 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
   /// lets the kernel actually reap the children before we exit, so none reparents.
   func applicationWillTerminate(_ notification: Notification) {
     EditSocket.stop()
+    // A note changed in this turn of the run loop has a save queued for the next, which never comes.
+    for controller in WorkspaceWindowController.all { controller.workspace.saveNotes() }
     // A Windows build's QEMU is a process of its own, and its half-made disk goes at next launch.
     WindowsTemplateBuilder.running?.terminate()
     // The sessions being deleted are in it too: their engines are mid-exit, and one nobody
