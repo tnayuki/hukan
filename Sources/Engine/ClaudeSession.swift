@@ -1448,8 +1448,8 @@ enum ClaudeSessionStore {
     /// When the last thing in the transcript happened, so a message sent now is measured
     /// against the real conversation and not against the moment the file was read.
     let lastStamp: Date?
-    /// Estimated USD for the whole conversation, summed from each assistant record's `usage`
-    /// via `Pricing`. Nil when no priceable usage was found (unknown model, or nothing sent yet).
+    /// Estimated USD for the whole conversation, summed from each assistant message's `usage`
+    /// via `Pricing` (see `estimate`). Nil when no priceable usage was found (unknown model, or nothing sent yet).
     /// A subscription bills no dollars — this is the "if it were API-metered" figure.
     let cost: CostEstimate
     /// Where this read left the file, so what is written next can be picked up without reading
@@ -1657,10 +1657,6 @@ enum ClaudeSessionStore {
     var records: [HistoryRecord] = []
     var title: String?
     var lastStamp: Date?
-    var costUSD: Double?
-    var costApproximate = false
-    var totals = TokenTotals()
-    var byModel: [String: TokenTotals] = [:]
 
     // The name is outside the conversation chain — the last record of the strongest kind anywhere
     // in the file (`namedTitle`) — which is why it is read separately rather than from the walk
@@ -1674,32 +1670,21 @@ enum ClaudeSessionStore {
       records.append(contentsOf: read.records)
       changes.merge(read.changes) { $1 }
       if let stamp = read.records.compactMap(\.stamp).last { lastStamp = stamp }
-      if read.usd > 0 { costUSD = (costUSD ?? 0) + read.usd }
-      if read.unpriced { costApproximate = true }
-      if let spent = read.tokens {
-        totals.add(spent)
-        byModel[read.model ?? "", default: TokenTotals()].add(spent)
-      }
     }
 
     attach(changes, to: &records)
     return History(
       title: title, records: records, lastStamp: lastStamp,
-      cost: CostEstimate(
-        usd: costUSD, approximate: costApproximate, tokens: totals, byModel: byModel),
+      cost: estimate(branch),
       cursor: HistoryCursor(
         offset: consumedBytes(of: data), lastUUID: branch.last?["uuid"] as? String))
   }
 
   /// One line of a transcript read as what it contributes: the blocks it puts in the
-  /// conversation, and the usage it spent. Shared by the walk above and the tail read below, so
+  /// conversation. Shared by the walk above and the tail read below, so
   /// a conversation being followed and one loaded whole cannot come out different.
   private struct ParsedRecord {
     var records: [HistoryRecord] = []
-    var usd: Double = 0
-    var unpriced = false
-    var tokens: TokenTotals?
-    var model: String?
     /// The lines a tool call changed, by the call's id, from its result — which is a line of its
     /// own after the call's, so it is put on the call's record by whoever holds both.
     var changes: [String: LineChanges] = [:]
@@ -1829,11 +1814,6 @@ enum ClaudeSessionStore {
       guard let message = record["message"] as? [String: Any],
         let blocks = message["content"] as? [[String: Any]]
       else { return out }
-      let priced = priced(record)
-      out.usd = priced.usd
-      out.unpriced = priced.unpriced
-      out.tokens = tokens(of: record)
-      out.model = model(of: record)
       // The engine files a failed request as an assistant record of its own, flagged rather
       // than worded — so the flag is what is read. Matching the text would be matching the
       // engine's own phrasing, which moves on an upgrade.
@@ -1932,7 +1912,7 @@ enum ClaudeSessionStore {
   /// Estimated cost for a session, re-read from its transcript without building the styled
   /// conversation — cheap enough to call at each turn's end to refresh the header figure.
   /// `usd` is nil when the transcript is missing or has no priceable usage. Sums each assistant
-  /// record's `usage` via `Pricing`, sidechain records skipped.
+  /// message's `usage` via `Pricing` (see `estimate`), sidechain records skipped.
   ///
   /// Unlike `history`, this reads every line rather than the live branch: a rollback un-says a
   /// message but does not un-spend it, and the figure is what the conversation cost, not what is
@@ -1943,15 +1923,43 @@ enum ClaudeSessionStore {
       return CostEstimate(usd: nil, approximate: false, tokens: TokenTotals(), byModel: [:])
     }
 
+    // Only what `estimate` reads is kept — the message's id, model and usage — so a transcript
+    // tens of megabytes long is not held whole, tool results and all, until it is summed.
+    let records = data.split(separator: 0x0a).compactMap { line -> [String: Any]? in
+      guard let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+        record["isSidechain"] as? Bool != true,
+        record["type"] as? String == "assistant",
+        let message = record["message"] as? [String: Any]
+      else { return nil }
+      return [
+        "type": "assistant",
+        "message": message.filter { ["id", "model", "usage"].contains($0.key) },
+      ]
+    }
+    return estimate(records)
+  }
+
+  /// Sum the usage of `records`, counting each API message once.
+  ///
+  /// The engine writes one assistant response as one record per content block — a thinking
+  /// block, a text and three tool calls are five records — and stamps every one of them with the
+  /// whole response's `usage` under the same `message.id`. Summed per record, a session read
+  /// twice or more what it spent. So a message is counted by its id, from the last record that
+  /// carries it; a record without an id (a synthetic one) counts on its own.
+  static func estimate(_ records: [[String: Any]]) -> CostEstimate {
+    var order: [String] = []
+    var latest: [String: [String: Any]] = [:]
+    for (index, record) in records.enumerated() where record["type"] as? String == "assistant" {
+      let key = ((record["message"] as? [String: Any])?["id"] as? String) ?? "#\(index)"
+      if latest.updateValue(record, forKey: key) == nil { order.append(key) }
+    }
+
     var total: Double?
     var approximate = false
     var totals = TokenTotals()
     var byModel: [String: TokenTotals] = [:]
-    for line in data.split(separator: 0x0a) {
-      guard let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-        record["isSidechain"] as? Bool != true,
-        record["type"] as? String == "assistant"
-      else { continue }
+    for key in order {
+      guard let record = latest[key] else { continue }
       let priced = priced(record)
       if priced.usd > 0 { total = (total ?? 0) + priced.usd }
       if priced.unpriced { approximate = true }
