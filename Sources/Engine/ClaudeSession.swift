@@ -1472,11 +1472,11 @@ enum ClaudeSessionStore {
     case unchanged
     /// Records to put after what is already shown, and where to read from next.
     ///
-    /// `changes` are the lines changed by calls drawn before this read, whose results arrived in
-    /// it — keyed by the call's id, for the caller to put on lines it already shows.
+    /// `outcomes` are what the results of calls drawn before this read said, the results having
+    /// arrived in it — keyed by the call's id, for the caller to put on lines it already shows.
     case appended(
       records: [HistoryRecord], cursor: HistoryCursor, title: String?,
-      changes: [String: LineChanges])
+      outcomes: [String: ToolOutcome])
     /// The file cannot be continued from where it was left: it shrank, or what was appended
     /// hangs off something other than the last line taken. That is a rollback, which moves the
     /// branch rather than extending it, so the conversation has to be walked again from the top.
@@ -1663,16 +1663,16 @@ enum ClaudeSessionStore {
     // below.
     title = namedTitle(inTranscript: data)
 
-    var changes: [String: LineChanges] = [:]
+    var outcomes: [String: ToolOutcome] = [:]
     let branch = liveBranch(inTranscript: data, sidechain: sidechain)
     for record in branch {
       let read = parsed(record)
       records.append(contentsOf: read.records)
-      changes.merge(read.changes) { $1 }
+      outcomes.merge(read.outcomes) { $1 }
       if let stamp = read.records.compactMap(\.stamp).last { lastStamp = stamp }
     }
 
-    attach(changes, to: &records)
+    attach(outcomes, to: &records)
     return History(
       title: title, records: records, lastStamp: lastStamp,
       cost: estimate(branch),
@@ -1685,26 +1685,49 @@ enum ClaudeSessionStore {
   /// a conversation being followed and one loaded whole cannot come out different.
   private struct ParsedRecord {
     var records: [HistoryRecord] = []
-    /// The lines a tool call changed, by the call's id, from its result — which is a line of its
-    /// own after the call's, so it is put on the call's record by whoever holds both.
-    var changes: [String: LineChanges] = [:]
+    /// What each tool call's result said, by the call's id — a line of its own after the call's,
+    /// so it is put on the call's record by whoever holds both.
+    var outcomes: [String: ToolOutcome] = [:]
   }
 
-  /// Put the lines each call changed on the record of that call; what is left names calls that
-  /// are not among `records`.
+  /// What a call's result says about it: the lines it changed, and what it returned.
+  struct ToolOutcome {
+    var changes: LineChanges?
+    var result: ToolResult?
+  }
+
+  /// Put each call's outcome on the record of that call; what is left names calls that are not
+  /// among `records`.
   @discardableResult
-  private static func attach(_ changes: [String: LineChanges], to records: inout [HistoryRecord])
-    -> [String: LineChanges]
+  private static func attach(_ outcomes: [String: ToolOutcome], to records: inout [HistoryRecord])
+    -> [String: ToolOutcome]
   {
-    var left = changes
+    var left = outcomes
     guard !left.isEmpty else { return left }
     for index in records.indices {
       guard let id = records[index].toolUseID, let found = left.removeValue(forKey: id) else {
         continue
       }
-      records[index].changes = found
+      records[index].changes = found.changes
+      records[index].result = found.result
     }
     return left
+  }
+
+  /// What one `tool_result` block returned: its text — a bare string, or the text blocks of a list
+  /// — and the base64 images in that list. Nil when it returned neither.
+  static func toolResult(_ block: [String: Any]) -> ToolResult? {
+    guard block["type"] as? String == "tool_result" else { return nil }
+    let isError = block["is_error"] as? Bool == true
+    if let text = block["content"] as? String {
+      return text.isEmpty ? nil : ToolResult(text: text, isError: isError)
+    }
+    guard let items = block["content"] as? [[String: Any]] else { return nil }
+    let text = items.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+      .joined(separator: "\n")
+    let images = images(in: items)
+    guard !text.isEmpty || !images.isEmpty else { return nil }
+    return ToolResult(text: text, images: images, isError: isError)
   }
 
   /// The lines a tool's result says it changed, from the patch the engine attaches to an Edit's
@@ -1799,11 +1822,17 @@ enum ClaudeSessionStore {
       if let id = answeredToolUseID(in: message["content"]),
         let changes = lineChanges(inToolResult: record["toolUseResult"])
       {
-        out.changes[id] = changes
+        out.outcomes[id, default: ToolOutcome()].changes = changes
+      }
+      for block in (message["content"] as? [[String: Any]]) ?? [] {
+        guard let id = block["tool_use_id"] as? String, let returned = toolResult(block) else {
+          continue
+        }
+        out.outcomes[id, default: ToolOutcome()].result = returned
       }
       // A message that was only an image is still a message — the turn below answers it.
       let texts = userTexts(in: message["content"])
-      let images = userImages(in: message["content"])
+      let images = images(in: message["content"])
       if !texts.isEmpty || !images.isEmpty {
         let text = texts.joined(separator: "\n")
         out.records.append(
@@ -1884,7 +1913,7 @@ enum ClaudeSessionStore {
     guard whole > 0 else { return .unchanged }
 
     var records: [HistoryRecord] = []
-    var changes: [String: LineChanges] = [:]
+    var outcomes: [String: ToolOutcome] = [:]
     var last = cursor.lastUUID
     var title: (rank: Int, title: String)?
     let complete = data[data.startIndex..<data.index(data.startIndex, offsetBy: whole)]
@@ -1904,12 +1933,12 @@ enum ClaudeSessionStore {
       last = uuid
       let read = parsed(record)
       records.append(contentsOf: read.records)
-      changes.merge(read.changes) { $1 }
+      outcomes.merge(read.outcomes) { $1 }
     }
     return .appended(
       records: records,
       cursor: HistoryCursor(offset: cursor.offset + whole, lastUUID: last), title: title?.title,
-      changes: attach(changes, to: &records))
+      outcomes: attach(outcomes, to: &records))
   }
 
   /// Estimated cost for a session, re-read from its transcript without building the styled
@@ -1992,11 +2021,11 @@ enum ClaudeSessionStore {
     return candidates.filter { !$0.hasPrefix("<") && !$0.isEmpty }
   }
 
-  /// The images a person sent with a message: each top-level base64 image block, decoded. Only
-  /// the top level — an image inside a `tool_result` is a tool's output, which the transcript
-  /// does not draw. The engine files every image this way, wherever it was pasted, so this is
-  /// also how an image sent from the desktop app or a phone reaches the transcript.
-  static func userImages(in content: Any?) -> [Data] {
+  /// The base64 image blocks of one content list, decoded, in order. Only that list's own — an
+  /// image inside one of its `tool_result`s belongs to that result (`toolResult`), not to the
+  /// message. Read for a message's own images, which the engine files this way wherever they were
+  /// pasted — here, in the desktop app, on a phone — and for a result's.
+  static func images(in content: Any?) -> [Data] {
     guard let blocks = content as? [[String: Any]] else { return [] }
     return blocks.compactMap { block in
       guard block["type"] as? String == "image",

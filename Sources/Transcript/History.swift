@@ -34,6 +34,8 @@ struct HistoryRecord {
   /// The lines a `toolUse` changed, as its result reported them — filled in once the result has
   /// been read, which is a later line of the file than the call.
   var changes: LineChanges?
+  /// What a `toolUse` returned, filled in from its result the same way `changes` is.
+  var result: ToolResult?
   /// Who sent a `userText` nobody typed in this conversation: the name of the Claude session that
   /// sent it (`SendMessage`). Nil for a message typed here, which is every other one.
   let from: String?
@@ -75,7 +77,7 @@ extension Transcript {
   }
 
   /// Render a saved conversation into the transcript, a time separator wherever it paused.
-  /// Mirrors the live path's block choices (thinking and tool results left out), so a restored
+  /// Mirrors the live path's block choices (thinking left out), so a restored
   /// session and a running one look the same.
   ///
   /// `previousStamp` is the last stamp of whatever was rendered before this batch — the one
@@ -124,7 +126,7 @@ extension Transcript {
         result.append(
           toolUse(
             name: name, input: input, subagent: child, id: record.toolUseID,
-            changes: record.changes))
+            changes: record.changes, result: record.result))
       }
     }
     return result

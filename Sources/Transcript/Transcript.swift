@@ -33,11 +33,14 @@ public final class ToolCallToken {
   /// The lines the call changed, once its result has said. A var because the result arrives after
   /// the line is drawn, and both fold states are rebuilt from the token.
   public var changes: LineChanges?
+  /// What the call returned, once it has — drawn under the command when the call is opened. A var
+  /// for the same reason as `changes`.
+  public var result: ToolResult?
 
   public init(
     name: String, summary: String, full: String, rendersMarkdown: Bool = false,
     subagent: (() -> NSAttributedString?)? = nil, toolUseID: String? = nil,
-    changes: LineChanges? = nil
+    changes: LineChanges? = nil, result: ToolResult? = nil
   ) {
     self.name = name
     self.summary = summary
@@ -46,6 +49,22 @@ public final class ToolCallToken {
     self.subagent = subagent
     self.toolUseID = toolUseID
     self.changes = changes
+    self.result = result
+  }
+}
+
+/// What a tool call returned, as its `tool_result` carried it: the text, and the images a tool
+/// such as `Read` on a picture or a screenshot hands back as base64 blocks.
+public struct ToolResult {
+  public var text: String
+  public var images: [Data]
+  /// The engine's own flag, not a reading of the text — see `is_error` in the model principles.
+  public var isError: Bool
+
+  public init(text: String, images: [Data] = [], isError: Bool = false) {
+    self.text = text
+    self.images = images
+    self.isError = isError
   }
 }
 
@@ -942,10 +961,11 @@ public enum Transcript {
   /// sent.
   ///
   /// `changes` is what the call did to the file it wrote, drawn at the end of its line; `id` is the
-  /// call's own, which is how a result arriving after the line is drawn finds it.
+  /// call's own, which is how a result arriving after the line is drawn finds it. `result` is what
+  /// the call returned, when it is already known — a conversation read back off disk.
   public static func toolUse(
     name: String, input: [String: Any], subagent: (() -> NSAttributedString?)? = nil,
-    id: String? = nil, changes: LineChanges? = nil
+    id: String? = nil, changes: LineChanges? = nil, result: ToolResult? = nil
   ) -> NSAttributedString {
     // Nothing at all for a call that has a card — and nothing rather than a filter in `render`,
     // so the time separators land in exactly the same places whether a conversation is rendered
@@ -962,21 +982,23 @@ public enum Transcript {
     }
     let argument = toolArgument(tool: name, input: input)
 
-    // Something to hide — a multi-line command, or a single line clipped in its summary — folds
-    // behind a disclosure. Folded is the default, and folded is plain text: a clickable line
-    // carrying the payload, no view attachment until it is opened (see `toolCallLinkRun` and the
-    // transcript view's delegate). A short call has nothing to reveal, so it is the same shape
-    // without the click.
+    // Something to hide — a multi-line command, a single line clipped in its summary, or what the
+    // call returned — folds behind a disclosure. Folded is the default, and folded is plain text:
+    // a clickable line carrying the payload, no view attachment until it is opened (see
+    // `toolCallLinkRun` and the transcript view's delegate). A call with an id always folds, since
+    // its result is something to reveal — and it folds whether or not that result has arrived, so
+    // a call drawn live, before its result, has the shape it has when read back. Only a call with
+    // no id (nothing could ever answer it) is the same shape without the click.
     // Both forms get the same top and bottom breathing room, so a tool call sits apart from the
     // prose around it and from the next call instead of crowding against them.
-    let result = NSMutableAttributedString(attributedString: spacer(7))
+    let block = NSMutableAttributedString(attributedString: spacer(7))
     // A subagent's conversation is something to open whatever the prompt's length.
     let child = launchesSubagent(tool: name) ? subagent : nil
-    if let argument, argument.full != argument.summary || child != nil {
+    if id != nil || (argument.map { $0.full != $0.summary } ?? false) || child != nil {
       let token = ToolCallToken(
-        name: name, summary: argument.summary, full: argument.full, subagent: child,
-        toolUseID: id, changes: changes)
-      result.append(toolCallLinkRun(token))
+        name: name, summary: argument?.summary ?? "", full: argument?.full ?? "",
+        subagent: child, toolUseID: id, changes: changes, result: result)
+      block.append(toolCallLinkRun(token))
     } else {
       let line = NSMutableAttributedString(
         string: name, attributes: [.font: mono, .foregroundColor: NSColor.secondaryLabelColor])
@@ -986,11 +1008,11 @@ public enum Transcript {
           attributes: [.font: mono, .foregroundColor: NSColor.tertiaryLabelColor]))
       if let id { line.addAttribute(toolUseIDKey, value: id, range: whole(line)) }
       if let changes { line.append(changesRun(changes, attributes: [:])) }
-      result.append(line)
+      block.append(line)
     }
-    result.append(NSAttributedString(string: "\n", attributes: [.font: mono]))
-    result.append(spacer(3))
-    return result
+    block.append(NSAttributedString(string: "\n", attributes: [.font: mono]))
+    block.append(spacer(3))
+    return block
   }
 
   /// The custom attribute both fold states carry, so a click can recover the call's payload.
@@ -999,7 +1021,7 @@ public enum Transcript {
   /// far the block runs and fold all of it back into the one-line form.
   public static let toolExpandedKey = NSAttributedString.Key("hukan.toolCallExpanded")
   /// The call's id, across the part of its line the lines it changed are drawn after — the name
-  /// and summary of a short call, the whole folded line, the header of an opened one.
+  /// and summary of a call with no fold, the whole folded line, the header of an opened one.
   public static let toolUseIDKey = NSAttributedString.Key("hukan.toolUseID")
 
   /// `  +12 −3`, green then red, after a call's line: the lines that call changed. Only a count
@@ -1091,14 +1113,76 @@ public enum Transcript {
       result.append(changesRun(changes, attributes: [.link: toolCallLinkURL]))
     }
     result.append(NSAttributedString(string: "\n", attributes: [.font: mono]))
-    result.append(codeBlock(token.full.components(separatedBy: "\n")))
-    if let child = token.subagent?(), child.length > 0 {
-      result.append(subagentBlock(child))
+    if !token.full.isEmpty {
+      result.append(codeBlock(token.full.components(separatedBy: "\n")))
+    }
+    // A subagent's own transcript already ends in the report its call returned, so the result
+    // under it would say that report twice. An error is not that report — a call can fail after
+    // its subagent wrote a few lines — so it is shown whatever is above it.
+    let child = token.subagent?()
+    if let child, child.length > 0 { result.append(subagentBlock(child)) }
+    if let returned = token.result, (child?.length ?? 0) == 0 || returned.isError {
+      result.append(resultBlock(returned))
     }
     result.addAttributes(
       [toolTokenKey: token, toolExpandedKey: true],
       range: NSRange(location: 0, length: result.length))
     return result
+  }
+
+  /// What a call returned, under a line saying which it is — a result, or the error the engine
+  /// flagged: its text whole, as a code slab like the command above it, then each image it carried.
+  /// Whole rather than clipped, since a find opens every call before it searches and a clipped
+  /// result would be a fold acting as a filter on it.
+  static func resultBlock(_ returned: ToolResult) -> NSAttributedString {
+    let result = NSMutableAttributedString(attributedString: spacer(4))
+    result.append(
+      NSAttributedString(
+        string: (returned.isError ? "Error" : "Result") + "\n",
+        attributes: [
+          .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+          .foregroundColor: returned.isError ? NSColor.systemRed : NSColor.tertiaryLabelColor,
+        ]))
+    if !returned.text.isEmpty {
+      result.append(codeBlock(returned.text.components(separatedBy: "\n")))
+    }
+    // Each image a line of its own, with the room around it a code slab's margin gives the text.
+    for image in returned.images.compactMap(NSImage.init(data:)) {
+      result.append(spacer(6))
+      result.append(imageThumbnail(image, maxSide: 360))
+      result.append(NSAttributedString(string: "\n", attributes: [.font: prose]))
+    }
+    if !returned.images.isEmpty { result.append(spacer(6)) }
+    return result
+  }
+
+  /// Where a result arriving after its call's line was drawn is put: on the call's token, which is
+  /// what an opening reads. A folded call shows no result, so it needs no edit; one already open —
+  /// by a click while it ran, or by a find — is drawn again, and the block to replace and what
+  /// replaces it are returned. Nil for a folded call and for an id no call in `text` carries.
+  public static func settingResult(
+    _ returned: ToolResult, toToolUse id: String, in text: NSAttributedString
+  ) -> (range: NSRange, run: NSAttributedString)? {
+    var found: (token: ToolCallToken, at: Int)?
+    text.enumerateAttribute(toolUseIDKey, in: whole(text), options: .reverse) {
+      value, range, stop in
+      guard value as? String == id else { return }
+      if let token = text.attribute(toolTokenKey, at: range.location, effectiveRange: nil)
+        as? ToolCallToken
+      {
+        found = (token, range.location)
+      }
+      stop.pointee = true
+    }
+    guard let (token, at) = found else { return nil }
+    token.result = returned
+    // The opened block's extent is what its marker spans — the same reading a fold click uses.
+    var extent = NSRange(location: 0, length: 0)
+    guard
+      text.attribute(toolExpandedKey, at: at, longestEffectiveRange: &extent, in: whole(text))
+        != nil
+    else { return nil }
+    return (extent, toolCallExpandedRun(token))
   }
 
   /// A subagent's conversation inside the call that launched it, under a line saying whose it is.
@@ -1269,8 +1353,9 @@ public enum Transcript {
     return (anchor, range)
   }
 
-  private static func imageThumbnail(_ image: NSImage) -> NSAttributedString {
-    let maxSide: CGFloat = 180
+  private static func imageThumbnail(_ image: NSImage, maxSide: CGFloat = 180)
+    -> NSAttributedString
+  {
     let scale = min(1, maxSide / max(image.size.width, image.size.height, 1))
     let attachment = NSTextAttachment()
     attachment.image = image

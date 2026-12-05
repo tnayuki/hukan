@@ -380,10 +380,14 @@ its result has come back — the engine's own patch for that call, so it counts 
 write and nobody else's, even with several sessions in one checkout. A file changed from the shell
 is not counted, and the counts are never added up.
 
+**What a call returned.** Every call opens: under its command is what it returned — the output
+whole, and the images a tool hands back, a `Read` of a picture or a screenshot — or the error the
+engine flagged, in red. Folded, a call shows none of it.
+
 **Search.** Two questions, two places. *Which conversation* is the rail's field, with the same two
 gestures as the panel's: typing filters the sessions by title, `⏎` searches the transcripts
 themselves, off the main thread — the tool calls included, each read by the argument it carries in
-full rather than by the summary its folded line shows. Opening a session under transcript results
+full rather than by the summary its folded line shows, and by what it returned. Opening a session under transcript results
 lands on its first match, highlighted. *Where in this conversation* is the find bar over the transcript, which opens
 every folded tool call and pulls in the history above before it searches, so what it answers for
 is the conversation and not the part of it on screen. Which of the two a find means is where the

@@ -856,7 +856,8 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   /// The tool calls are in it because they are on screen — a `▸ Bash  git worktree add …` line is
   /// as much a part of the conversation as the sentence above it — and each carries its argument
   /// *in full* rather than the 90-character summary the folded line shows, since a fold is a
-  /// reading convenience and must never act as a filter on the search.
+  /// reading convenience and must never act as a filter on the search. What a call returned is in
+  /// it for the same reason: it is what the call shows once opened.
   static func gateText(_ records: [HistoryRecord]) -> String {
     var parts: [String] = []
     for record in records {
@@ -868,6 +869,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         if let argument = Transcript.toolArgument(tool: name, input: input) {
           parts.append(argument.full)
         }
+        if let returned = record.result?.text, !returned.isEmpty { parts.append(returned) }
       }
     }
     return parts.joined(separator: "\n").lowercased()

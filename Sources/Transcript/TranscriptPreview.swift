@@ -185,8 +185,9 @@ public enum RenderCase {
     return text
   }
 
-  /// A short call's plain line, a foldable call's `▸` line, and the same call opened into its
-  /// code-block slab — every tool-call state is text, so all three render here.
+  /// A call with no id's plain line, a call's `▸` line, and calls opened: the command as a
+  /// code-block slab with what it returned under it — text, an image, an error. Every tool-call
+  /// state is text, so all of them render here.
   private static func toolStates() -> NSAttributedString {
     let text = NSMutableAttributedString()
     text.append(
@@ -196,17 +197,48 @@ public enum RenderCase {
         git -C "$w" status --short
       done
       """
-    text.append(Transcript.toolUse(name: "Bash", input: ["command": multiline]))
+    text.append(Transcript.toolUse(name: "Bash", input: ["command": multiline], id: "t1"))
     text.append(
       Transcript.toolUse(
-        name: "Edit", input: ["file_path": "Sources/Hukan/Rail.swift"],
+        name: "Edit", input: ["file_path": "Sources/Hukan/Rail.swift"], id: "t2",
         changes: LineChanges(added: 12, removed: 3)))
     text.append(Transcript.spacer(4))
     text.append(
       Transcript.toolCallExpandedRun(
         ToolCallToken(
-          name: "Bash", summary: "for w in $(git worktree list …", full: multiline)))
+          name: "Bash", summary: "for w in $(git worktree list …", full: multiline,
+          result: ToolResult(text: " M Sources/Hukan/Rail.swift\n?? docs/rail.md"))))
+    text.append(Transcript.spacer(4))
+    text.append(
+      Transcript.toolCallExpandedRun(
+        ToolCallToken(
+          name: "Read", summary: "screenshot.png", full: "screenshot.png",
+          result: ToolResult(text: "", images: [swatch()]))))
+    text.append(Transcript.spacer(4))
+    text.append(
+      Transcript.toolCallExpandedRun(
+        ToolCallToken(
+          name: "Bash", summary: "swift build", full: "swift build",
+          result: ToolResult(text: "error: no such module 'Hukan'", isError: true))))
     return text
+  }
+
+  /// A small picture for a result to carry — a gradient, so its edges and scale read. Fixed sRGB
+  /// colours, not system ones: a system colour resolves against whatever appearance and OS draw
+  /// it, and the reference would be a picture of that machine.
+  private static func swatch() -> Data {
+    let rep = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 240, pixelsHigh: 150, bitsPerSample: 8,
+      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGradient(
+      starting: NSColor(srgbRed: 0.0, green: 0.75, blue: 0.85, alpha: 1),
+      ending: NSColor(srgbRed: 0.4, green: 0.35, blue: 0.95, alpha: 1))?
+      .draw(in: NSRect(x: 0, y: 0, width: 240, height: 150), angle: 30)
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.representation(using: .png, properties: [:]) ?? Data()
   }
 
   /// ExitPlanMode in the transcript is a compact foldable record — a `▸ Here is Claude's plan:`

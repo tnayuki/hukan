@@ -209,5 +209,22 @@ and the reasoning behind it; read the file before changing the area it covers.
   is. Drawing from the pasted file's path was the first rule, and it left a conversation showing
   its images only until it was next restored, and one sent elsewhere never showing them. A message
   that was only an image is still a message, drawn as a bubble holding the image. An image inside a
-  tool's result is not one you sent — it is the tool's output, and tool results are left out of
-  the transcript.
+  tool's result is not one you sent: it is drawn with that result (below).
+- **An opened call shows what it returned; a folded one shows nothing of it.** Results were left
+  out of the transcript from the first commit, for no reason ever written down — and a picture a
+  tool handed back (a `Read` of a screenshot, a browser or a guest screenshot) was then nowhere,
+  while the desktop app draws it. The app's shape is the one taken: the result goes inside the
+  call, under its command — text as a code slab, each image under it, an `is_error` result
+  captioned Error in red — so the transcript folded reads exactly as before. Every call with an id
+  folds for it, a one-word call included, and folds whether or not its result has arrived: a call
+  drawn live gets its result put on its token when the result comes, and has the shape it has
+  when read back; one already open then — clicked while it ran, or opened by a find — is drawn
+  again. The text is whole, not clipped to a box as the app does — the transcript is
+  text, with no inner scroller to clip into, and the find opens every call before it searches, so
+  a clipped result would be a fold acting as a filter. The rail's scan reads results for the same
+  reason; it is roughly twice the text it read before (measured 2026-12 on hukan's own
+  sessions: 43M characters of results beside 56M of the rest), and a match only a result holds
+  lists the session without a hit to jump to — as a match deep in a long command's argument
+  already did, the hits being read off the folded transcript. An `Agent` call shows its
+  subagent's transcript instead, which already ends in the report the call returned — save an
+  error, which is not that report and shows under it.

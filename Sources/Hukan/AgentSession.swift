@@ -862,7 +862,7 @@ final class AgentSession {
         switch tail {
         case .unchanged:
           break
-        case .appended(let records, let cursor, let title, let changes):
+        case .appended(let records, let cursor, let title, let outcomes):
           self.historyCursor = cursor
           // Nothing of this session is hukan's, so the file is the only place its tip is said.
           if let tip = cursor.lastUUID { self.lastRecordUUID = tip }
@@ -871,7 +871,10 @@ final class AgentSession {
             self.onStateChange?()
           }
           if !records.isEmpty { self.appendFollowed(records) }
-          for (id, changed) in changes { self.addChanges(changed, toToolUse: id) }
+          for (id, outcome) in outcomes {
+            if let changed = outcome.changes { self.addChanges(changed, toToolUse: id) }
+            if let returned = outcome.result { self.setResult(returned, toToolUse: id) }
+          }
         case .rewritten:
           // The branch moved under us: the process that owns this conversation rolled it back,
           // which re-parents the tail rather than extending it. Nothing short of walking the
@@ -952,7 +955,7 @@ final class AgentSession {
       .filter { $0["type"] as? String == "text" }
       .compactMap { $0["text"] as? String }
       .joined(separator: "\n")
-    let images = ClaudeSessionStore.userImages(in: blocks)
+    let images = ClaudeSessionStore.images(in: blocks)
     return text.isEmpty && images.isEmpty ? nil : (text, images)
   }
 
@@ -2624,6 +2627,13 @@ final class AgentSession {
     editTranscript(in: NSRange(location: at, length: 0), with: run)
   }
 
+  /// Put what a call returned on its line, drawing it again if the call is open right now.
+  private func setResult(_ returned: ToolResult, toToolUse id: String) {
+    guard let (range, run) = Transcript.settingResult(returned, toToolUse: id, in: transcript)
+    else { return }
+    editTranscript(in: range, with: run)
+  }
+
   /// An in-place edit that did not come from the engine: a tool call folding open or closed.
   /// The transcript here and the view's storage mirror each other by offset — every streaming
   /// replace assumes it — so the edit must land in both (via `onEdit`), and `streamStart`,
@@ -2793,6 +2803,10 @@ final class AgentSession {
         // What the call did to the file it wrote is said only here, after its line was drawn.
         if let changes = ClaudeSessionStore.lineChanges(inToolResult: result) {
           addChanges(changes, toToolUse: id)
+        }
+        // And what it returned, for when the call is opened.
+        if let returned = ClaudeSessionStore.toolResult(block) {
+          setResult(returned, toToolUse: id)
         }
         guard block["is_error"] as? Bool != true else { continue }
         let text = block["content"] as? String
