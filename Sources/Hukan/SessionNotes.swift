@@ -2,13 +2,17 @@ import CryptoKit
 import Foundation
 
 /// What hukan knows about one session that neither git nor Claude Code records: the tags on its
-/// row, whether you archived it, when you last instructed it (the rail's order), the session that
+/// row, the pull requests it is bound to, whether you archived it, when you last instructed it (the rail's order), the session that
 /// started it, and the composer choices the engine forgets across `--resume`.
 ///
 /// Every field is optional and an absent one is the default, so a session nobody has said anything
 /// about costs no entry at all.
 struct SessionNote: Codable, Equatable {
   var tags: [String]?
+  /// The pull requests bound with `ccd_pr`'s `bind_pr`, canonical URLs in the order they were
+  /// bound. Not tags: a tag is free text, and this is the session's own work product, whose
+  /// identity — host, repository, number — is checked before it is taken.
+  var pullRequests: [String]?
   var archived: Bool?
   var instructedAt: Date?
   var origin: Origin?
@@ -29,7 +33,8 @@ struct SessionNote: Codable, Equatable {
   /// This note with its gaps filled from `other` — field by field, this one winning.
   func filling(from other: SessionNote) -> SessionNote {
     SessionNote(
-      tags: tags ?? other.tags, archived: archived ?? other.archived,
+      tags: tags ?? other.tags, pullRequests: pullRequests ?? other.pullRequests,
+      archived: archived ?? other.archived,
       instructedAt: instructedAt ?? other.instructedAt, origin: origin ?? other.origin,
       permissionMode: permissionMode ?? other.permissionMode, effort: effort ?? other.effort,
       model: model ?? other.model)

@@ -428,6 +428,14 @@ final class AgentSession {
     return true
   }
 
+  /// The pull requests this session is bound to (`ccd_pr`'s `bind_pr`), canonical URLs in the
+  /// order they were bound. Kept with the session's notes like the tags, and drawn beside them, but
+  /// a list of its own: each is checked to be a pull request of the checkout's origin before it is
+  /// taken, which a free-form tag never is (`PullRequestBinding`).
+  var pullRequests: [String] = [] {
+    didSet { if pullRequests != oldValue { onNoteChange?() } }
+  }
+
   /// True from the moment a message is delivered until the engine's `result`. This is the
   /// queue gate, and it is deliberately *not* `state == .running`: `start()` sets `.running`
   /// optimistically before any turn exists, so gating on it would trap the first message
@@ -2192,16 +2200,21 @@ final class AgentSession {
     onStateChange?()
   }
 
-  /// One JSON-RPC message for a server hukan hosts — its own, or the desktop app's `ccd_window` —
+  /// One JSON-RPC message for a server hukan hosts — its own, or the desktop app's `ccd_window` or
+  /// `ccd_pr` —
   /// arrived on this session's stream. The handshake and the tool list are the protocol's; a call
   /// goes to `performTool` — only for a tool that server lists (`HukanMCP.handle`). The reply goes to the runner that
   /// asked, not whichever is up when the answer comes — a call waiting on a card can outlive a
   /// restart.
   private func handleMCPMessage(requestID: String, request: [String: Any]) {
     let server = request["server_name"] as? String
-    let tools =
-      server == HukanMCP.serverName
-      ? HukanMCP.toolList : server == WindowMCP.serverName ? WindowMCP.toolList : nil
+    let tools: [[String: Any]]? =
+      switch server {
+      case HukanMCP.serverName: HukanMCP.toolList
+      case WindowMCP.serverName: WindowMCP.toolList
+      case PullRequestMCP.serverName: PullRequestMCP.toolList
+      default: nil
+      }
     guard let runner, let server, let tools, let message = request["message"] as? [String: Any]
     else {
       self.runner?.declineControlRequest(id: requestID, cancelled: false)
@@ -2866,9 +2879,11 @@ final class AgentSession {
       // grant, asked for by the tool itself when it runs, and a generic Allow in front of that
       // would be the same question twice — the first of them saying nothing about which tab.
       // The window-layout tools ask nothing at all: they only change what is on screen, and
-      // refuse whatever the user is in the middle of.
+      // refuse whatever the user is in the middle of. Nor do the pull-request ones: like the
+      // tags, they only label the session's row.
       if toolName.hasPrefix("mcp__\(HukanMCP.serverName)__")
         || toolName.hasPrefix("mcp__\(WindowMCP.serverName)__")
+        || toolName.hasPrefix("mcp__\(PullRequestMCP.serverName)__")
       {
         runner?.respond(requestID: requestID, allow: true, updatedInput: input)
         return

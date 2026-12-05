@@ -580,8 +580,8 @@ conversation so far — its opening and its latest few messages — to keep or e
 written into the conversation, so it is the one every list of it shows, `claude --resume`'s
 included — which is also why it needs the session's engine running.
 
-A session can carry tags — the ticket, the issue, the pull request it is working on — so a row
-says what it is for at a glance. Each is written `kind: value`, `JIRA: ABC-123` or `PR: #42`; the
+A session can carry tags — the ticket or the issue it is working on — so a row
+says what it is for at a glance. Each is written `kind: value`, `JIRA: ABC-123` or `Issue: #42`; the
 row shows the values under its title, wrapping onto further lines when there are many, in the
 same order on every row — by kind, then by value — and the
 kind picks each one's colour, the same colour for the same kind in every window and after every
@@ -593,6 +593,13 @@ the same by hand, the tags on one line with a comma between and an address writt
 as `<https://…>`. The rail's filter finds a session by
 its tags as well as its title. They are the window's, kept with it across a relaunch, and nothing
 outside hukan knows of them.
+
+A pull request is bound to its session rather than tagged. After the agent opens one — or when you
+name one — it binds it with `bind_pr`, the desktop app's tool of that name, and the row shows it as
+`#42` in a pull request's colour; clicking it opens the pull request as a tag's address does. hukan
+checks the URL locally before taking it: a GitHub pull request on github.com or a host `gh` is
+signed in to, of the repository the checkout's `origin` names. `unbind_pr` takes one off and
+`get_status` lists them. hukan does not ask GitHub anything, so it shows no pull request's state.
 
 The same right-click also names a session three ways, for handing to something outside the window:
 *Copy Transcript Path* gives the jsonl Claude Code is writing, *Copy Session ID* the id it is

@@ -1749,6 +1749,7 @@ extension Workspace {
   func note(for session: AgentSession) -> SessionNote {
     return SessionNote(
       tags: session.tags.isEmpty ? nil : session.tags,
+      pullRequests: session.pullRequests.isEmpty ? nil : session.pullRequests,
       archived: archivedSessionIDs.contains(session.id) ? true : nil,
       instructedAt: session.lastInstructedAt == .distantPast ? nil : session.lastInstructedAt,
       origin: session.origin.map {
@@ -1779,6 +1780,7 @@ extension Workspace {
     if let effort = note.effort { session.effort = effort }
     if let model = note.model, !model.isEmpty { session.model = model }
     if let tags = note.tags { session.setTags(tags) }
+    if let pullRequests = note.pullRequests { session.pullRequests = pullRequests }
     if let origin = note.origin {
       session.origin = SessionOrigin(
         parentID: origin.parentID, name: origin.name, detached: origin.detached ?? false,

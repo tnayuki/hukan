@@ -53,6 +53,9 @@ final class SessionNotesTests: XCTestCase {
     let parent = AgentSession(worktreeID: main.id)
     let session = AgentSession(worktreeID: main.id)
     session.setTags(["JIRA: ABC-1", "PR: #2"])
+    session.pullRequests = [
+      "https://github.com/o/r/pull/9", "https://github.com/o/r/pull/3",
+    ]
     session.lastInstructedAt = Date(timeIntervalSinceReferenceDate: 800_000.25)
     session.origin = SessionOrigin(parentID: parent.id, name: "probe", detached: true)
     session.permissionMode = .bypassPermissions
@@ -63,6 +66,9 @@ final class SessionNotesTests: XCTestCase {
 
     let (restored, revived) = rediscover(session.id)
     XCTAssertEqual(revived.tags, ["JIRA: ABC-1", "PR: #2"])
+    XCTAssertEqual(
+      revived.pullRequests, ["https://github.com/o/r/pull/9", "https://github.com/o/r/pull/3"],
+      "a list of its own, in the order bound")
     XCTAssertEqual(revived.lastInstructedAt, session.lastInstructedAt)
     XCTAssertEqual(
       revived.origin, SessionOrigin(parentID: parent.id, name: "probe", detached: true))

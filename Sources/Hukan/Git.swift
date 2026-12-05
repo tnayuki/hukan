@@ -1221,6 +1221,17 @@ enum Git {
     return String(cString: name)
   }
 
+  /// The URL the checkout's `origin` remote fetches from, as configured — read from the config
+  /// alone, nothing reached over the network. nil for a directory with no git, or no `origin`.
+  static func originURL(at url: URL) -> String? {
+    guard let repo = openRepository(at: url) else { return nil }
+    defer { git_repository_free(repo) }
+    var remote: OpaquePointer?
+    guard git_remote_lookup(&remote, repo, "origin") == 0, let remote else { return nil }
+    defer { git_remote_free(remote) }
+    return git_remote_url(remote).map { String(cString: $0) }
+  }
+
   private static func unbornBranch(in repo: OpaquePointer) -> String? {
     var head: OpaquePointer?
     guard git_reference_lookup(&head, repo, "HEAD") == 0, let head else { return nil }

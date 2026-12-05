@@ -31,7 +31,7 @@ final class LaunchArgumentsTests: XCTestCase {
     XCTAssertEqual(
       flag("--append-system-prompt", in: arguments),
       ClaudeSession.worktreeInstruction + "\n" + ClaudeSession.tagInstruction + "\n"
-        + ClaudeSession.sessionsInstruction)
+        + ClaudeSession.pullRequestInstruction + "\n" + ClaudeSession.sessionsInstruction)
     XCTAssertTrue(ClaudeSession.worktreeInstruction.contains("EnterWorktree"))
     XCTAssertTrue(ClaudeSession.worktreeInstruction.contains("ExitWorktree"))
   }
@@ -56,6 +56,9 @@ final class LaunchArgumentsTests: XCTestCase {
     XCTAssertFalse(
       ClaudeSession.tagInstruction.replacingOccurrences(of: tool, with: "").lowercased()
         .contains("hukan"))
+    // The pull-request line names the desktop app's server, never hukan.
+    XCTAssertTrue(ClaudeSession.pullRequestInstruction.contains("mcp__ccd_pr__bind_pr"))
+    XCTAssertFalse(ClaudeSession.pullRequestInstruction.lowercased().contains("hukan"))
     // So does the section on starting sessions, and the side session's own.
     XCTAssertFalse(
       ClaudeSession.sessionsInstruction
@@ -71,6 +74,10 @@ final class LaunchArgumentsTests: XCTestCase {
   func testTheTagInstructionNamesAToolTheServerLists() {
     XCTAssertTrue(HukanMCP.tools.contains { $0.name == HukanMCP.setTagsTool })
     XCTAssertTrue(ClaudeSession.tagInstruction.contains("`kind: value`"))
+  }
+
+  func testThePullRequestInstructionNamesAToolTheServerLists() {
+    XCTAssertTrue(PullRequestMCP.tools.contains { $0.name == PullRequestMCP.bindTool })
   }
 
   /// A resume is not given `--model` — the engine starts on the model it remembered — so a model

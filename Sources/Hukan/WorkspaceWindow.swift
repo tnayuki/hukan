@@ -2130,6 +2130,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       }
       if call.server == WindowMCP.serverName {
         done(self.performWindowTool(call, from: session))
+      } else if call.server == PullRequestMCP.serverName {
+        done(self.performPullRequestTool(call, from: session))
       } else if call.name == HukanMCP.startSessionTool {
         self.startSideSession(call, from: session, done: done)
       } else if call.name == HukanMCP.handOffTool {
@@ -2801,6 +2803,55 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       SideSessionReports.message(
         notes: notes, waiting: waiting.map { ($0.id, $0.title ?? "New session") }),
       shown: shown)
+  }
+
+  /// `ccd_pr`'s tools (`PullRequestMCP`), answered for `caller`. A binding is checked against the
+  /// checkout the session stands in now — its origin remote, read through libgit2 — and against the
+  /// hosts `gh` is signed in to, both off local files: nothing here reaches GitHub. They ask nobody,
+  /// as `set_tags` does not: a binding only labels the session's row.
+  func performPullRequestTool(_ call: HukanMCP.Call, from caller: AgentSession)
+    -> HukanMCP.Outcome
+  {
+    let url = call.string("url")?.trimmingCharacters(in: .whitespacesAndNewlines)
+    switch call.name {
+    case PullRequestMCP.getStatusTool:
+      return PullRequestBinding.status(of: caller.pullRequests, asking: url)
+    case PullRequestMCP.bindTool:
+      guard let url else { return .error(PullRequestBinding.notAPullRequest("")) }
+      let checkout = workspace.worktree(id: caller.worktreeID)?.url
+      if let refusal = PullRequestBinding.refusal(
+        of: url, knownHosts: GitHubHosts.known(), origin: checkout.flatMap(Git.originURL))
+      {
+        return .error(refusal)
+      }
+      guard let link = PullRequestLink.parse(url) else {
+        return .error(PullRequestBinding.notAPullRequest(url))
+      }
+      if let held = caller.pullRequests.compactMap(PullRequestLink.parse)
+        .first(where: { $0.isSame(as: link) })
+      {
+        return .text("Already bound: \(held.url)")
+      }
+      caller.pullRequests.append(link.url)
+      reload()
+      return .text("Bound \(link.url) to this session.")
+    case PullRequestMCP.unbindTool:
+      guard let url, let link = PullRequestLink.parse(url) else {
+        return .error(PullRequestBinding.notAPullRequest(url ?? ""))
+      }
+      guard
+        let index = caller.pullRequests.firstIndex(where: {
+          PullRequestLink.parse($0)?.isSame(as: link) == true
+        })
+      else {
+        return .error("\(link.url) is not bound to this session.")
+      }
+      let held = caller.pullRequests.remove(at: index)
+      reload()
+      return .text("Unbound \(held) from this session.")
+    default:
+      return .error("Unknown tool: \(call.name)")
+    }
   }
 
   /// Replace a session's tags by hand — the rail's editor, or a script.

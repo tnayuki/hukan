@@ -234,7 +234,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   than one being started for the length of a rename: renaming is not starting, and an engine
   brought up and torn down for one string is more machinery than the act is worth.
 - **A session carries tags, and the agent is the one who writes them.** What a row says it is
-  working on — the ticket, the issue, the pull request — is what a person scans the rail for, and
+  working on — the ticket, the issue — is what a person scans the rail for, and
   a title is the wrong place for it: the engine draws a name up once, early, from the opening
   exchange, and a name is one string where the ticket is often known only later and changes as
   the work does. **Several, not one**, since a task's work is a ticket and its PR at
@@ -257,8 +257,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   measured rather than documented and held by a test against the outline's own frames.
   **A tag can name its page, and the click opens it where a link in the transcript would** — on
   the session's desk, the session selected first since the desk on screen is the selected
-  session's, ⌘ sending it out to the default browser instead. The PR an agent tags
-  is the PR it just opened, which is what a web tab is for, and one rule for every address in the
+  session's, ⌘ sending it out to the default browser instead. The page a chip names is
+  usually one the agent just made or is working against, which is what a web tab is for, and one rule for every address in the
   window is what keeps the ⌘ meaning one thing. The address rides in the tag's own string, `PR:
   #42 <https://…>`, rather than beside it: the tool, the editor, the saved state and the scripting
   property then stay one string per tag, and a field for addresses would be a second list to keep
@@ -272,8 +272,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   on this rail, which nothing outside hukan draws. So they are kept in the session's notes beside
   the archive flag and the order (`docs/model.md`), and they live on the session object, so a
   repository moved to another window takes them with it. The engine's `pr-link` record is pointedly not read
-  into them either: a pull request is tagged by the agent like every other tag, so there is one
-  rule for where a tag comes from rather than two.
+  into them either: what a row shows comes from the agent or the person, one rule rather than two.
   **The agent sets them through a hosted tool, `set_tags`, which replaces the whole list** — the
   agent restates the tags it keeps, rather than sending additions and removals that could drift
   from what the row shows; the answer is the list as it now stands. It is answered by the session
@@ -287,6 +286,24 @@ and the reasoning behind it; read the file before changing the area it covers.
   its row instead. One session at a time — replacing five lists with one is a different act from
   labelling a row. The rail's filter matches the tags as it matches the title, since a ticket id is
   exactly what gets typed into it.
+- **A pull request is bound, not tagged.** The agent records the pull request its work went into
+  with `bind_pr`, a tool of the desktop app's `ccd_pr` server that hukan hosts under the app's name
+  (`docs/model.md`), and the row draws it as a chip a `PR:` tag would make — that kind's colour,
+  `#<number>`, a click opening the page as a tag's address does, in the same order as the tags —
+  so a row reads the same whichever way a pull request got onto it, and a tag naming the same page
+  is not drawn twice. **It is a list of its own in the session's notes, not a tag**, because a
+  pull request is the session's own work product with an identity hukan can check locally, where a
+  tag is free text nobody checks: the URL must be GitHub's shape,
+  `https://<host>/<owner>/<repo>/pull/<number>`, on a host `gh` is signed in to — github.com, the
+  host `GH_HOST` names, or a key of `gh`'s `hosts.yml`, decided as the desktop app decides it and
+  without running `gh` — and of the repository the checkout's `origin` remote names, read through
+  libgit2 off the config. A URL that fails says which check it failed and, for an unknown host,
+  names the `gh auth login --hostname` that would fix it. Several per session, in the order bound;
+  binding one again is a no-op, and `unbind_pr` takes one off. Nothing is picked up
+  automatically — the desktop app notices a pull request on the branch, which takes the GitHub API —
+  so a line of the system prompt tells the agent to bind one when it opens it or the user names it
+  (`docs/model.md`), and the tool is loaded with the conversation rather than deferred. It asks nobody, as `set_tags` does not: it only labels the
+  row. Existing `PR:` tags stay tags; nothing is migrated.
 - **A session is named out of the window three ways, and all are reads.** The rail's right-click
   copies the transcript's path, the session's id and its agent name — the file to read the
   conversation out of, the id to resume it by, and the name another Claude session messages it by

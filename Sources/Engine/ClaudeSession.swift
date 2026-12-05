@@ -352,10 +352,20 @@ final class ClaudeSession {
   /// when it is used. The app is named only inside the tool's name, which is a fact about a tool
   /// and not an account of what hukan is.
   static let tagInstruction =
-    "When the work is tied to a ticket, an issue or a pull request, tag this session with it using "
+    "When the work is tied to a ticket or an issue, tag this session with it using "
     + "`mcp__\(HukanMCP.serverName)__\(HukanMCP.setTagsTool)` (`kind: value`, followed by "
     + "` <url>` when you know its address, e.g. `JIRA: ABC-123`, "
-    + "`PR: #58886 <https://github.com/owner/repo/pull/58886>`)."
+    + "`Issue: #42 <https://github.com/owner/repo/issues/42>`)."
+
+  /// The third line, for the tags' reason: a row shows a session's pull request only if the agent
+  /// binds it, and nothing picks one up on its own — hukan reads no GitHub API, so the branch is
+  /// never looked up. Loading the tool with the conversation (`alwaysLoad`) puts its description in
+  /// front of the model, but a description says what a call does, not that this is the moment for
+  /// it; the line is what makes opening a pull request the cue. Named by the desktop app's server,
+  /// so it says nothing about hukan.
+  static let pullRequestInstruction =
+    "When you open a pull request, or the user names one this session works on, bind it to this "
+    + "session with `mcp__\(PullRequestMCP.serverName)__\(PullRequestMCP.bindTool)` (its URL)."
 
   /// The one section that is a way of working rather than a line about a tool: when a piece of
   /// work becomes a session of its own. A tool the agent is meant to reach for unasked needs more
@@ -418,8 +428,10 @@ final class ClaudeSession {
 
   /// What `--append-system-prompt` carries: one line per tool the window depends on the agent
   /// calling, and the one section on starting sessions.
-  static let systemPromptAppendix = [worktreeInstruction, tagInstruction, sessionsInstruction]
-    .joined(separator: "\n")
+  static let systemPromptAppendix = [
+    worktreeInstruction, tagInstruction, pullRequestInstruction, sessionsInstruction,
+  ]
+  .joined(separator: "\n")
 
   /// The engine's argv after the binary, in one place so a test can read it without launching
   /// anything. `conversationArguments` is the resume/fork/rollback slice of the same list.
@@ -542,15 +554,16 @@ final class ClaudeSession {
   }
 
   /// The `initialize` request, the first thing written to a fresh engine. No hooks. What it does
-  /// register is the MCP servers hukan hosts in this process — its own (`HukanMCP`) and the
-  /// desktop app's window-layout one under that app's name (`WindowMCP`): named here, their
+  /// register is the MCP servers hukan hosts in this process — its own (`HukanMCP`), and the
+  /// desktop app's window-layout and pull-request ones under that app's names (`WindowMCP`,
+  /// `PullRequestMCP`): named here, their
   /// messages arrive on this stream as `mcp_message` control requests from then on, and hukan's
   /// config sets the per-call clock — a call may be waiting on a person answering a card. Both
   /// keys read off the shipped binary; see `HukanMCP`.
   static let initializeRequest: [String: Any] = [
     "subtype": "initialize",
     "hooks": [String: Any](),
-    "sdkMcpServers": [HukanMCP.serverName, WindowMCP.serverName],
+    "sdkMcpServers": [HukanMCP.serverName, WindowMCP.serverName, PullRequestMCP.serverName],
     "sdkMcpServerConfigs": [
       HukanMCP.serverName: ["timeout": HukanMCP.toolTimeoutMilliseconds]
     ],

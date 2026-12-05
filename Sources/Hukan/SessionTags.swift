@@ -72,6 +72,21 @@ enum SessionTags {
     }.map(\.element)
   }
 
+  /// What a row draws: its tags and the pull requests it is bound to, in `displayOrder`. A bound
+  /// pull request is drawn as the tag `PR: #<number> <url>` would be — the same colour, the same
+  /// click — so the two read as one kind of chip down the column; one whose page a tag already
+  /// opens is not drawn twice.
+  static func chips(tags: [String], pullRequests: [String]) -> [String] {
+    // Compared as pull requests, not as strings: a tag may link to its `/files` tab or carry a
+    // query, and stays as written — its own click target — while the binding is not drawn again.
+    let addressed = tags.compactMap {
+      url(of: $0).flatMap { PullRequestLink.parse($0.absoluteString) }
+    }
+    let bound = pullRequests.compactMap(PullRequestLink.parse)
+      .filter { link in !addressed.contains { $0.isSame(as: link) } }.map(\.chipTag)
+    return displayOrder(tags + bound)
+  }
+
   /// The kind and the value of one tag. Split at the first colon, so a value may carry colons of
   /// its own; a tag with nothing on one side of it has no kind and is all value.
   static func split(_ tag: String) -> (kind: String?, value: String) {

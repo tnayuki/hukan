@@ -1927,14 +1927,14 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       detail = RowDetail(
         branch: .init(
           name: gone.branch ?? gone.url.lastPathComponent, isGone: true, path: gone.url.path),
-        tags: SessionTags.displayOrder(session.tags))
+        tags: SessionTags.chips(tags: session.tags, pullRequests: session.pullRequests))
     } else {
       guard let worktree = workspace?.worktree(id: session.worktreeID) ?? node.worktree else {
         return nil
       }
       detail = RowDetail(
         branch: .init(name: worktree.displayName, path: worktree.url.path),
-        tags: SessionTags.displayOrder(session.tags))
+        tags: SessionTags.chips(tags: session.tags, pullRequests: session.pullRequests))
     }
     detail.agents = Self.agentLines(session.runningSubagents)
     if let workspace {

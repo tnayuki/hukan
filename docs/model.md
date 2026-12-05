@@ -107,7 +107,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   to stop. If hukan is ever explained to an agent, it is in the description of a tool the agent
   calls on it, read when it is used rather than on every turn. **The rule is a line per tool the
   window depends on the agent calling**, not one line in total: the session's tags (`docs/rail.md`) are the
-  second, for the same reason — a tool nothing mentions is a tool the model never calls unasked.
+  second, for the same reason — a tool nothing mentions is a tool the model never calls unasked —
+  and binding a pull request it opens (`bind_pr`, `docs/rail.md`) the third.
   **The one exception is a section, "Starting other sessions"**: when a piece of work is a session
   of its own rather than this one's or a subagent's. A line saying the tool exists reads as
   permission, not practice, and a session is meant to be reached for unasked — a fix spotted in
@@ -117,8 +118,11 @@ and the reasoning behind it; read the file before changing the area it covers.
   targets hukan lacks, so the two hosts teach one practice for one tool. It stays a practice and not
   an identity: the app is named only inside the tool's name. The tools a session reaches for on its
   own are also loaded with the conversation (`anthropic/alwaysLoad` in the listing's `_meta`, the
-  desktop app's key) rather than left deferred, seen by name alone. **A change to any of it reaches
-  only conversations begun after it**: the engine freezes the system prompt and the tools'
+  desktop app's key) rather than left deferred, seen by name alone — `bind_pr` among them, which
+  takes both: loaded, its description is in front of the model, but a description says what a call
+  does and not that opening a pull request is the moment for it, which is what its line says. The
+  tag line no longer names pull requests.
+  **A change to any of it reaches only conversations begun after it**: the engine freezes the system prompt and the tools'
   definitions into the transcript at a conversation's first launch (`prompt_snapshot`) and resumes
   on that, so a session older than the change goes on reading what it was started with — measured
   when a resumed session's model took an argument added since for one the tool lacks, and a tool
@@ -267,6 +271,14 @@ and the reasoning behind it; read the file before changing the area it covers.
   was sent, under the sender's name — the engine's wrapper is written for the model, and a
   message nobody typed here must not read as one somebody did. The terminals' editor has a socket
   of its own (`docs/desk.md`).
+- **The desktop app's own in-process servers are hosted under the app's names**, `ccd_window`
+  (`docs/mods.md`) and `ccd_pr`, so a mod or an agent that learnt the app calls the same tools here
+  with no branch on which host it is in. Of `ccd_pr`, only what a local record answers is taken:
+  `bind_pr`, `unbind_pr` and `get_status` (`docs/rail.md`). The app's `get_status` reports the pull
+  request's state, checks and reviews, and `set_monitor` and `set_auto_merge` act on them; all of
+  it is the GitHub API, which is not among hukan's outbound requests (`docs/updates.md`), so
+  `get_status` answers with the bindings alone and says hukan does not read the state, and the
+  other two are not offered rather than offered and refused.
 - **A session another session started is a side session, and the command is the desktop
   app's.** `start_session` takes the desktop app's name and arguments — `initiation`, `title`,
   `prompt`, `context` fresh or fork, `background`, `name`, `use_worktree`, `source_branch`,

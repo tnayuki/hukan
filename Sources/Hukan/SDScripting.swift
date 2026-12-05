@@ -552,6 +552,10 @@ final class SDSession: NSObject {
       controller?.setTags(newValue.components(separatedBy: .newlines), for: session)
     }
   }
+  /// The pull requests the session is bound to (`ccd_pr`'s `bind_pr`), one URL a line, in the
+  /// order they were bound. Read-only: a binding is checked against the checkout's origin when the
+  /// agent makes it, and a script setting one would skip that check.
+  @objc var pullRequests: String { agentSession?.pullRequests.joined(separator: "\n") ?? "" }
   /// The id of the session that started this one with `start_session`, while it is still nested
   /// under it — empty for any other session, and for one detached to top level. Read-only: the
   /// link is the agent's to make, and the rail's Detach is the person's way to end it.
