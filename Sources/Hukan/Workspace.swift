@@ -341,8 +341,9 @@ final class Workspace {
   /// `sessions` and, for archiving, the side sessions they started that have nothing left to do —
   /// the desktop app archives those with the session that started them, since they were that
   /// session's work. One still working, or waiting on you, stays: archiving stops the engine, and
-  /// a turn nobody asked to stop is not the starter's to end. A side session moved to top level
-  /// is its own (`SessionOrigin.detached`).
+  /// a turn nobody asked to stop is not the starter's to end. So does one another process holds,
+  /// whose turns this window does not hear and which hukan does not act on. A side session moved
+  /// to top level is its own (`SessionOrigin.detached`).
   private func withSettledSideSessions(_ sessions: [AgentSession]) -> [AgentSession] {
     var result = sessions
     var ids = Set(sessions.map(\.id))
@@ -351,6 +352,7 @@ final class Workspace {
       for child in self.sessions
       where child.origin?.parentID == parent && child.origin?.detached == false
         && !ids.contains(child.id) && !child.isWorking && child.state != .needsAttention
+        && child.heldByPID == nil
       {
         ids.insert(child.id)
         result.append(child)
@@ -941,9 +943,11 @@ final class Workspace {
   /// where it writes its transcript back to disk. Unlinking at the ask was therefore undone a
   /// moment later by the engine recreating the file, and the deleted session came back on the
   /// next launch (see `AgentSession.stop(then:)`). Returns whether the delete was accepted —
-  /// the unlink itself is out of reach by then, and a failure at that point is logged.
+  /// the unlink itself is out of reach by then, and a failure at that point is logged and told
+  /// to `unlinked`, which runs once the transcript is gone or could not be removed (never when
+  /// the delete was refused).
   @discardableResult
-  func deleteSession(_ session: AgentSession) -> Bool {
+  func deleteSession(_ session: AgentSession, unlinked: ((Bool) -> Void)? = nil) -> Bool {
     guard session.heldByPID == nil else { return false }
     guard let home = transcriptHome(of: session) else { return false }
     let owner = worktree(id: session.worktreeID)?.repository
@@ -993,6 +997,7 @@ final class Workspace {
       // Even with the window closed and its workspace gone by now: the directory is still marked
       // as being deleted, and nothing else would remove it.
       if let scratchHome { Self.finishScratchDeletion(in: scratchHome, heldBy: self) }
+      unlinked?(gone)
     }
     onSessionsChanged?()
     return true

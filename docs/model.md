@@ -289,29 +289,48 @@ and the reasoning behind it; read the file before changing the area it covers.
   agent handing work to another — so it has roads of its own rather than the window's.
   Claude Code already lets sessions list and message each other, and its message waits for the
   receiving turn to end rather than cutting it, so a decision on a card is not thrown away; hukan
-  adds only what Claude Code cannot do, **starting a session**, as a tool it hosts on the
-  session's stream (`start_session`), where the caller is known without asking the kernel and the
-  new session's transcript names it. What arrives from another session is drawn as the body that
+  adds what Claude Code cannot do — **starting a session**, as a tool it hosts on the session's
+  stream (`start_session`), where the caller is known without asking the kernel and the new
+  session's transcript names it, and the rail's own reading and acts, through the desktop app's
+  `ccd_session_mgmt` (below). What arrives from another session is drawn as the body that
   was sent, under the sender's name — the engine's wrapper is written for the model, and a
   message nobody typed here must not read as one somebody did. The terminals' editor has a socket
   of its own (`docs/desk.md`).
 - **The desktop app's own in-process servers are hosted under the app's names**, `ccd_window`
-  (`docs/mods.md`) and `ccd_pr`, so a mod or an agent that learnt the app calls the same tools here
-  with no branch on which host it is in. Of `ccd_pr`, only what a local record answers is taken:
-  `bind_pr`, `unbind_pr` and `get_status` (`docs/rail.md`). The app's `get_status` reports the pull
-  request's state, checks and reviews, and `set_monitor` and `set_auto_merge` act on them; all of
-  it is the GitHub API, which is not among hukan's outbound requests (`docs/updates.md`), so
-  `get_status` answers with the bindings alone and says hukan does not read the state, and the
-  other two are not offered rather than offered and refused.
+  (`docs/mods.md`), `ccd_pr` and `ccd_session_mgmt`, so a mod or an agent that learnt the app calls
+  the same tools here with no branch on which host it is in. Of `ccd_pr`, only what a local record
+  answers is taken: `bind_pr`, `unbind_pr` and `get_status` (`docs/rail.md`). The app's
+  `get_status` reports the pull request's state, checks and reviews, and `set_monitor` and
+  `set_auto_merge` act on them; all of it is the GitHub API, which is not among hukan's outbound
+  requests (`docs/updates.md`), so `get_status` answers with the bindings alone and says hukan does
+  not read the state, and the other two are not offered rather than offered and refused. Of
+  `ccd_session_mgmt`, what calls an act the rail already has, and the reading beside it (the
+  session-family bullet below; the acts and their cards are in `docs/rail.md`). None of its tools
+  is loaded with the conversation or named in the system prompt: they are reached for when the
+  person asks, which the description found on search carries.
 - **A session another session started is a side session, and the command is the desktop
   app's.** `start_session` takes the desktop app's name and arguments — `initiation`, `title`,
   `prompt`, `context` fresh or fork, `background`, `name`, `use_worktree`, `source_branch`,
   `branch_name`, `cwd`, `model`, `effort`, `permission_mode`, `wake_when_done` — less what reaches
   past this Mac (the cloud, SSH hosts, presets), so an agent that learnt one host reads the other;
-  `hand_off_to_session` (a fork carrying the remaining plan) and `detach_session` likewise. Not
-  taken: the proposals that outlive their call (`proposal_id`, `dismiss_task`) — a proposal here
-  is a card the call waits on — and the session-reading tools, Claude Code's own messaging being
-  what sessions speak through. `wake_when_done` is accepted and changes nothing: the one case it
+  `hand_off_to_session` (a fork carrying the remaining plan) likewise. Not taken: the proposals
+  that outlive their call (`proposal_id`, `dismiss_task`) — a proposal here is a card the call
+  waits on. **The session-reading and session-managing tools are taken, from `ccd_session_mgmt`**
+  — a reversal (2026-12-06) of leaving them to Claude Code's own messaging: `ListAgents` names the
+  running processes and nothing else, while `list_sessions` answers what a person asking "what
+  else is going on" means — state, branch, tags, bound pull requests, the repository's group,
+  archived or not — for stopped sessions too. Taken now: `list_sessions`, `get_session`, and the
+  acts the rail or the composer already has — `archive_session`, `unarchive_session`,
+  `delete_session`, `stop_session`, `set_session_title`, `set_session_model`,
+  `set_session_permission_mode`, `set_session_effort`, `set_remote_control`, `get_usage` — and
+  `detach_session`, which moved there from hukan's own server and stays listed in both, since a
+  conversation begun before the move resumes on the tool list it was started with. Left for a
+  second round: `list_events` and `search_session_transcripts`. Never taken: fast mode, output
+  style and `clear_session`, which hukan has no control for; `send_message`, the app's own
+  deprecated path, Claude Code's messaging being what sessions speak through; and
+  `read_cloud_session` and `export_transcript`, the first out of hukan's reach and the second a
+  file of what the transcript already is. The scope is the caller's window — the rail it would be
+  read off. `wake_when_done` is accepted and changes nothing: the one case it
   adds in the desktop app, a session whose brief is never sent, does not arise when the brief goes
   with the start. **A side session gets no more than its starter**: a permission mode above the
   starter's is refused, and a model of a higher family or an effort above the starter's is ignored
@@ -343,7 +362,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   a side session's brief, the reports — which is what keeps one agent's words from fanning out into
   sessions nobody asked for; a proposal still goes through. **Detaching** moves it to top level: no
   longer nested, no longer reporting, no longer archived with its starter, which archives the side
-  sessions with nothing left to do.
+  sessions with nothing left to do and no other process holding them.
 - **Scope decides where a reading goes.** The toolbar's trailing edge carries the account's plan
   usage and the app's own footprint, because both are true of the whole window; **how full a
   session's context window is goes in that session's header, beside its cost estimate**, because

@@ -81,7 +81,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   and the family moves with its top row — a side session instructed more recently does not lift
   its starter, the family being one piece of work.
   One whose starter is in the other section or gone stands on its own, and so does one detached
-  (the right-click's Detach to Top Level, or the agent's `detach_session`). **A family folds, by hand only,
+  (the right-click's Detach to Top Level, or the agent's `detach_session`, `ccd_session_mgmt`'s). **A family folds, by hand only,
   and its folded row says what is inside.** A session that sends work off a lot grows a family
   long enough to push the next top row out of reach, and a family whose work is done is the
   thing to put away. But the rows under it are the ones most likely to be waiting on you, so the
@@ -328,6 +328,38 @@ and the reasoning behind it; read the file before changing the area it covers.
   so a line of the system prompt tells the agent to bind one when it opens it or the user names it
   (`docs/model.md`), and the tool is loaded with the conversation rather than deferred. It asks nobody, as `set_tags` does not: it only labels the
   row. Existing `PR:` tags stay tags; nothing is migrated.
+- **What the rail does to a session, the agent can ask to do — through the desktop app's tools,
+  and on a card where the act is the person's.** `ccd_session_mgmt` (`docs/model.md`) reads the
+  rail's rows out — `list_sessions` and `get_session`, this window's sessions with their state,
+  branch, tags, bound pull requests and the repository's group, since a group gathers repositories
+  and not sessions — and calls the rail's own acts: Archive, Unarchive, Delete, Stop, Rename and
+  Detach to Top Level, with the composer's model, mode and effort and Remote Control beside them.
+  **Each goes exactly as far as the hand version**: archiving stops the engine and folds the row,
+  deleting removes the conversation and its machines, and neither touches a worktree — hukan never
+  removes one, and the descriptions say so, since an agent that learnt the desktop app may expect
+  its archive to. Stopping is the composer's Stop, interrupting the turn, not the right-click's
+  engine stop. **A decision already put to the person is not cut from there**: a session waiting on
+  a card is not stopped, archived, deleted, moved to another mode or given another effort (which
+  restarts its engine), a session another process holds is read but never acted on — nor archived
+  with the session that started it — and one at work is not archived or deleted under its turn,
+  each checked again when the card is answered; so is that the session is still in this window,
+  since a card can stand while its repository closes or goes to another window. Delete
+  skips a session whose desk holds an unsaved edit rather than raising the save question over the
+  window. A rename needs the session's engine, as Rename… does, and an effort is launch-only, so
+  an idle running session is restarted for it and the result says which happened. **The card is the
+  grant card's, on the calling session** — never modal, answered by the person alone (no outside
+  client, and a script only under the guarded verbs) — naming the act on the named session; a no
+  comes back as the user having declined. **Which act asks is the desktop app's rule**, by the
+  caller's permission mode: archiving, stopping, unarchiving and Remote Control ask unless the mode
+  is auto or bypass, and stopping and unarchiving ask nothing for a session the caller started; a
+  model or effort change asks unless it is for a session the caller started and no richer — the
+  same model family or a cheaper one, an effort at or below the caller's; a rename asks only when
+  the name being replaced is one somebody chose, never in bypass; a mode no wider asks nothing on
+  the caller itself or a session it started. **Two ask in every mode**: a delete, one card for the
+  whole call since four cards in a row are one decision and three reflexes — naming every session
+  it takes, scrolling rather than cutting a name off, and leaving one that moved on to a new
+  conversation while it stood — and any move to a wider mode, which no mode can have agreed to in
+  advance.
 - **A session is named out of the window three ways, and all are reads.** The rail's right-click
   copies the transcript's path, the session's id and its agent name — the file to read the
   conversation out of, the id to resume it by, and the name another Claude session messages it by

@@ -83,7 +83,11 @@ enum HukanMCP {
   /// presets — so an agent that learnt one reads the other.
   static let startSessionTool = "start_session"
 
-  /// The tool that moves a side session to top level, the desktop app's `detach_session`.
+  /// The tool that moves a side session to top level, the desktop app's `detach_session`. Offered
+  /// under the app's `ccd_session_mgmt` now (`SessionManagementMCP`), where the app has it; still
+  /// listed here, deferred, because a conversation begun before the move froze this server's tool
+  /// list into its transcript and resumes on it, and the engine only routes a call to a tool the
+  /// server lists.
   static let detachSessionTool = "detach_session"
 
   /// The tool that moves the task in hand to a session of its own, the desktop app's
@@ -262,7 +266,8 @@ enum HukanMCP {
           "Move a side session to top level: it stops nesting under the session that started it, "
           + "and that session is no longer told when its turns end. Conversation, folder and "
           + "settings are unchanged. Only for a session this session started, or \"self\" when "
-          + "another session started this one.",
+          + "another session started this one. The same as ccd_session_mgmt's detach_session, "
+          + "kept here for conversations begun before it moved there.",
         inputSchema: [
           "type": "object",
           "properties": [
@@ -275,8 +280,7 @@ enum HukanMCP {
           "required": ["session_id"],
           "additionalProperties": false,
         ],
-        annotations: ["readOnlyHint": false, "destructiveHint": false, "openWorldHint": false],
-        alwaysLoad: true),
+        annotations: ["readOnlyHint": false, "destructiveHint": false, "openWorldHint": false]),
       Tool(
         name: "browser_tabs",
         description:

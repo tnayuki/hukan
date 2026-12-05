@@ -555,17 +555,21 @@ final class ClaudeSession {
 
   /// The `initialize` request, the first thing written to a fresh engine. No hooks. What it does
   /// register is the MCP servers hukan hosts in this process — its own (`HukanMCP`), and the
-  /// desktop app's window-layout and pull-request ones under that app's names (`WindowMCP`,
-  /// `PullRequestMCP`): named here, their
+  /// desktop app's window-layout, pull-request and session-management ones under that app's names
+  /// (`WindowMCP`, `PullRequestMCP`, `SessionManagementMCP`): named here, their
   /// messages arrive on this stream as `mcp_message` control requests from then on, and hukan's
-  /// config sets the per-call clock — a call may be waiting on a person answering a card. Both
-  /// keys read off the shipped binary; see `HukanMCP`.
+  /// config sets the per-call clock — a call may be waiting on a person answering a card, which
+  /// the session-management tools put up too. Both keys read off the shipped binary; see `HukanMCP`.
   static let initializeRequest: [String: Any] = [
     "subtype": "initialize",
     "hooks": [String: Any](),
-    "sdkMcpServers": [HukanMCP.serverName, WindowMCP.serverName, PullRequestMCP.serverName],
+    "sdkMcpServers": [
+      HukanMCP.serverName, WindowMCP.serverName, PullRequestMCP.serverName,
+      SessionManagementMCP.serverName,
+    ],
     "sdkMcpServerConfigs": [
-      HukanMCP.serverName: ["timeout": HukanMCP.toolTimeoutMilliseconds]
+      HukanMCP.serverName: ["timeout": HukanMCP.toolTimeoutMilliseconds],
+      SessionManagementMCP.serverName: ["timeout": HukanMCP.toolTimeoutMilliseconds],
     ],
   ]
 

@@ -28,7 +28,8 @@ final class SideSessionTests: XCTestCase {
       HukanMCP.toolList.first { $0["name"] as? String == name }?["_meta"] as? [String: Any]
     }
     XCTAssertEqual(meta(HukanMCP.startSessionTool)?["anthropic/alwaysLoad"] as? Bool, true)
-    XCTAssertEqual(meta(HukanMCP.detachSessionTool)?["anthropic/alwaysLoad"] as? Bool, true)
+    // Moved to `ccd_session_mgmt`, and kept here only for conversations begun before the move.
+    XCTAssertNil(meta(HukanMCP.detachSessionTool)?["anthropic/alwaysLoad"])
     XCTAssertEqual(meta(HukanMCP.handOffTool)?["anthropic/alwaysLoad"] as? Bool, true)
     XCTAssertNil(meta("browser_read"))
   }

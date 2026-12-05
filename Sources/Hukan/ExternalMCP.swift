@@ -421,6 +421,9 @@ enum ExternalMCP {
     if let question = session.pendingQuestion {
       return "an answer to \"\(question.current.question)\""
     }
+    if let consent = session.pendingGrant?.consent {
+      return "consent to let the agent \(consent.act)"
+    }
     if let grant = session.pendingGrant {
       return "access to the web tab \"\(grant.title)\" (\(grant.level.label))"
     }

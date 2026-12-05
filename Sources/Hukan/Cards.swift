@@ -10,8 +10,8 @@ import AppKit
 /// Grows to fit short content and caps at `maxHeight`, scrolling internally past that, so a long
 /// plan reads in place without shoving the composer off screen.
 final class ScrollBox: LayerSurface {
-  private let content: NSAttributedString
-  private let maxHeight: CGFloat
+  let content: NSAttributedString
+  let maxHeight: CGFloat
   private let inset: NSSize
   private let bordered: Bool
   private lazy var heightConstraint = heightAnchor.constraint(equalToConstant: maxHeight)
@@ -168,8 +168,10 @@ final class GrantCard: LayerSurface {
 
     let icon = NSImageView()
     icon.image = NSImage(
-      systemSymbolName: grant.proposal
-        ? "rectangle.stack.badge.plus" : grant.machine ? "desktopcomputer" : "sparkles",
+      systemSymbolName: grant.consent != nil
+        ? "rectangle.stack"
+        : grant.proposal
+          ? "rectangle.stack.badge.plus" : grant.machine ? "desktopcomputer" : "sparkles",
       accessibilityDescription: "Share a tab")
     icon.contentTintColor = .systemOrange
     icon.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
@@ -177,7 +179,9 @@ final class GrantCard: LayerSurface {
     // Opening names the site rather than a page: there is no page yet, and the address under
     // the question is what says where the tab is going.
     let question: String
-    if grant.proposal && grant.offer {
+    if let consent = grant.consent {
+      question = "Let the agent \(consent.act)?"
+    } else if grant.proposal && grant.offer {
       question = "Do \u{201C}\(grant.title)\u{201D} in a new session?"
     } else if grant.proposal {
       question = "Start a session for \u{201C}\(grant.title)\u{201D}?"
@@ -220,6 +224,13 @@ final class GrantCard: LayerSurface {
       drive.title = grant.offer ? "New Session" : "Start Session"
       read.isHidden = true
     }
+    // An act on a session is a yes or a no, named by what it does.
+    if let consent = grant.consent {
+      decline.title = "Don\u{2019}t Allow"
+      drive.title = consent.confirm
+      drive.hasDestructiveAction = consent.destructive
+      read.isHidden = true
+    }
     // A machine has one answer, not two: running a command in it is never only reading.
     if grant.machine {
       decline.title = "Don\u{2019}t Allow"
@@ -235,37 +246,60 @@ final class GrantCard: LayerSurface {
 
     // The address under the question, the way a tool's argument sits under an approval's name:
     // the title says which page, the address says which site the answer is about.
+    let wraps = grant.proposal || grant.consent != nil
     let body = NSTextField(
-      labelWithString: grant.proposal
-        ? grant.url
-        : grant.machine && grant.saving
-          ? "Shuts down, is copied, restarts. Every copy starts with what is in it, sign-ins"
-            + " included."
-          : grant.machine && grant.closing
-            ? "Everything done in this copy is lost. The template stays."
-            : grant.machine && grant.stopping
-              ? "Saved as it is, and resumes from there."
-              : grant.machine && grant.opening
-                ? "A copy of the template for the agent: commands, files and the screen."
-                : grant.machine
-                  ? "Commands, files and the screen — as the guest's user, and as its administrator"
-                    + " when asked."
-                  : grant.url)
-    body.font = grant.proposal ? .systemFont(ofSize: 12) : monospace
+      labelWithString: grant.consent.map(\.detail)
+        ?? (grant.proposal
+          ? grant.url
+          : grant.machine && grant.saving
+            ? "Shuts down, is copied, restarts. Every copy starts with what is in it, sign-ins"
+              + " included."
+            : grant.machine && grant.closing
+              ? "Everything done in this copy is lost. The template stays."
+              : grant.machine && grant.stopping
+                ? "Saved as it is, and resumes from there."
+                : grant.machine && grant.opening
+                  ? "A copy of the template for the agent: commands, files and the screen."
+                  : grant.machine
+                    ? "Commands, files and the screen — as the guest's user, and as its administrator"
+                      + " when asked."
+                    : grant.url))
+    body.font = wraps ? .systemFont(ofSize: 12) : monospace
     body.textColor = .secondaryLabelColor
-    // A brief is read, not glanced at: a few lines of it, where an address is one.
-    body.lineBreakMode = grant.proposal ? .byWordWrapping : .byTruncatingTail
-    if grant.proposal { body.maximumNumberOfLines = 4 }
+    // A brief is read, not glanced at: a few lines of it, where an address is one. So is what an
+    // act on a session does.
+    body.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+    if wraps { body.maximumNumberOfLines = 4 }
     body.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-    let stack = NSStackView(views: [header, body])
+    // What an act on a session does is agreed to as a whole, so none of it may fall off the card:
+    // a batch delete names every session it takes, which can be more lines than a card should
+    // grow, so it scrolls past a few rather than truncating.
+    let detail: NSView
+    if let consent = grant.consent {
+      detail = ScrollBox(
+        content: NSAttributedString(
+          string: consent.detail,
+          attributes: [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor,
+          ]),
+        maxHeight: 120, bordered: false, inset: NSSize(width: 0, height: 0))
+    } else {
+      detail = body
+    }
+
+    let stack = NSStackView(views: [header, detail])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 6
     addSubview(stack)
     stack.pin(to: self, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
     header.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    body.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+    if detail === body {
+      body.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+    } else {
+      detail.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
   }
 
   required init?(coder: NSCoder) { fatalError() }

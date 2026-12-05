@@ -112,7 +112,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
 
   private let rail = SessionRailViewController()
   private let running = RunningColumnViewController()
-  private let files = FileColumns()
+  let files = FileColumns()
 
   /// The stack behind everything in the window that types into the shared field editor — the two
   /// filters, the address bar, a name typed on a row. One between them, which is what the window
@@ -2135,6 +2135,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
         done(self.performWindowTool(call, from: session))
       } else if call.server == PullRequestMCP.serverName {
         done(self.performPullRequestTool(call, from: session))
+      } else if call.server == SessionManagementMCP.serverName {
+        self.performSessionTool(call, from: session, done: done)
       } else if call.name == HukanMCP.startSessionTool {
         self.startSideSession(call, from: session, done: done)
       } else if call.name == HukanMCP.handOffTool {
@@ -2540,7 +2542,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   }
 
   /// The modes from least to most the agent may do unasked, for "this mode or a lower one".
-  private static func permissionRank(_ mode: PermissionMode) -> Int {
+  static func permissionRank(_ mode: PermissionMode) -> Int {
     switch mode {
     case .plan: return 0
     case .default: return 1
@@ -2551,7 +2553,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   }
 
   /// `detach_session`: `caller` lets go of a side session it started, or of itself.
-  private func detachSession(_ call: HukanMCP.Call, from caller: AgentSession) -> HukanMCP.Outcome {
+  func detachSession(_ call: HukanMCP.Call, from caller: AgentSession) -> HukanMCP.Outcome {
     guard let id = call.string("session_id") else { return .error("a session_id is required") }
     let target: AgentSession?
     if id == "self" {
@@ -2564,6 +2566,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
     guard let target, target.origin?.detached == false else {
       return .error("\(id) is not a side session this session started, nor one still nested")
+    }
+    // Another process's session is read here, never acted on.
+    if target.heldByPID != nil {
+      return .error("\(id) is open in another process, which hukan reads but does not act on.")
     }
     detach(target)
     return .text("Session \(target.id.uuidString) is at top level now.")
@@ -2674,14 +2680,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// The family a session at the top of one is the head of. Its id, unless a reset has given it
   /// another since it started a family: the family keeps the id it was started under, which names
   /// the notes folder its side sessions were told of (`SessionOrigin.familyID`).
-  private func familyID(ofTop caller: AgentSession) -> UUID {
+  func familyID(ofTop caller: AgentSession) -> UUID {
     caller.previousConversationIDs.first { id in
       workspace.sessions.contains { $0.origin?.familyID == id && $0.origin?.detached == false }
     } ?? caller.id
   }
 
   /// `session` is one `caller` started and still holds — the desktop app's "own child".
-  private func isStarted(_ session: AgentSession, by caller: AgentSession) -> Bool {
+  func isStarted(_ session: AgentSession, by caller: AgentSession) -> Bool {
     session.origin?.parentID == caller.id && session.origin?.detached == false
   }
 

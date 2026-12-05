@@ -495,6 +495,9 @@ final class SDSession: NSObject {
   @objc var transcript: String { agentSession?.transcript.string ?? "" }
   @objc var pendingApproval: String {
     // A grant card is a decision the session waits on the same way, so it reads back here too.
+    if let consent = agentSession?.pendingGrant?.consent {
+      return "session: \(consent.act)"
+    }
     if let grant = agentSession?.pendingGrant {
       return "browser (\(grant.level.label)): \(grant.title)"
     }
@@ -697,6 +700,7 @@ final class SDSession: NSObject {
     if let grant = session.pendingGrant {
       session.resolveGrant(allow ? grant.level : nil)
       controller?.reload()
+      if grant.consent != nil { return allow ? "allowed" : "declined" }
       return allow ? "shared (\(grant.level.label))" : "declined"
     }
     guard session.pendingApproval != nil else { return command.fail("nothing to approve") }

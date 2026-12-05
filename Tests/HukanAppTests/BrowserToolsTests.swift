@@ -94,7 +94,8 @@ final class BrowserToolsTests: XCTestCase {
   func testTheInitializeRequestNamesTheHostedServer() {
     let request = ClaudeSession.initializeRequest
     XCTAssertEqual(request["subtype"] as? String, "initialize")
-    XCTAssertEqual(request["sdkMcpServers"] as? [String], ["hukan", "ccd_window", "ccd_pr"])
+    XCTAssertEqual(
+      request["sdkMcpServers"] as? [String], ["hukan", "ccd_window", "ccd_pr", "ccd_session_mgmt"])
     let configs = request["sdkMcpServerConfigs"] as? [String: [String: Any]]
     XCTAssertEqual(configs?["hukan"]?["timeout"] as? Int, 86_400_000)
   }

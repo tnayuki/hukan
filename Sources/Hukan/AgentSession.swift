@@ -96,8 +96,25 @@ struct PendingGrant {
   /// With `proposal`: "offer" — the person named the task, and the card asks where it is done,
   /// here or in a session of its own. Declining means here.
   var offer = false
+  /// Not a tab either: the agent asks to act on a session through `ccd_session_mgmt` — archive,
+  /// delete, rename, a more permissive mode — and the card asks the person whether it may. Allowing
+  /// answers `.drive`.
+  var consent: SessionConsent? = nil
   /// Answered exactly once: the level granted, or nil for declined.
   let decide: (BrowserGrant.Level?) -> Void
+}
+
+/// What a session-management card asks (`PendingGrant.consent`): the act on the named session in
+/// plain words, a line on what it does and does not do, and the button that agrees.
+struct SessionConsent {
+  /// The act as a verb phrase the card and the note both use: `archive “Fix the build”`.
+  let act: String
+  /// What the act does — and, where someone could fear it, what it leaves alone.
+  let detail: String
+  /// The agreeing button's title.
+  let confirm: String
+  /// Whether agreeing loses something for good, which the button's style says.
+  var destructive = false
 }
 
 /// A line typed ahead while the agent was mid-turn, held as the pair the send handed over —
@@ -2323,8 +2340,8 @@ final class AgentSession {
     onStateChange?()
   }
 
-  /// One JSON-RPC message for a server hukan hosts — its own, or the desktop app's `ccd_window` or
-  /// `ccd_pr` —
+  /// One JSON-RPC message for a server hukan hosts — its own, or the desktop app's `ccd_window`,
+  /// `ccd_pr` or `ccd_session_mgmt` —
   /// arrived on this session's stream. The handshake and the tool list are the protocol's; a call
   /// goes to `performTool` — only for a tool that server lists (`HukanMCP.handle`). The reply goes to the runner that
   /// asked, not whichever is up when the answer comes — a call waiting on a card can outlive a
@@ -2336,6 +2353,7 @@ final class AgentSession {
       case HukanMCP.serverName: HukanMCP.toolList
       case WindowMCP.serverName: WindowMCP.toolList
       case PullRequestMCP.serverName: PullRequestMCP.toolList
+      case SessionManagementMCP.serverName: SessionManagementMCP.toolList
       default: nil
       }
     guard let runner, let server, let tools, let message = request["message"] as? [String: Any]
@@ -2380,12 +2398,13 @@ final class AgentSession {
   func requestGrant(
     tabID: UUID, title: String, url: String, level: BrowserGrant.Level, opening: Bool = false,
     machine: Bool = false, closing: Bool = false, saving: Bool = false, stopping: Bool = false,
-    proposal: Bool = false, offer: Bool = false, decide: @escaping (BrowserGrant.Level?) -> Void
+    proposal: Bool = false, offer: Bool = false, consent: SessionConsent? = nil,
+    decide: @escaping (BrowserGrant.Level?) -> Void
   ) {
     pendingGrant = PendingGrant(
       tabID: tabID, title: title, url: url, level: level, opening: opening, machine: machine,
       closing: closing, saving: saving, stopping: stopping, proposal: proposal, offer: offer,
-      decide: decide)
+      consent: consent, decide: decide)
     state = .needsAttention
     touch()  // needing you is activity; float it up so it is easy to find
     onStateChange?()
@@ -2396,6 +2415,16 @@ final class AgentSession {
   func resolveGrant(_ level: BrowserGrant.Level?) {
     guard let grant = pendingGrant else { return }
     pendingGrant = nil
+    if let consent = grant.consent {
+      append(
+        Transcript.note(
+          level == nil
+            ? "→ declined to let the agent \(consent.act)" : "→ let the agent \(consent.act)"))
+      state = .running
+      onStateChange?()
+      grant.decide(level == nil ? nil : .drive)
+      return
+    }
     if grant.proposal {
       append(
         Transcript.note(
@@ -3028,10 +3057,12 @@ final class AgentSession {
       // would be the same question twice — the first of them saying nothing about which tab.
       // The window-layout tools ask nothing at all: they only change what is on screen, and
       // refuse whatever the user is in the middle of. Nor do the pull-request ones: like the
-      // tags, they only label the session's row.
+      // tags, they only label the session's row. The session-management ones put up a card of
+      // their own, naming the session and the act, when the act is the person's to agree to.
       if toolName.hasPrefix("mcp__\(HukanMCP.serverName)__")
         || toolName.hasPrefix("mcp__\(WindowMCP.serverName)__")
         || toolName.hasPrefix("mcp__\(PullRequestMCP.serverName)__")
+        || toolName.hasPrefix("mcp__\(SessionManagementMCP.serverName)__")
       {
         runner?.respond(requestID: requestID, allow: true, updatedInput: input)
         return

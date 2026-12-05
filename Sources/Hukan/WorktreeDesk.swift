@@ -2375,6 +2375,13 @@ final class WorktreeDeskViewController: NSViewController {
     }
   }
 
+  /// Whether a session's desk holds a file tab with an unsaved edit — asked, without asking
+  /// anyone, by an agent's `delete_session`, which skips such a session rather than putting the
+  /// save question up modally over the window.
+  func hasUnsavedEdit(inDesk deskID: UUID) -> Bool {
+    (fileTabsByDesk[deskID] ?? []).contains { $0.content.hasUnsavedEdit }
+  }
+
   private func confirmClosingFileTabs(where closing: (UUID, UUID) -> Bool) -> Bool {
     let previous = surface
     for (deskID, tabs) in fileTabsByDesk {

@@ -107,6 +107,15 @@ under it by its chevron, the folded row showing whether anything inside is worki
 you. Right-click a side session to
 detach it to top level; archiving a session archives the side sessions it started that have
 nothing left to do.
+An agent can also look over the window's other sessions and tidy them when you ask, through the
+desktop app's `ccd_session_mgmt` tools: list them (state, branch, tags, pull requests, group) and
+read one's details, archive, unarchive, delete, stop, rename and detach them, change one's model,
+permission mode or effort, turn Remote Control on or off, and read the plan's usage and a session's
+context fill. Each act does what the rail's does and no more — no worktree is ever removed — and
+leaves alone a session that is working, waiting on you, or open in another process. Where the act
+is yours to agree to, a card on the asking session says what it would do: a delete and a move to a
+more permissive mode always ask, whatever the permission mode, and the rest follow the desktop
+app's rules for that mode and for sessions the asking one started.
 A worktree is not a row of its own, so one with no session in it is not on the rail. An agent
 moving worktree (`EnterWorktree`) takes its session, and its desk, with it, and leaving it
 (`ExitWorktree`) brings the session back to the worktree it was started from; the row stays where
