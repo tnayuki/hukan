@@ -113,8 +113,11 @@ and the reasoning behind it; read the file before changing the area it covers.
   therefore shows, a line drawn twice being the smaller wrong. Matching a *value* was the first
   rule and it was wrong twice over: `bridge` is a kind the engine uses for something else, and a
   person typing on the far end produces `{"kind":"human"}` — which no amount of reading the binary
-  settled and one look at a real transcript did. Only the text: an image typed on a phone lives on
-  Anthropic's side, not in this worktree, so there is no path here to draw it from.
+  settled and one look at a real transcript did. An image sent with it is drawn too: it was once
+  left out on the belief that a phone's image stays on Anthropic's side, but the engine files it
+  in the jsonl as a base64 block (seen on `{"kind":"human"}` messages from `sdk-ts`), so the
+  bytes are local and need no path. A restored transcript draws it from there; the live replay
+  is read for the same block.
   A failure is narrated there too, and for a reason the other two do not have: the antenna shows
   only the two states you can choose between, so a bridge that drops or is refused would otherwise
   report itself by quietly going back to Off, which reads as the toggle not having taken. **All

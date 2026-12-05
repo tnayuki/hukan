@@ -469,7 +469,7 @@ final class AgentSession {
       let history = ClaudeSessionStore.subagentHistory(of: id, toolUseID: toolUseID, worktree: home)
     else { return nil }
     var records = history.records.map {
-      HistoryRecord(kind: $0.kind, stamp: $0.stamp, toolUseID: $0.toolUseID)
+      HistoryRecord(kind: $0.kind, stamp: $0.stamp, toolUseID: $0.toolUseID, images: $0.images)
     }
     if case .userText = records.first?.kind { records.removeFirst() }
     return Transcript.render(records)
@@ -937,13 +937,14 @@ final class AgentSession {
     (payload["origin"] as? [String: Any])?["kind"] as? String == "task-notification"
   }
 
-  /// The text of a user message, however the engine spelled its content — a bare string, or the
-  /// blocks a message with attachments arrives as. Only the text: an image typed on a phone lives
-  /// on Anthropic's side, not in this worktree, so there is no path here to draw it from.
-  static func promptText(_ payload: [String: Any]) -> String? {
+  /// A user message, however the engine spelled its content — a bare string, or the blocks a
+  /// message with attachments arrives as: its text, and the images it carried as base64 blocks
+  /// (the shape an image pasted in the desktop app or on a phone arrives in, the same one the
+  /// jsonl keeps). Nil when it said nothing and showed nothing.
+  static func prompt(_ payload: [String: Any]) -> (text: String, images: [Data])? {
     guard let message = payload["message"] as? [String: Any] else { return nil }
     if let text = message["content"] as? String {
-      return text.isEmpty ? nil : text
+      return text.isEmpty ? nil : (text, [])
     }
     guard let blocks = message["content"] as? [[String: Any]] else { return nil }
     let text =
@@ -951,7 +952,8 @@ final class AgentSession {
       .filter { $0["type"] as? String == "text" }
       .compactMap { $0["text"] as? String }
       .joined(separator: "\n")
-    return text.isEmpty ? nil : text
+    let images = ClaudeSessionStore.userImages(in: blocks)
+    return text.isEmpty && images.isEmpty ? nil : (text, images)
   }
 
   private static func isUserPrompt(_ payload: [String: Any]) -> Bool {
@@ -1785,7 +1787,8 @@ final class AgentSession {
     hasSent = true
     appendUserMessage(
       Transcript.userMessage(
-        said, imagePaths: attachments.filter(\.isImage).map(\.path),
+        said,
+        images: attachments.filter(\.isImage).compactMap { NSImage(contentsOfFile: $0.path) },
         forkAnchor: lastRecordUUID))
     runner?.send(text, attachments: attachments)
     askForTitle(opening: opens ? said : nil)
@@ -2754,8 +2757,12 @@ final class AgentSession {
           appendUserMessage(Transcript.userMessage(peer.body, forkAnchor: lastRecordUUID))
           noteInstruction()
           turnInput = .peer
-        } else if Self.isFromElsewhere(event.payload), let text = Self.promptText(event.payload) {
-          appendUserMessage(Transcript.userMessage(text, forkAnchor: lastRecordUUID))
+        } else if Self.isFromElsewhere(event.payload),
+          let (text, images) = Self.prompt(event.payload)
+        {
+          appendUserMessage(
+            Transcript.userMessage(
+              text, images: images.compactMap(NSImage.init(data:)), forkAnchor: lastRecordUUID))
           if !Self.isTaskNotification(event.payload) {
             noteInstruction()
             turnInput = .person

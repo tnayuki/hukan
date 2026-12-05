@@ -41,10 +41,15 @@ struct HistoryRecord {
   /// titles it reports: drawn as the note it was drawn as live, not as the wording written for
   /// the model, which nobody typed.
   let reports: [String]?
+  /// The images a `userText` carried, as the engine filed them: the encoded bytes of each base64
+  /// image block, in the order they were sent. The jsonl is the only place a pasted image is kept
+  /// — whether it was pasted here, in the desktop app or on a phone — so it is drawn from there,
+  /// not from a file that may be gone. Empty on every other kind.
+  let images: [Data]
 
   init(
     kind: Kind, stamp: Date?, forkAnchor: String? = nil, messageUUID: String? = nil,
-    toolUseID: String? = nil, from: String? = nil, reports: [String]? = nil
+    toolUseID: String? = nil, from: String? = nil, reports: [String]? = nil, images: [Data] = []
   ) {
     self.kind = kind
     self.stamp = stamp
@@ -53,6 +58,7 @@ struct HistoryRecord {
     self.toolUseID = toolUseID
     self.from = from
     self.reports = reports
+    self.images = images
   }
 }
 
@@ -101,7 +107,10 @@ extension Transcript {
           continue
         }
         if let from = record.from { result.append(note(Transcript.peerNote(from))) }
-        result.append(userMessage(body, forkAnchor: record.forkAnchor))
+        result.append(
+          userMessage(
+            body, images: record.images.compactMap(NSImage.init(data:)),
+            forkAnchor: record.forkAnchor))
       case .assistantText(let body):
         result.append(markdown(body))
         result.append(text("\n"))

@@ -199,14 +199,14 @@ final class RemoteControlTests: XCTestCase {
   /// attachments arrives as — and both have to read back, since which one it is depends on what
   /// was typed on a device hukan cannot see.
   func testAPromptIsReadWhicheverWayItIsSpelled() {
-    XCTAssertEqual(AgentSession.promptText(["message": ["content": "手伝って"]]), "手伝って")
+    XCTAssertEqual(AgentSession.prompt(["message": ["content": "手伝って"]])?.text, "手伝って")
     XCTAssertEqual(
-      AgentSession.promptText([
+      AgentSession.prompt([
         "message": ["content": [["type": "text", "text": "続けて"]]]
-      ]), "続けて")
-    XCTAssertNil(AgentSession.promptText(["message": ["content": ""]]))
+      ])?.text, "続けて")
+    XCTAssertNil(AgentSession.prompt(["message": ["content": ""]]))
     XCTAssertNil(
-      AgentSession.promptText([
+      AgentSession.prompt([
         "message": ["content": [["type": "tool_result", "content": "x"]]]
       ]), "a tool result is not something anyone typed")
   }

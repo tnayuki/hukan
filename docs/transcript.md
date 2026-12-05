@@ -202,3 +202,12 @@ and the reasoning behind it; read the file before changing the area it covers.
   reads share one reading of what a record means, or a conversation followed and one loaded whole
   would come out different — and the name rides along on the same read, which matters because the
   rows being followed are exactly the ones that went up without one.
+- **An image you sent is drawn from the jsonl, not from the file you pasted.** A pasted image is
+  kept by the engine as a base64 block in the message itself, and that block is what a restored
+  transcript and a message typed in the desktop app or on a phone are drawn from — so the
+  thumbnail under a message is there on every reload, whether or not the file it came from still
+  is. Drawing from the pasted file's path was the first rule, and it left a conversation showing
+  its images only until it was next restored, and one sent elsewhere never showing them. A message
+  that was only an image is still a message, drawn as a bubble holding the image. An image inside a
+  tool's result is not one you sent — it is the tool's output, and tool results are left out of
+  the transcript.

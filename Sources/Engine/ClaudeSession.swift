@@ -1801,13 +1801,16 @@ enum ClaudeSessionStore {
       {
         out.changes[id] = changes
       }
+      // A message that was only an image is still a message — the turn below answers it.
       let texts = userTexts(in: message["content"])
-      if !texts.isEmpty {
+      let images = userImages(in: message["content"])
+      if !texts.isEmpty || !images.isEmpty {
         let text = texts.joined(separator: "\n")
         out.records.append(
           HistoryRecord(
             kind: .userText(text), stamp: at, forkAnchor: forkAnchor,
-            messageUUID: record["uuid"] as? String, reports: sideSessionReportTitles(text)))
+            messageUUID: record["uuid"] as? String, reports: sideSessionReportTitles(text),
+            images: images))
       }
 
     case "assistant":
@@ -1987,6 +1990,22 @@ enum ClaudeSessionStore {
       return []
     }
     return candidates.filter { !$0.hasPrefix("<") && !$0.isEmpty }
+  }
+
+  /// The images a person sent with a message: each top-level base64 image block, decoded. Only
+  /// the top level — an image inside a `tool_result` is a tool's output, which the transcript
+  /// does not draw. The engine files every image this way, wherever it was pasted, so this is
+  /// also how an image sent from the desktop app or a phone reaches the transcript.
+  static func userImages(in content: Any?) -> [Data] {
+    guard let blocks = content as? [[String: Any]] else { return [] }
+    return blocks.compactMap { block in
+      guard block["type"] as? String == "image",
+        let source = block["source"] as? [String: Any],
+        source["type"] as? String == "base64",
+        let encoded = source["data"] as? String
+      else { return nil }
+      return Data(base64Encoded: encoded)
+    }
   }
 
   /// Every session recorded for this directory, newest first.

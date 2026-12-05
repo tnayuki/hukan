@@ -1185,7 +1185,7 @@ public enum Transcript {
   /// having to know anything about sessions. Nil leaves the block unmarked: the first message of
   /// a conversation has nothing before it to fork from.
   public static func userMessage(
-    _ string: String, imagePaths: [String] = [], forkAnchor: String? = nil
+    _ string: String, images: [NSImage] = [], forkAnchor: String? = nil
   ) -> NSAttributedString {
     let base = NSFont.systemFont(ofSize: 14, weight: .medium)
     let result = NSMutableAttributedString(attributedString: markdown(string, base: base))
@@ -1198,8 +1198,7 @@ public enum Transcript {
 
     // Show what you attached, not just its filename — a thumbnail of each image under the text,
     // so a message that was mostly a screenshot reads as one.
-    for path in imagePaths {
-      guard let image = NSImage(contentsOfFile: path) else { continue }
+    for image in images {
       if result.length > 0 {
         result.append(NSAttributedString(string: "\n", attributes: [.font: base]))
       }
@@ -1236,7 +1235,7 @@ public enum Transcript {
   public static let messageMarkWidth: CGFloat = 30
 
   /// The uuid a fork started from this block would truncate at. Present across the whole of a
-  /// user message that has a conversation before it — see `userMessage(_:imagePaths:forkAnchor:)`.
+  /// user message that has a conversation before it — see `userMessage(_:images:forkAnchor:)`.
   public static let forkAnchorKey = NSAttributedString.Key("hukan.forkAnchor")
 
   /// Every place in a transcript a fork could be taken, in the order they were said. One entry
