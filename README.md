@@ -574,6 +574,12 @@ hidden — and one you send a message to leaves the fold for good, since instruc
 deciding you are not done with it. Several rows can be selected at once, so a batch of finished attempts is one gesture. A
 repository's rows leave when it is closed.
 
+A `/clear` — or leaving plan mode with a cleared context — replaces the conversation, not the
+session: the row keeps its place, tags and desk, the transcript starts over under a note saying
+the context was cleared, and the next launch resumes the new conversation. The old one is kept,
+and *Resume Previous Conversation* on the row's right-click goes back to it, the one left becoming
+the previous one in turn. Deleting the row deletes the conversations it was cleared of too.
+
 A session is named by Claude Code from the first thing asked of it, and *Rename…* on the row's
 right-click names it by hand. The sheet's *Suggest* asks Claude Code for a name drawn up from the
 conversation so far — its opening and its latest few messages — to keep or edit. The name is

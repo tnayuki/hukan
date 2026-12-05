@@ -75,6 +75,31 @@ final class SessionDeleteTests: XCTestCase {
     XCTAssertFalse(ClaudeSessionStore.isResumable(id: id, worktree: worktree))
   }
 
+  /// The conversations a reset replaced are the row's past, kept off the rail only by its note —
+  /// which the delete removes — so they go with the row, or the next scan brings each back as a
+  /// session nobody kept. One that a row of this window has taken since is that row's, and stays.
+  func testDeleteTakesThePreviousConversationsWithTheRow() throws {
+    let repository = Repository(id: worktree.path)
+    let main = Worktree(url: worktree, branch: "main", repository: repository)
+    repository.worktrees = [main]
+    let workspace = Workspace()
+    workspace.notes = SessionNotesStore(directory: nil)
+    workspace.repositories = [repository]
+    let cleared = try writeTranscript()
+    let resumedElsewhere = try writeTranscript()
+    let session = AgentSession(id: try writeTranscript(), worktreeID: main.id)
+    session.previousConversationIDs = [cleared, resumedElsewhere]
+    let adopted = AgentSession(id: resumedElsewhere, worktreeID: main.id, isDetached: true)
+    workspace.sessions = [session, adopted]
+
+    XCTAssertTrue(workspace.deleteSession(session))
+
+    XCTAssertFalse(ClaudeSessionStore.isResumable(id: session.id, worktree: worktree))
+    XCTAssertFalse(ClaudeSessionStore.isResumable(id: cleared, worktree: worktree))
+    XCTAssertTrue(ClaudeSessionStore.isResumable(id: resumedElsewhere, worktree: worktree))
+    XCTAssertEqual(ClaudeSessionStore.sessions(in: worktree).map(\.id), [resumedElsewhere])
+  }
+
   /// A terminal is a tab on its session's desk, so deleting the session takes it out of the store
   /// — and leaves another session's terminal where it was.
   func testDeleteTakesTheSessionsTerminals() throws {

@@ -147,6 +147,15 @@ enum MachineStore {
     sessions().filter { $0.manifest.session == session }
   }
 
+  /// The copies made for `old` are `new`'s now: the session is the same, its id changed with its
+  /// conversation (`AgentSession.onConversationChange`).
+  static func reassignSessions(from old: UUID, to new: UUID) {
+    for var machine in sessions(of: old) {
+      machine.manifest.session = new
+      try? machine.save()
+    }
+  }
+
   static func session(id: UUID) -> Machine? {
     Machine(url: sessionsURL.appendingPathComponent(id.uuidString))
   }

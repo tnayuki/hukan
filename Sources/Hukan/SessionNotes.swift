@@ -2,8 +2,9 @@ import CryptoKit
 import Foundation
 
 /// What hukan knows about one session that neither git nor Claude Code records: the tags on its
-/// row, the pull requests it is bound to, whether you archived it, when you last instructed it (the rail's order), the session that
-/// started it, and the composer choices the engine forgets across `--resume`.
+/// row, the pull requests it is bound to, whether you archived it, when you last instructed it (the
+/// rail's order), the session that started it, the composer choices the engine forgets across
+/// `--resume`, and the conversations a reset replaced under it.
 ///
 /// Every field is optional and an absent one is the default, so a session nobody has said anything
 /// about costs no entry at all.
@@ -19,6 +20,11 @@ struct SessionNote: Codable, Equatable {
   var permissionMode: String?
   var effort: String?
   var model: String?
+  /// The conversations this session held before a reset replaced them (`ConversationReset`),
+  /// oldest first: the session id each was resumed by. The row is the same session to the
+  /// person; these are what its going back reaches, and what discovery does not list as rows of
+  /// their own.
+  var previousConversations: [UUID]?
 
   /// `SessionOrigin` as stored: everything but `wakeParent`, which is about a turn in flight.
   struct Origin: Codable, Equatable {
@@ -37,7 +43,16 @@ struct SessionNote: Codable, Equatable {
       archived: archived ?? other.archived,
       instructedAt: instructedAt ?? other.instructedAt, origin: origin ?? other.origin,
       permissionMode: permissionMode ?? other.permissionMode, effort: effort ?? other.effort,
-      model: model ?? other.model)
+      model: model ?? other.model,
+      previousConversations: previousConversations ?? other.previousConversations)
+  }
+
+  /// The previous conversations once the session's conversation `old` has given way to `new`:
+  /// `old` becomes the newest of them, and `new` is no longer one. A reset and a going back are
+  /// the same move — a going back is to the newest previous conversation, which leaves the list
+  /// and puts the one it left at its end.
+  static func previous(_ list: [UUID], after old: UUID, becomes new: UUID) -> [UUID] {
+    list.filter { $0 != new && $0 != old } + (old == new ? [] : [old])
   }
 }
 
@@ -165,6 +180,25 @@ final class SessionNotesStore {
     var stored = load(repository)
     for (id, note) in notes { stored[id] = note.isEmpty ? nil : note }
     store(stored, for: repository)
+  }
+
+  /// The session `old` holds a different conversation now, `new`: its note moves to the new id as
+  /// a whole — every field, whatever it holds — with `old` recorded among its previous
+  /// conversations (`SessionNote.previous`). The same call for a reset and for going back.
+  func moveNote(from old: UUID, to new: UUID, inRepository repository: String) {
+    guard old != new else { return }
+    var stored = load(repository)
+    var note = stored.removeValue(forKey: old) ?? stored[new] ?? SessionNote()
+    note.previousConversations = SessionNote.previous(
+      note.previousConversations ?? [], after: old, becomes: new)
+    stored[new] = note
+    store(stored, for: repository)
+  }
+
+  /// Every conversation a note of `repository` records as a previous one: transcripts that are a
+  /// session's past rather than sessions of their own.
+  func previousConversations(inRepository repository: String) -> Set<UUID> {
+    Set(load(repository).values.flatMap { $0.previousConversations ?? [] })
   }
 
   func remove(_ session: UUID, inRepository repository: String) {

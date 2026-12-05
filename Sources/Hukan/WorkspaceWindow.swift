@@ -365,6 +365,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
     rail.onStartSession = { [weak self] session in self?.startSessionFromRail(session) }
     rail.onDetachSession = { [weak self] session in self?.detach(session) }
+    rail.onResumePreviousConversation = { [weak self] session in
+      self?.resumePreviousConversation(of: session)
+    }
     // The rail has already confirmed — deleting unlinks the transcript, so there is no undo.
     rail.onSetTags = { [weak self] session, tags in self?.setTags(tags, for: session) }
     rail.onRename = { [weak self] session, name in self?.rename(session, to: name) }
@@ -2188,6 +2191,38 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       guard let self, let session else { return }
       self.engineFailed(session, message: message)
     }
+    session.onConversationChange = { [weak self, weak session] previous in
+      guard let self, let session else { return }
+      self.conversationChanged(session, from: previous)
+    }
+  }
+
+  /// A session holds another conversation now, and so another id — a reset replaced its own, or
+  /// it went back to a previous one. The row is the same session to the person, so everything
+  /// keyed by the id follows it: the workspace's records and the notes, the desk and its
+  /// machines, the rail's selection, and the window's saved state, which is written again.
+  private func conversationChanged(_ session: AgentSession, from previous: UUID) {
+    workspace.conversationChanged(session, from: previous)
+    files.desk.rekeyDesk(from: previous, to: session.id)
+    rail.sessionRekeyed(from: previous, to: session.id)
+    running.sessionRekeyed(from: previous)
+    if reconnectAfterLoginSessionID == previous { reconnectAfterLoginSessionID = session.id }
+    // Back and Forward reach the row by its id too; left on the old one, they step over it.
+    selectionHistory.rekey(previous, to: session.id)
+    window?.invalidateRestorableState()
+    reload()
+  }
+
+  /// Resume Previous Conversation, from the rail. The session is wired first — a row restored at
+  /// launch and not opened since has nobody listening for its id to change, and the swap would
+  /// leave its note, desk and archive under the id it left — and the swap is refused when the
+  /// conversation gone back to is held by something else (`Workspace.previousConversationIsFree`).
+  func resumePreviousConversation(of session: AgentSession) {
+    guard session.canResumePreviousConversation,
+      workspace.previousConversationIsFree(for: session)
+    else { return }
+    reattachIfNeeded(session)
+    session.resumePreviousConversation()
   }
 
   /// `start_session`, called by `caller`'s agent: a side session, nested under the caller on the
@@ -2389,9 +2424,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     guard let home = workspace.worktree(id: caller.worktreeID) else {
       return .error("this session's worktree is not open in hukan")
     }
-    let family = caller.origin.map { $0.detached ? caller.id : $0.familyID } ?? caller.id
+    let family: UUID
+    if let origin = caller.origin, !origin.detached {
+      family = origin.familyID
+    } else {
+      family = familyID(ofTop: caller)
+    }
     let working = workspace.sessions.filter {
-      ($0.id == family || ($0.origin?.familyID == family && $0.origin?.detached == false))
+      ($0.answers(to: family) || ($0.origin?.familyID == family && $0.origin?.detached == false))
         && $0.isWorking
     }
     if working.count >= SideSessionReports.workingCap {
@@ -2629,6 +2669,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     return .text(
       "Showing \(subject) in this window's main pane now (it took this session's place on screen; "
         + "the user can come back via the sidebar)\(instead).")
+  }
+
+  /// The family a session at the top of one is the head of. Its id, unless a reset has given it
+  /// another since it started a family: the family keeps the id it was started under, which names
+  /// the notes folder its side sessions were told of (`SessionOrigin.familyID`).
+  private func familyID(ofTop caller: AgentSession) -> UUID {
+    caller.previousConversationIDs.first { id in
+      workspace.sessions.contains { $0.origin?.familyID == id && $0.origin?.detached == false }
+    } ?? caller.id
   }
 
   /// `session` is one `caller` started and still holds — the desktop app's "own child".

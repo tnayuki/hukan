@@ -12,8 +12,9 @@ import Foundation
 /// working. `detached` ends all three and keeps the session: a side session worth keeping after
 /// the work that started it is moved to top level, not archived with it.
 struct SessionOrigin: Equatable {
-  /// The session whose agent called `start_session`.
-  let parentID: UUID
+  /// The session whose agent called `start_session`, by the id it has now: a reset that gives it
+  /// another conversation moves this too (`Workspace.conversationChanged`).
+  var parentID: UUID
   /// The short handle the call gave (`name`), if any.
   var name: String?
   /// Moved to top level: no longer nested, no longer reporting.
@@ -55,7 +56,7 @@ enum TurnInput {
 
 /// One side session's turn, as the session that started it is told of it.
 struct SideNote {
-  let sessionID: UUID
+  var sessionID: UUID
   let title: String
   /// The opening of the turn's final message, at most `HukanMCP.reportLength` characters.
   let report: String

@@ -757,6 +757,12 @@ final class RunningColumnViewController: NSViewController {
     }
   }
 
+  /// A session's id changed with its conversation. A place in the old conversation is not one in
+  /// the new, so it is dropped rather than moved: the new conversation opens at its end.
+  func sessionRekeyed(from old: UUID) {
+    readerPlaces.removeValue(forKey: old)
+  }
+
   func detachSessions(in worktreeIDs: Set<UUID>) {
     if let attached, worktreeIDs.contains(attached.worktreeID) { attach(nil) }
   }

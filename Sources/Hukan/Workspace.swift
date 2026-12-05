@@ -929,9 +929,10 @@ final class Workspace {
   }
 
   /// Delete a session for good: stop its engine, drop it from the list, and unlink its
-  /// transcript. The list is derived from the transcripts on disk, so nothing less than removing
-  /// the file would stick — a forgotten session reappears on the next scan. Irreversible, and it
-  /// is Claude Code's data, not ours: the caller asks first (see the rail's Delete Session).
+  /// transcript — and those of the conversations a reset replaced under it. The list is derived
+  /// from the transcripts on disk, so nothing less than removing the file would stick — a
+  /// forgotten session reappears on the next scan. Irreversible, and it is Claude Code's data, not
+  /// ours: the caller asks first (see the rail's Delete Session).
   /// Refuses a session held by another process — that engine is still writing the transcript we
   /// would be deleting, and we do not act on what we do not own.
   ///
@@ -972,9 +973,20 @@ final class Workspace {
     // Held off `sessions` but held: the wait below is the app-quit teardown's business too.
     closingSessions.append(session)
     session.stop { [weak self] in
-      // Only once the transcript is gone: a delete that fails brings the session back on the
+      // The conversations a reset replaced go too: they are the row's past, listed as no row of
+      // their own only because its note says so, and the note goes below — left behind, each
+      // would come back on the next scan as a session nobody kept. One another process has
+      // resumed, or a row of this window has taken, is that holder's now and stays.
+      let owners = ClaudeSessionStore.liveProcessOwners()
+      let previous = session.previousConversationIDs.filter { id in
+        owners[id] == nil && self?.sessions.contains { $0.id == id } != true
+      }
+      // Only once the transcripts are gone: a delete that fails brings the session back on the
       // next discovery, and it should come back as it was.
-      if ClaudeSessionStore.delete(id: session.id, worktree: home), let repository {
+      let gone = ([session.id] + previous).reduce(true) { gone, id in
+        ClaudeSessionStore.delete(id: id, worktree: home) && gone
+      }
+      if gone, let repository {
         self?.notes.remove(session.id, inRepository: repository)
       }
       self?.closingSessions.removeAll { $0 === session }
@@ -1762,7 +1774,9 @@ extension Workspace {
       effort: session.effort == "default" ? nil : session.effort,
       // A picked model is display continuity only — the engine remembers its own across a
       // resume, and this is never forced onto it (see `applyNote`).
-      model: session.model == "default" ? nil : session.model)
+      model: session.model == "default" ? nil : session.model,
+      previousConversations: session.previousConversationIDs.isEmpty
+        ? nil : session.previousConversationIDs)
   }
 
   /// Give a session discovery just built its note. `fallback` is the rail's sort key when the note
@@ -1786,12 +1800,59 @@ extension Workspace {
         parentID: origin.parentID, name: origin.name, detached: origin.detached ?? false,
         familyID: origin.familyID)
     }
+    session.previousConversationIDs = note.previousConversations ?? []
     session.lastInstructedAt = note.instructedAt ?? fallback
     if note.archived == true {
       archivedSessionIDs.insert(session.id)
     } else {
       archivedSessionIDs.remove(session.id)
     }
+  }
+
+  /// `session` holds another conversation now — a reset replaced its own, or it went back to a
+  /// previous one — and so another id: everything this workspace keys by the id it had moves to
+  /// the one it has, so the row stays the same session. Its note moves whole, recording the old
+  /// conversation among its previous ones; the side sessions it started still answer to it; its
+  /// terminals stay on its desk; and its archive, its family's fold and the selection stay where
+  /// they were. The family's own id (`SessionOrigin.familyID`) is left alone: it names the notes
+  /// folder already handed to the family's side sessions, which would lose it.
+  func conversationChanged(_ session: AgentSession, from old: UUID) {
+    let new = session.id
+    guard new != old else { return }
+    if let repository = worktree(id: session.worktreeID)?.repositoryID {
+      notes.moveNote(from: old, to: new, inRepository: repository)
+    }
+    if selectedSessionID == old { selectedSessionID = new }
+    if archivedSessionIDs.remove(old) != nil { archivedSessionIDs.insert(new) }
+    if collapsedFamilies.remove(old.uuidString) != nil {
+      collapsedFamilies.insert(new.uuidString)
+    }
+    if let stranding = restoredStrandings.removeValue(forKey: old) {
+      restoredStrandings[new] = stranding
+    }
+    for other in sessions {
+      if other.origin?.parentID == old { other.origin?.parentID = new }
+      for index in other.sideNotes.indices where other.sideNotes[index].sessionID == old {
+        other.sideNotes[index].sessionID = new
+      }
+      if other.announcedWaiting.remove(old) != nil { other.announcedWaiting.insert(new) }
+    }
+    for terminal in terminals where terminal.deskID == old { terminal.deskID = new }
+    notesChanged()
+  }
+
+  /// Whether `session` can go back to its newest previous conversation without taking an id
+  /// something else has: a process the registry names as its holder — a `claude --resume` of the
+  /// old conversation in a terminal, which the session's own hold never sees, since the registry
+  /// keys the two ids apart — or another row here, the one such a process was adopted as. Either
+  /// way the swap would put a second engine on one transcript, or two rows under one id.
+  func previousConversationIsFree(
+    for session: AgentSession,
+    owners: [UUID: ClaudeSessionStore.SessionOwner] = ClaudeSessionStore.liveProcessOwners()
+  ) -> Bool {
+    guard let target = session.previousConversationIDs.last else { return false }
+    if let owner = owners[target], owner.pid != session.enginePID { return false }
+    return !sessions.contains { $0 !== session && $0.id == target }
   }
 
   /// Drop the notes of sessions Claude Code no longer has, once per repository per run — after

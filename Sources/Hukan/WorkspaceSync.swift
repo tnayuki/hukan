@@ -19,6 +19,13 @@ extension Workspace {
     var known = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     var rebuilt: [AgentSession] = []
     var visited = Set<String>()
+    // A conversation a reset replaced is a session's past, not a session: its transcript stays on
+    // disk, but the row is the one holding the conversation that replaced it. The notes say which
+    // they are, read before any session is built, since the old file may be listed first.
+    var past = Set(sessions.flatMap(\.previousConversationIDs))
+    for repository in repositories {
+      past.formUnion(notes.previousConversations(inRepository: repository.id))
+    }
 
     for worktree in worktrees {
       // git's enumeration, or the open root itself where git has none to give. A directory git
@@ -47,7 +54,7 @@ extension Workspace {
         // A worktree holding sessions likewise becomes a worktree of its own, which is how
         // it reappears in the rail after a restart without us recording anything.
         let owner = self.worktree(atPath: path) ?? addWorktree(worktree)
-        for entry in found {
+        for entry in found where known[entry.id] != nil || !past.contains(entry.id) {
           let session: AgentSession
           if let existing = known.removeValue(forKey: entry.id) {
             // Already live/known — keep its current mode/effort (may hold a live change).
@@ -435,8 +442,12 @@ extension Workspace {
   /// next discovery drops.
   func adoptRegisteredSessions(_ owners: [UUID: ClaudeSessionStore.SessionOwner]) {
     let known = Set(sessions.map(\.id))
+    // An engine of this window's own is never another process's session: after a reset its record
+    // names the new conversation a moment before its stream does, and adopting that would put up
+    // a second row for the session it already is.
+    let ours = Set(sessions.compactMap(\.enginePID))
     var adopted: [(session: AgentSession, pid: pid_t)] = []
-    for (id, owner) in owners where !known.contains(id) {
+    for (id, owner) in owners where !known.contains(id) && !ours.contains(owner.pid) {
       // A `claude remote-control` server, and the sessions it spawns for a phone, register here
       // like anything else — but neither is a conversation this window can carry. The server is a
       // server, and a worker's engine is not hukan's to speak to: it cannot be resumed (Claude

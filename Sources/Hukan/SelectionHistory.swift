@@ -45,6 +45,12 @@ struct SelectionHistory {
     return nil
   }
 
+  /// A session's id changed with its conversation (`AgentSession.onConversationChange`): the
+  /// places it was visited at are the same row under its new id.
+  mutating func rekey(_ old: UUID, to new: UUID) {
+    for i in places.indices where places[i] == .session(old) { places[i] = .session(new) }
+  }
+
   mutating func move(to target: Int) {
     guard places.indices.contains(target) else { return }
     index = target

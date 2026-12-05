@@ -161,6 +161,15 @@ and the reasoning behind it; read the file before changing the area it covers.
   on the rail rather than a child of what it came from, because the model has Sessions belonging
   to a Worktree and nothing else; that the two share a past is hukan's own fact, not Claude
   Code's, which is why nothing on disk records it.
+- **A reset starts the pane over, under a note.** When the engine replaces the conversation
+  (`docs/model.md`), what was on screen is the conversation that is gone, so the pane empties and
+  the new one starts under a quiet note in the style of the retry note — "Context cleared", "Context
+  cleared on leaving plan mode", and so on by the engine's `trigger` — saying the previous one is
+  kept, since a transcript that empties itself in front of you otherwise reads as something lost.
+  The note is read back too: the engine heads the new transcript with a `derived-from` record
+  naming the old conversation and how it was left, and a reread draws the same note from it, while
+  the command that cleared it is not drawn, as it never is live. The old conversation is not
+  shown above the note — going back to it is the row's (`docs/rail.md`).
 - **The agent's task list is a card, not a transcript line, and it is read from the store rather
   than off the wire.** Claude Code keeps one JSON file per task under `~/.claude/tasks/<session
   id>/`, written by `TaskCreate` and amended in place by `TaskUpdate` — so the directory already

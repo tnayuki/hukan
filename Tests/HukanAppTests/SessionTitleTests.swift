@@ -92,6 +92,26 @@ final class SessionTitleTests: XCTestCase {
     XCTAssertEqual(try title(lines), "Chosen name")
   }
 
+  /// What a conversation reset carries over is only a name someone chose: one the engine drew up
+  /// was drawn from the conversation that is gone.
+  func testOnlyAChosenNameIsCarriedOverAReset() throws {
+    func chosen(_ lines: [String]) throws -> String? {
+      let id = UUID()
+      try lines.joined(separator: "\n").write(
+        to: ClaudeSessionStore.transcriptURL(id: id, worktree: worktree),
+        atomically: true, encoding: .utf8)
+      return ClaudeSessionStore.chosenTitle(id: id, worktree: worktree)
+    }
+    XCTAssertNil(try chosen([userLine("start"), titleLine("Drawn up")]))
+    XCTAssertNil(try chosen([userLine("start")]))
+    XCTAssertEqual(
+      try chosen([
+        userLine("start"), #"{"type":"custom-title","customTitle":"Chosen name"}"#,
+        titleLine("Drawn up"),
+      ]), "Chosen name")
+    XCTAssertNil(ClaudeSessionStore.chosenTitle(id: UUID(), worktree: worktree))
+  }
+
   /// The engine's own list reads `agent-name` before `custom-title`, so hukan does too — they
   /// only disagree when a name came from somewhere other than a rename.
   func testAnAgentNameBeatsACustomTitle() throws {

@@ -358,7 +358,9 @@ final class WorktreeDeskViewController: NSViewController {
     fileprivate var install: (WorktreeDeskViewController) -> Void
   }
 
-  func detachTabs(in deskIDs: Set<UUID>) -> DetachedTabs {
+  /// `renaming` installs a desk under another session id than the one it was detached from — a
+  /// session whose conversation, and so whose id, changed (`rekeyDesk`).
+  func detachTabs(in deskIDs: Set<UUID>, renaming: [UUID: UUID] = [:]) -> DetachedTabs {
     if let deskID, deskIDs.contains(deskID) {
       currentSurfaceView?.removeFromSuperview()
       currentSurfaceView = nil
@@ -379,6 +381,10 @@ final class WorktreeDeskViewController: NSViewController {
         if pane.isViewLoaded { pane.view.removeFromSuperview() }
         pane.removeFromParent()
       }
+      let from = id
+      let id = renaming[from] ?? from
+      // The copy a machine makes records whose it is; a pane renamed keeps saying so.
+      for tab in machines { tab.pane.sessionID = id }
       installs.append { desk in
         desk.fileTabsByDesk[id] = files
         desk.browserTabsByDesk[id] = browsers
@@ -401,6 +407,20 @@ final class WorktreeDeskViewController: NSViewController {
 
   func adoptTabs(_ tabs: DetachedTabs) {
     tabs.install(self)
+  }
+
+  /// The desk's session is called `new` now, not `old` — a reset gave it another conversation, or
+  /// it went back to one (`AgentSession.onConversationChange`). The same tabs, the same order and
+  /// the same tab showing, under the new id; every closure that named the desk is wired again,
+  /// which is what detaching and installing does. The machines it made are told too, on disk, so
+  /// they come back to this desk after a relaunch.
+  func rekeyDesk(from old: UUID, to new: UUID) {
+    guard old != new else { return }
+    let showing = deskID == old
+    adoptTabs(detachTabs(in: [old], renaming: [old: new]))
+    MachineStore.reassignSessions(from: old, to: new)
+    if showing { reload(deskID: new) }
+    view.window?.invalidateRestorableState()
   }
 
   private let tabBar = TabStrip()

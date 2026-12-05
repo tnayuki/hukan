@@ -20,8 +20,9 @@ import SwiftTerm
 final class TerminalSession: LocalProcessTerminalViewDelegate {
   let id: UUID
   /// The session whose desk this terminal is a tab of. A desk is a session's, not a worktree's,
-  /// so a terminal goes where its session goes — the shell stays in whatever directory it is in.
-  let deskID: UUID
+  /// so a terminal goes where its session goes — the shell stays in whatever directory it is in —
+  /// and keeps to it when a reset gives the session another id.
+  var deskID: UUID
   /// A stable id for the shell's save/restore session (`TERM_SESSION_ID`). Persisted across a
   /// relaunch so the restored shell restores its own history.
   let sessionID: String

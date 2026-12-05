@@ -127,7 +127,27 @@ final class AgentSession {
   /// on this so a session left at the default is not needlessly persisted.
   static let defaultPermissionMode: PermissionMode = .auto
 
-  let id: UUID
+  /// The engine's session id for the conversation this session holds: what it is launched with
+  /// (`--session-id`, `--resume`), the name of its transcript, and the key of everything hukan
+  /// keeps about it. Not fixed: a reset (`ConversationReset`) replaces the conversation under a
+  /// running engine, and the session takes the new conversation's id from then on, staying the same
+  /// row to the person — the desktop app's reading of `/clear`. Going back to a previous
+  /// conversation is the same move the other way (`resumePreviousConversation`). Whatever is keyed
+  /// by it moves with it through `onConversationChange`.
+  private(set) var id: UUID
+  /// The conversations a reset replaced under this session, oldest first — its notes' record of
+  /// them (`SessionNote.previousConversations`).
+  var previousConversationIDs: [UUID] = [] {
+    didSet { if previousConversationIDs != oldValue { onNoteChange?() } }
+  }
+  /// Whether `id` names this session: its id, or one it held before a reset. What an outside
+  /// client or a script was handed before the reset still reaches the row it named.
+  func answers(to id: UUID) -> Bool { self.id == id || previousConversationIDs.contains(id) }
+  /// The session's id changed, from the one given: everything keyed by it is to move to `id`.
+  var onConversationChange: ((_ previous: UUID) -> Void)?
+  /// A reset has arrived and the new conversation's id has not yet: the next event to carry
+  /// another `session_id` names it (see `ConversationReset`).
+  private var pendingReset: ConversationReset?
   /// When the agent creates a worktree mid-session its working location moves,
   /// so this cannot be fixed at creation time.
   var worktreeID: UUID
@@ -767,6 +787,11 @@ final class AgentSession {
   /// One tail read at a time. The file moves while the read is on its way, and a second read
   /// launched from the same cursor would take the same lines twice.
   private var isFollowing = false
+  /// Advanced each time the pane starts over (`startOver`), and captured by every history read: a
+  /// read that lands after the pane has started over is of the conversation that was left, even
+  /// when the id it was read by is still this session's — a reset names the new conversation only
+  /// on the event after its frame.
+  private var historyGeneration = 0
 
   /// How much history renders at once: the tail shown on open, and the slice prepended per
   /// backward load. Renders and lays out in well under a frame's worth of anything a reader
@@ -802,6 +827,7 @@ final class AgentSession {
     guard !hasLoadedHistory else { return }
     hasLoadedHistory = true
     let id = self.id
+    let generation = historyGeneration
     let subagent = subagentRenderer
     DispatchQueue.global(qos: .userInitiated).async {
       guard let history = ClaudeSessionStore.history(id: id, worktree: worktreeURL),
@@ -813,7 +839,8 @@ final class AgentSession {
       let rendered = Transcript.render(
         Array(records[cut...]), previousStamp: Self.lastStamp(of: prefix), subagent: subagent)
       DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
+        // A read of a conversation the session has since left is not what its pane shows.
+        guard let self, self.id == id, self.historyGeneration == generation else { return }
         self.pendingPrefix = prefix
         self.historyCursor = history.cursor
         // Only if nothing live has beaten this read to it: the session may have resumed on the
@@ -867,6 +894,7 @@ final class AgentSession {
       DispatchQueue.main.async {
         guard let self else { return }
         self.isFollowing = false
+        guard self.id == id else { return }
         switch tail {
         case .unchanged:
           break
@@ -920,6 +948,96 @@ final class AgentSession {
     hasLoadedHistory = false
     onReload?()
     loadHistoryIfNeeded(at: worktreeURL)
+  }
+
+  /// Forget the conversation on screen and everything read from it — the transcript, its anchors,
+  /// its name, its cost — for one that has replaced it. Nothing is reread: after a reset the
+  /// conversation that follows is what the engine streams, and after going back the caller reads
+  /// the one it went back to.
+  private func startOver() {
+    historyGeneration += 1
+    transcript.deleteCharacters(in: NSRange(location: 0, length: transcript.length))
+    pendingPrefix = []
+    // A slice still rendering is dropped when it lands (the generation), so it holds nothing up.
+    isLoadingEarlier = false
+    userMessages.removeAll()
+    streamStart = nil
+    heldUserMessages = []
+    lastStamp = nil
+    historyCursor = nil
+    lastRecordUUID = nil
+    pendingTools = [:]
+    // The engine resets its own cached name with the conversation, and the row reads the new
+    // one's name once it has one — a name someone chose comes back (`carryChosenName`).
+    title = nil
+    titleAsked = false
+    costUSD = nil
+    costApproximate = false
+    costTokens = nil
+    costTokensByModel = [:]
+    contextUsage = nil
+    tasks = []
+    subagentWorktrees = []
+    onReload?()
+  }
+
+  /// Take `next` as this session's conversation, the current one becoming the newest previous one
+  /// (`SessionNote.previous`), and tell whoever keys anything by the id.
+  private func changeConversation(to next: UUID) {
+    let previous = id
+    guard next != previous else { return }
+    id = next
+    previousConversationIDs = SessionNote.previous(
+      previousConversationIDs, after: previous, becomes: next)
+    // Read by the id, so read again: the task list and the subagents are the new conversation's.
+    refreshTasks()
+    refreshSubagents()
+    onConversationChange?(previous)
+    onStateChange?()
+  }
+
+  /// Give the conversation a reset just started the name someone chose for the one it replaced.
+  /// The engine drops the name with the conversation, and a name it drew up should go with it —
+  /// it was drawn from what is no longer here — but a name the person gave is theirs, and a row
+  /// that loses it on a `/clear` is a row they can no longer find. The name stays the engine's to
+  /// keep, as every name here is (`rename`): it is asked to write it into the new transcript,
+  /// which exists from the reset on, and the row takes it once the engine has.
+  private func carryChosenName(from replaced: UUID) {
+    guard let worktree = lastKnownWorktree else { return }
+    let conversation = id
+    DispatchQueue.global(qos: .utility).async {
+      let chosen = ClaudeSessionStore.chosenTitle(id: replaced, worktree: worktree)
+      DispatchQueue.main.async { [weak self] in
+        guard let self, let chosen, self.id == conversation, let runner = self.runner else {
+          return
+        }
+        runner.renameSession(to: chosen) { [weak self] taken in
+          guard taken, let self, self.id == conversation else { return }
+          self.adoptEngineTitle(chosen)
+        }
+      }
+    }
+  }
+
+  /// Whether the row can go back to the conversation a reset replaced: there is one, and nothing
+  /// is under way that the swap would cut — a turn, a subagent, a reset still settling, another
+  /// process holding the session.
+  var canResumePreviousConversation: Bool {
+    !previousConversationIDs.isEmpty && !isWorking && pendingReset == nil && heldByPID == nil
+  }
+
+  /// Go back to the newest previous conversation — the desktop app's "Resume previous session".
+  /// The one being left becomes a previous conversation in its turn, so going back again returns
+  /// to it; nothing is deleted, and nothing is asked. A running engine is restarted onto the
+  /// conversation gone back to (`--resume`); a stopped one resumes it on the next send.
+  func resumePreviousConversation() {
+    guard canResumePreviousConversation, let target = previousConversationIDs.last else { return }
+    startOver()
+    hasLoadedHistory = false
+    isDetached = true
+    changeConversation(to: target)
+    if isRunning { restart() }
+    if let home = lastKnownWorktree { loadHistoryIfNeeded(at: home) }
   }
 
   /// Whether a `user` event is a prompt someone typed rather than the engine answering its own
@@ -998,12 +1116,14 @@ final class AgentSession {
     let cut = all ? 0 : max(0, pendingPrefix.count - Self.historySliceCount)
     let remaining = Array(pendingPrefix[..<cut])
     let slice = Array(pendingPrefix[cut...])
+    let generation = historyGeneration
     let subagent = subagentRenderer
     DispatchQueue.global(qos: .userInitiated).async {
       let rendered = Transcript.render(
         slice, previousStamp: Self.lastStamp(of: remaining), subagent: subagent)
       DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
+        // A slice of a conversation the pane has since started over from is not its past.
+        guard let self, self.historyGeneration == generation else { return }
         self.pendingPrefix = remaining
         self.isLoadingEarlier = false
         self.transcript.insert(rendered, at: 0)
@@ -1225,6 +1345,9 @@ final class AgentSession {
       // The turn is over and nothing can deliver what was queued, so drop it rather than
       // firing it into a fresh process on the next start.
       self.isTurnActive = false
+      // A reset whose new conversation never named itself is not one to wait for any more: the
+      // session stays on the conversation it has.
+      self.pendingReset = nil
       // Its subagents were the process's; nothing is left to report how they ended.
       self.backgroundTasks.removeAll()
       self.queuedMessages.removeAll()
@@ -2692,7 +2815,32 @@ final class AgentSession {
     // Anything but another delta may read the transcript or land beside the streamed span, and
     // the pooled deltas' replace is computed against it — put them in first.
     if event.type != "stream_event" { flushStreamRender() }
+    // The new conversation names itself on the first event after a reset that carries a session
+    // id — the `system/init` of the turn the reset ends, as measured — and from then on that is
+    // this session's id.
+    if pendingReset != nil, event.type != "conversation_reset",
+      let raw = event.payload["session_id"] as? String, let next = UUID(uuidString: raw),
+      next != id
+    {
+      let replaced = id
+      pendingReset = nil
+      changeConversation(to: next)
+      carryChosenName(from: replaced)
+    }
     switch event.type {
+    case "conversation_reset":
+      guard let reset = ConversationReset(event) else { break }
+      pendingReset = reset
+      // What is on screen is the conversation that is gone: the pane starts over, empty but for
+      // the note saying why, and what arrives next is the new conversation's.
+      startOver()
+      // Nothing to read: the new conversation's file holds only the command that cleared it, and
+      // what follows arrives on the stream. A read of the old one still on its way is dropped.
+      hasLoadedHistory = true
+      markTime(reset.timestamp ?? Date())
+      append(Transcript.note(Transcript.conversationResetNote(trigger: reset.trigger?.rawValue)))
+      onStateChange?()
+
     case "stream_event":
       guard let inner = event.payload["event"] as? [String: Any] else { return }
       if inner["type"] as? String == "content_block_delta",
@@ -3135,3 +3283,13 @@ final class AgentSession {
 /// The Kit's click delegate routes fold edits through this, keeping the session's transcript
 /// and the view's storage in step (see `editTranscript`).
 extension AgentSession: TranscriptStorageMirror {}
+
+extension Sequence where Element == AgentSession {
+  /// The session `id` names: the one holding that conversation, and only failing that one a reset
+  /// took it from (`AgentSession.answers(to:)`). Exact first, because a cleared conversation can be
+  /// a row of its own as well — resumed in a terminal and adopted — and the id a listing gave for
+  /// that row must reach it, not the row it was cleared from.
+  func first(answering id: UUID) -> AgentSession? {
+    first { $0.id == id } ?? first { $0.answers(to: id) }
+  }
+}

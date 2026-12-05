@@ -13,6 +13,11 @@ struct HistoryRecord {
     /// rendered as the engine's own words it is indistinguishable from an answer.
     case apiError(String)
     case toolUse(name: String, input: [String: Any])
+    /// The conversation this one replaced, ended by a reset (`ConversationReset`): drawn as the
+    /// note the live path draws when the reset arrives, worded by what set it off — the engine's
+    /// `trigger`, nil when it gave none. Read off the `derived-from` record the engine heads the
+    /// new transcript with, which is outside the conversation's chain.
+    case conversationReset(trigger: String?)
   }
   let kind: Kind
   /// The record's own timestamp, so `render` can place a time separator wherever the
@@ -69,6 +74,22 @@ extension Transcript {
   /// typed here — the same idiom as the note a message from an outside client carries.
   static func peerNote(_ from: String) -> String { "Sent from session “\(from)”." }
 
+  /// The note a conversation starts with when a reset replaced the one before it — the engine's
+  /// `trigger` worded, an unknown or absent one as a reset of no particular kind. The previous
+  /// conversation is not gone, which the note says, since a transcript that empties itself in
+  /// front of you reads as something lost.
+  static func conversationResetNote(trigger: String?) -> String {
+    let what: String
+    switch trigger {
+    case "clear": what = "Context cleared"
+    case "plan_mode_exit": what = "Context cleared on leaving plan mode"
+    case "fresh_session": what = "A fresh conversation for the plan"
+    case "onboarding": what = "Onboarding started over"
+    default: what = "Conversation reset"
+    }
+    return "\(what) — a new conversation starts here. The previous one is kept."
+  }
+
   /// The line in place of a report of side sessions: who reported, and how many are waiting.
   static func reportsNote(titles: [String], waiting: Int) -> String {
     var line = "← reports from " + titles.map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")
@@ -121,6 +142,8 @@ extension Transcript {
         // of the line is that it is not prose the agent wrote.
         result.append(error(body))
         result.append(text("\n"))
+      case .conversationReset(let trigger):
+        result.append(note(conversationResetNote(trigger: trigger)))
       case .toolUse(let name, let input):
         let child = record.toolUseID.flatMap { id in subagent.map { find in { find(id) } } }
         result.append(

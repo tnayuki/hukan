@@ -238,6 +238,21 @@ enum ExternalMCP {
   /// window is being used while it is read.
   ///
   /// `client` names the app the call came from, for the note a message carries into the transcript.
+  /// The window and session an id names, the same way in every window as within one
+  /// (`first(answering:)`): a row holding that conversation anywhere before one it was cleared from.
+  static func located(_ id: UUID, in workspaces: [Workspace]) -> (Workspace, AgentSession)? {
+    for exact in [true, false] {
+      for workspace in workspaces {
+        if let session = workspace.sessions.first(where: {
+          exact ? $0.id == id : $0.answers(to: id)
+        }) {
+          return (workspace, session)
+        }
+      }
+    }
+    return nil
+  }
+
   static func answer(
     _ call: HukanMCP.Call, in workspaces: [Workspace], client: String? = nil,
     done: @escaping (HukanMCP.Outcome) -> Void
@@ -254,9 +269,9 @@ enum ExternalMCP {
       guard let text = call.string("id"), let id = UUID(uuidString: text) else {
         return done(.error("an id from hukan_sessions is required"))
       }
-      guard let workspace = workspaces.first(where: { $0.sessions.contains { $0.id == id } }),
-        let session = workspace.sessions.first(where: { $0.id == id })
-      else { return done(.error("no session with id \(text) is open in hukan")) }
+      guard let (workspace, session) = located(id, in: workspaces) else {
+        return done(.error("no session with id \(text) is open in hukan"))
+      }
       let header = sessionHeader(session, in: workspace)
       guard let url = workspace.transcriptHome(of: session) else {
         return done(.text(header))
@@ -265,8 +280,9 @@ enum ExternalMCP {
         recent: call.arguments["recent"] as? Int ?? 5,
         start: call.arguments["start"] as? Int, end: call.arguments["end"] as? Int)
       let working = session.state == .running
+      let current = session.id
       DispatchQueue.global(qos: .userInitiated).async {
-        let records = ClaudeSessionStore.history(id: id, worktree: url)?.records ?? []
+        let records = ClaudeSessionStore.history(id: current, worktree: url)?.records ?? []
         let conversation = render(turns(from: records), window: window, lastIsRunning: working)
         DispatchQueue.main.async { done(.text(header + "\n\n" + conversation)) }
       }
@@ -278,9 +294,9 @@ enum ExternalMCP {
       guard let message = call.string("message") else {
         return done(.error("a message is required"))
       }
-      guard let workspace = workspaces.first(where: { $0.sessions.contains { $0.id == id } }),
-        let session = workspace.sessions.first(where: { $0.id == id })
-      else { return done(.error("no session with id \(text) is open in hukan")) }
+      guard let (workspace, session) = located(id, in: workspaces) else {
+        return done(.error("no session with id \(text) is open in hukan"))
+      }
       let controller = WorkspaceWindowController.all.first { $0.workspace === workspace }
       done(send(message, to: session, from: client, reattaching: controller?.reattachIfNeeded))
 
@@ -531,6 +547,10 @@ enum ExternalMCP {
         guard !turns.isEmpty else { continue }
         turns[turns.count - 1].answer = "(the turn failed) " + text
         agentSinceLastSaid = true
+      case .conversationReset:
+        // The note heading a conversation that replaced another: nobody said it, and it opens
+        // no turn.
+        continue
       case .toolUse(let name, _):
         guard !turns.isEmpty else { continue }
         if let index = turns[turns.count - 1].tools.firstIndex(where: { $0.name == name }) {

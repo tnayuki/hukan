@@ -159,6 +159,7 @@ final class ForkTests: XCTestCase {
       case .userText(let text): return text
       case .assistantText(let text): return text
       case .apiError(let text): return text
+      case .conversationReset: return nil
       case .toolUse: return nil
       }
     }

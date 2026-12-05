@@ -183,6 +183,30 @@ and the reasoning behind it; read the file before changing the area it covers.
   only what the context menu acts on; the batch is sessions only, and `approve`/`deny` are
   pointedly not in it, since making a decision cheaper by the dozen is the opposite of why they
   are guarded.
+- **A cleared conversation is a step back away, not a row.** A reset gives the row a new
+  conversation and keeps the old one as a previous conversation (`docs/model.md`), and the row's
+  right-click carries *Resume Previous Conversation* — the desktop app's "Resume previous
+  session" — to go back to it. It is one swap, not a history to pick from: the session takes the
+  newest previous conversation's id, the one it leaves becomes the newest previous one, so the
+  same item goes forward again; a running engine is restarted onto it, a stopped one resumes it
+  on the next send. Nothing is asked, because nothing is deleted. It is offered for one row at a
+  time and not while anything is under way — a turn, a subagent, a reset still settling, another
+  process holding the session — since the swap restarts the engine; and it is greyed when the
+  previous conversation left no transcript (a `/clear` sent as the first message), as there is
+  nothing to resume, or when another process holds the previous conversation itself (a `claude
+  --resume` of it in a terminal): the registry keys the two ids apart, so the row's own hold does
+  not see it, and the swap would put a second engine on that transcript. Not a row of its own on the rail, because the old conversation is the same
+  piece of work's past, and two rows for one task is the split a reset exists to avoid. **So
+  Delete Session deletes the previous conversations too**: only the row's note keeps them off the
+  rail, and the note goes with the row, so a past left on disk came back on the next scan as
+  sessions nobody had kept. One another process has resumed in the meantime, or that is a row of
+  this window, is that holder's now and stays. **The
+  row's name carries over only if someone chose it.** The engine drops its name with the
+  conversation, and a name it drew up should go with it — it was drawn from what is no longer
+  there — so a cleared row is named afresh by what it is asked next; but a name the person gave
+  (a rename, `custom-title` in the transcript) is theirs, and a row that loses it on a `/clear` is
+  a row they can no longer find, so the engine is asked to give the new conversation the same
+  name, which it writes as its own. Going back brings the old conversation's name back with it.
 - **A session started outside the window gets its row from the registry, not from a transcript.**
   The rail is built by listing Claude Code's transcripts, and that list cannot answer for a
   `claude` someone starts in a terminal: the transcript is not written until the first message —

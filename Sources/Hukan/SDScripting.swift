@@ -96,7 +96,7 @@ extension NSWindow {
     }
     set {
       guard let workspace = sdWorkspace, let proxy = newValue,
-        let session = workspace.sessions.first(where: { $0.id == proxy.uuid })
+        let session = workspace.sessions.first(answering: proxy.uuid)
       else { return }
       workspace.selectedWorktreeID = session.worktreeID
       workspace.selectedSessionID = session.id
@@ -349,7 +349,8 @@ final class SDWorktree: NSObject {
   @objc(valueInSessionsWithUniqueID:)
   func valueInSessions(withUniqueID id: Any) -> SDSession? {
     guard let key = id as? String, let sessionID = UUID(uuidString: key),
-      let session = workspace.sessions.first(where: { $0.id == sessionID && $0.worktreeID == uuid })
+      let session = workspace.sessions.filter({ $0.worktreeID == uuid })
+        .first(answering: sessionID)
     else { return nil }
     return SDSession(uuid: session.id, workspace: workspace, window: window)
   }
@@ -470,7 +471,7 @@ final class SDSession: NSObject {
   var controller: WorkspaceWindowController? {
     window.windowController as? WorkspaceWindowController
   }
-  var agentSession: AgentSession? { workspace.sessions.first { $0.id == uuid } }
+  var agentSession: AgentSession? { workspace.sessions.first(answering: uuid) }
 
   @objc var uniqueID: String { uuid.uuidString }
   /// Exposed to AppleScript as the `name` property (see the sdef `<cocoa key="title"/>`).

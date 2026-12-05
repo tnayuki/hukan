@@ -147,8 +147,8 @@ and the reasoning behind it; read the file before changing the area it covers.
 - **Master data lives where it already is.** git owns worktrees, Claude Code owns sessions and
   transcripts; hukan stores open repositories, UI state, and **the session notes: what a
   session's row says that nothing else records** — its tags, whether it is archived, when you last
-  instructed it, the session that started it, and the composer choices the engine forgets across
-  `--resume`. The order is one of them: it is when *you* last instructed a session, which nothing
+  instructed it, the session that started it, the composer choices the engine forgets across
+  `--resume`, and the conversations a reset replaced under it. The order is one of them: it is when *you* last instructed a session, which nothing
   on disk records. It was re-derived from the transcript's mtime instead, and that answers a
   different question — mtime moves for the agent's own output, and again for the `last-prompt`
   line a quitting engine appends, which re-stamps every attached session within the same second
@@ -178,6 +178,30 @@ and the reasoning behind it; read the file before changing the area it covers.
   the order's kind, groups, the tabs, drafts and type-ahead, and what a session's mods last drew —
   UI state of the same kind as its last-seen model roster, a picture of the engine's answer shown
   until the engine answers again and never read back as a source (`docs/mods.md`).
+- **A session's id is its conversation's, and follows the engine's reset.** `/clear` (and its
+  `/reset` and `/new`), leaving plan mode with the clear-context option, a fresh session for an
+  approved plan and onboarding re-run all replace the conversation under a running engine: it
+  writes a `conversation_reset` frame, a new transcript from then on, and leaves the old one on
+  disk. The row stays the same session to the person — the desktop app's reading, chosen over
+  leaving the row on the old conversation (a relaunch then resumed exactly what was cleared) and
+  over a second row for the new one (a `/clear` would split one piece of work in two). So the
+  session takes the new conversation's id, and everything keyed by the id goes with it: the note
+  as a whole record, whatever fields it holds; the desk, its terminals and the machines it made;
+  the side sessions it started, which still answer to it; the archive, the family's fold, the
+  selection; and the window's saved state, so the next launch resumes the new id. **The frame
+  does not say the new id.** Its `new_conversation_id` is the key the desktop app mounts a fresh
+  view under and names no file (measured on 2.1.330); the `system/init` after it carries the
+  session id the new transcript is written under and `--resume` takes, so a reset is read in two
+  steps — the frame starts the pane over, the next event carrying another `session_id` renames.
+  An id change without a frame is not followed. **The old conversation is recorded, not
+  dropped**: the note keeps the previous ids, newest last, which is what going back reaches
+  (`docs/rail.md`) and what keeps discovery from listing an old transcript as a row of its own;
+  an outside client or a script holding an old id still reaches the row — unless the old
+  conversation has become a row of its own since (resumed in a terminal and adopted), which the id
+  then names first. One thing keeps the id it
+  had: a side-session family's, which names the notes folder its sessions were already told of.
+  And the engine's own registry names the new id a moment before its stream does, so a record
+  whose pid is one of this window's engines is never adopted as another process's session.
 - **What the engine knows, the engine is asked — over the stream, and never by sending it a
   message.** The model roster, the slash commands, the account's plan usage and how full the
   context window is are all the engine's own facts, so none of them is a table here or a file to

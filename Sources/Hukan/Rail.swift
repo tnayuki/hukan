@@ -232,6 +232,10 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   var onStartSession: ((AgentSession) -> Void)?
   /// Move a side session to top level (see `SessionOrigin`).
   var onDetachSession: ((AgentSession) -> Void)?
+  /// Resume Previous Conversation from a row. The window's, since the swap changes the session's
+  /// id and the window is what moves everything keyed by it — a row nobody has opened since launch
+  /// is not wired to it yet.
+  var onResumePreviousConversation: ((AgentSession) -> Void)?
   /// Delete a session for good — the rail has already confirmed, so the window just does it.
   var onDeleteSession: ((AgentSession) -> Void)?
   /// Replace a session's tags with what was typed into the rail's editor.
@@ -871,6 +875,8 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       switch record.kind {
       case .userText(let body), .assistantText(let body), .apiError(let body):
         parts.append(body)
+      case .conversationReset(let trigger):
+        parts.append(Transcript.conversationResetNote(trigger: trigger))
       case .toolUse(let name, let input):
         parts.append(name)
         if let argument = Transcript.toolArgument(tool: name, input: input) {
@@ -1064,6 +1070,24 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     if let clip, let savedScrollOrigin, clip.bounds.origin != savedScrollOrigin {
       clip.scroll(to: savedScrollOrigin)
       outlineView.enclosingScrollView?.reflectScrolledClipView(clip)
+    }
+  }
+
+  /// A session's id changed with its conversation (`AgentSession.onConversationChange`): what the
+  /// rail holds by it — the pick it last applied, a folded result — moves to the new one, so the
+  /// row keeps its place and its selection. A query's matches and hits do not: they were found in
+  /// the conversation left, and offsets into it point nowhere in the new one. The query is asked
+  /// again, which also drops a scan still on its way, since that would land under the old id.
+  func sessionRekeyed(from old: UUID, to new: UUID) {
+    if lastAppliedSessionID == old { lastAppliedSessionID = new }
+    if collapsedResultSessions.remove(old) != nil { collapsedResultSessions.insert(new) }
+    guard matches != nil else { return }
+    if isSearchingTranscripts {
+      let folded = collapsedResultSessions
+      runTranscriptSearch()
+      collapsedResultSessions = folded
+    } else {
+      applyTitleFilter()
     }
   }
 
@@ -2134,6 +2158,24 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       if clicked.contains(where: { !$0.isRunning }) {
         add(label("Start"), #selector(startClickedSessions(_:)))
       }
+      // Back to the conversation a reset replaced — the desktop app's "Resume previous session".
+      // One session's, and only while nothing is under way that the swap would cut. Not asked:
+      // nothing is deleted, and the conversation left becomes the previous one, a click away.
+      if clicked.count == 1, let session = clicked.first, session.canResumePreviousConversation,
+        let previous = session.previousConversationIDs.last
+      {
+        add("Resume Previous Conversation", #selector(resumeClickedPreviousConversation(_:)))
+        let home = workspace?.transcriptHome(of: session)
+        if let item = menu.items.last {
+          if !(home.map { ClaudeSessionStore.isResumable(id: previous, worktree: $0) } ?? false) {
+            item.action = nil
+            item.toolTip = "The previous conversation left no transcript to resume."
+          } else if workspace?.previousConversationIsFree(for: session) != true {
+            item.action = nil
+            item.toolTip = "Another process has the previous conversation open."
+          }
+        }
+      }
       menu.addItem(.separator())
     }
     // The ways to name a session: the tags it is labelled with, the file to read it out of, the
@@ -2441,6 +2483,12 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         detail: "Restarting interrupts the current turn, then brings the session back up.")
     else { return }
     for session in sessions where session.isRunning { session.restart() }
+    reload()
+  }
+
+  @objc private func resumeClickedPreviousConversation(_ sender: NSMenuItem) {
+    guard let session = (sender.representedObject as? [AgentSession])?.first else { return }
+    onResumePreviousConversation?(session)
     reload()
   }
 

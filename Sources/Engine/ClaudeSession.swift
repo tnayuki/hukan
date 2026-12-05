@@ -1352,6 +1352,26 @@ enum ClaudeSessionStore {
     return title.isEmpty ? nil : title
   }
 
+  /// The name someone chose for the session — a rename, written as `agent-name` and
+  /// `custom-title` — or nil when it has only the name the engine drew up, or none. What a
+  /// conversation reset carries over to the conversation that replaces it.
+  static func chosenTitle(id: UUID, worktree: URL) -> String? {
+    guard let data = try? Data(contentsOf: transcriptURL(id: id, worktree: worktree)) else {
+      return nil
+    }
+    for kind in titleKinds.prefix(2) {
+      let marker = Data("\"\(kind.type)\"".utf8)
+      var searched = data.startIndex..<data.endIndex
+      while let found = data.range(of: marker, options: .backwards, in: searched) {
+        if let named = named(in: data[lineBounds(of: found, in: data)]), named.rank == rank(kind) {
+          return named.title
+        }
+        searched = data.startIndex..<found.lowerBound
+      }
+    }
+    return nil
+  }
+
   /// Everything the person typed into the session, in order — what a suggested name is drawn from
   /// (see `AgentSession.suggestTitle`). Every message rather than the live branch: one a rollback
   /// cut is still part of what the session has been about.
@@ -1686,6 +1706,14 @@ enum ClaudeSessionStore {
     }
 
     attach(outcomes, to: &records)
+    // A conversation a reset started opens on the note the live path drew when it happened,
+    // stamped as its first record is, so the time it was cleared heads it the same way.
+    if !sidechain, let origin = resetOrigin(inTranscript: data) {
+      let opened = branch.lazy.compactMap { Self.stamp(of: $0) }.first
+      records.insert(
+        HistoryRecord(kind: .conversationReset(trigger: origin.trigger.rawValue), stamp: opened),
+        at: 0)
+    }
     return History(
       title: title, records: records, lastStamp: lastStamp,
       cost: estimate(branch),
