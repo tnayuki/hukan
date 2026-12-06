@@ -53,10 +53,16 @@ struct HistoryRecord {
   /// — whether it was pasted here, in the desktop app or on a phone — so it is drawn from there,
   /// not from a file that may be gone. Empty on every other kind.
   let images: [Data]
+  /// The uuid of the transcript line the record was read from, on every kind a line gives — what
+  /// `list_events` pages by. Several records can come off one line (an assistant message of
+  /// several blocks), so it names the line, not the record. Nil on the reset note, which no line
+  /// of this conversation's chain holds.
+  let lineUUID: String?
 
   init(
     kind: Kind, stamp: Date?, forkAnchor: String? = nil, messageUUID: String? = nil,
-    toolUseID: String? = nil, from: String? = nil, reports: [String]? = nil, images: [Data] = []
+    toolUseID: String? = nil, from: String? = nil, reports: [String]? = nil, images: [Data] = [],
+    lineUUID: String? = nil
   ) {
     self.kind = kind
     self.stamp = stamp
@@ -66,6 +72,7 @@ struct HistoryRecord {
     self.from = from
     self.reports = reports
     self.images = images
+    self.lineUUID = lineUUID
   }
 }
 

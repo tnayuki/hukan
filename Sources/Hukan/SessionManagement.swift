@@ -33,6 +33,8 @@ extension WorkspaceWindowController {
     switch call.name {
     case Tool.listSessionsTool: done(listSessions(call, from: caller))
     case Tool.getSessionTool: done(getSession(call, from: caller))
+    case Tool.listEventsTool: listEvents(call, from: caller, done: done)
+    case Tool.searchTranscriptsTool: searchTranscripts(call, from: caller, done: done)
     case Tool.archiveSessionTool: archiveSession(call, from: caller, done: done)
     case Tool.unarchiveSessionTool: unarchiveSession(call, from: caller, done: done)
     case Tool.deleteSessionTool: deleteSessions(call, from: caller, done: done)
@@ -235,7 +237,7 @@ extension WorkspaceWindowController {
   }
 
   /// When anything last happened in it — the later of an instruction and its own output.
-  private func lastActivity(of session: AgentSession) -> Date {
+  func lastActivity(of session: AgentSession) -> Date {
     max(session.updatedAt, session.lastInstructedAt)
   }
 
@@ -872,11 +874,11 @@ extension WorkspaceWindowController {
     subject.prefix(1).uppercased() + subject.dropFirst()
   }
 
-  private static func stamp(_ date: Date) -> String {
+  static func stamp(_ date: Date) -> String {
     ISO8601DateFormatter().string(from: date)
   }
 
-  private static func json(_ object: Any) -> String {
+  static func json(_ object: Any) -> String {
     guard
       let data = try? JSONSerialization.data(
         withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])

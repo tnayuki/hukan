@@ -130,7 +130,9 @@ and the reasoning behind it; read the file before changing the area it covers.
   disagreeing with the window it is in — and once the transcript had a find of its own, that
   disagreement was two fields in one window answering one string two ways. Both readings now come
   off one parse of one file, which is the only arrangement in which they cannot drift; the second
-  walk of the transcript that used to produce the narrow one is gone with it.
+  walk of the transcript that used to produce the narrow one is gone with it. The agent's
+  `search_session_transcripts` (`docs/model.md`) reads the same text and matches a query by the
+  same rule, so it cannot find a session the field would not, nor miss one it would.
 - **A conversation forks or goes back; it is not edited.** Every message you sent carries a quiet
   `…` once there is something above it, and the two things behind it are the two ways to undo an
   exchange. **Fork** opens a sibling session in the same worktree holding everything above that

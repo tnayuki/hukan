@@ -332,7 +332,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   and on a card where the act is the person's.** `ccd_session_mgmt` (`docs/model.md`) reads the
   rail's rows out — `list_sessions` and `get_session`, this window's sessions with their state,
   branch, tags, bound pull requests and the repository's group, since a group gathers repositories
-  and not sessions — and calls the rail's own acts: Archive, Unarchive, Delete, Stop, Rename and
+  and not sessions; `list_events` and `search_session_transcripts` read and search their
+  transcripts — and calls the rail's own acts: Archive, Unarchive, Delete, Stop, Rename and
   Detach to Top Level, with the composer's model, mode and effort and Remote Control beside them.
   **Each goes exactly as far as the hand version**: archiving stops the engine and folds the row,
   deleting removes the conversation and its machines, and neither touches a worktree — hukan never

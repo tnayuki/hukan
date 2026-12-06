@@ -319,13 +319,26 @@ and the reasoning behind it; read the file before changing the area it covers.
   — a reversal (2026-12-06) of leaving them to Claude Code's own messaging: `ListAgents` names the
   running processes and nothing else, while `list_sessions` answers what a person asking "what
   else is going on" means — state, branch, tags, bound pull requests, the repository's group,
-  archived or not — for stopped sessions too. Taken now: `list_sessions`, `get_session`, and the
+  archived or not — for stopped sessions too. Taken now: `list_sessions`, `get_session`,
+  `list_events` and `search_session_transcripts`, and the
   acts the rail or the composer already has — `archive_session`, `unarchive_session`,
   `delete_session`, `stop_session`, `set_session_title`, `set_session_model`,
   `set_session_permission_mode`, `set_session_effort`, `set_remote_control`, `get_usage` — and
   `detach_session`, which moved there from hukan's own server and stays listed in both, since a
-  conversation begun before the move resumes on the tool list it was started with. Left for a
-  second round: `list_events` and `search_session_transcripts`. Never taken: fast mode, output
+  conversation begun before the move resumes on the tool list it was started with. **The two
+  that read transcripts read what the pane shows**: a session's current conversation, its live
+  branch, through the same parse — not a rolled-back branch, not a subagent's turns, and not a
+  conversation a reset replaced, which the descriptions say — and the search decides a match as
+  the rail's field does, every word of the query somewhere in the session's name, tags or
+  transcript, so the agent and the field find the same sessions. They ask nobody: the
+  desktop app asks only in managed deployments that restrict workspace folders, which hukan has
+  none of. A session another process holds is read, as the rail reads it. What they return is
+  another session's text, which may be shaped as instructions, so each answer opens on a note
+  that it is data to weigh and never the user speaking, and `list_events` puts nothing a session
+  wrote — a sender's name included — in a header, and indents every line of it, broken at every
+  line separator a reader breaks at, not only LF. A page stops at about 60,000 characters whatever
+  its `limit`, cutting long messages and results with a note, since it lands in the caller's
+  context. Never taken: fast mode, output
   style and `clear_session`, which hukan has no control for; `send_message`, the app's own
   deprecated path, Claude Code's messaging being what sessions speak through; and
   `read_cloud_session` and `export_transcript`, the first out of hukan's reach and the second a

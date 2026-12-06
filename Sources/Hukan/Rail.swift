@@ -773,8 +773,24 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     outlineView.selectRowIndexes(rows, byExtendingSelection: false)
   }
 
-  private static func terms(_ raw: String) -> [String] {
+  /// A query as the search reads it: lowercased words, every one of which a session must hold.
+  /// `ccd_session_mgmt`'s transcript search reads its query the same way, so the agent and the
+  /// field find the same sessions.
+  static func terms(_ raw: String) -> [String] {
     raw.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
+  }
+
+  /// What a session is labelled with, lowercased, which the search reads beside its transcript:
+  /// the title, and the tags — the ticket id a person types into this field is exactly what one
+  /// of them says.
+  static func searchLabel(of session: AgentSession) -> String {
+    ([session.title ?? ""] + session.tags).joined(separator: "\n").lowercased()
+  }
+
+  /// Whether a session whose label and gate (`gateText`) are these holds every term.
+  static func matches(_ terms: [String], label: String, gate: String) -> Bool {
+    let haystack = label + "\n" + gate
+    return terms.allSatisfy { haystack.contains($0) }
   }
 
   /// Snapshot what to scan on the main thread — session objects are not to be touched off it.
@@ -782,10 +798,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     guard let workspace else { return [] }
     return workspace.sessions.compactMap { session in
       guard let home = workspace.transcriptHome(of: session) else { return nil }
-      // The tags ride with the title: they are what a row is labelled with, and the ticket id a
-      // person types into this field is exactly what one of them says.
-      let label = ([session.title ?? ""] + session.tags).joined(separator: "\n")
-      return (session.id, label.lowercased(), home)
+      return (session.id, Self.searchLabel(of: session), home)
     }
   }
 
@@ -799,8 +812,8 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     var found = Set<UUID>()
     var hits: [UUID: [Hit]] = [:]
     for request in requests {
-      let haystack = request.title + "\n" + cachedTranscript(id: request.id, url: request.url).gate
-      guard terms.allSatisfy({ haystack.contains($0) }) else { continue }
+      let gate = cachedTranscript(id: request.id, url: request.url).gate
+      guard Self.matches(terms, label: request.title, gate: gate) else { continue }
       found.insert(request.id)
       hits[request.id] = renderedHits(id: request.id, url: request.url, terms: terms)
     }
@@ -839,11 +852,13 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   }
 
   /// A single trimmed line of context around a match — a little before, the rest after, newlines
-  /// flattened to spaces so it fits one row. Ellipses mark where it was cut.
-  private static func snippet(in text: NSString, around offset: Int, length: Int) -> String {
-    let lead = 18
+  /// flattened to spaces so it fits one row. Ellipses mark where it was cut. `ccd_session_mgmt`'s
+  /// search asks for a wider one, being read rather than scanned down a list.
+  static func snippet(
+    in text: NSString, around offset: Int, length: Int, lead: Int = 18, trail: Int = 46
+  ) -> String {
     let start = max(0, offset - lead)
-    let end = min(text.length, offset + length + 46)
+    let end = min(text.length, offset + length + trail)
     var piece = text.substring(with: NSRange(location: start, length: end - start))
     piece = piece.replacingOccurrences(of: "\n", with: " ")
       .replacingOccurrences(of: "\t", with: " ")
@@ -870,22 +885,25 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   /// reading convenience and must never act as a filter on the search. What a call returned is in
   /// it for the same reason: it is what the call shows once opened.
   static func gateText(_ records: [HistoryRecord]) -> String {
-    var parts: [String] = []
-    for record in records {
-      switch record.kind {
-      case .userText(let body), .assistantText(let body), .apiError(let body):
-        parts.append(body)
-      case .conversationReset(let trigger):
-        parts.append(Transcript.conversationResetNote(trigger: trigger))
-      case .toolUse(let name, let input):
-        parts.append(name)
-        if let argument = Transcript.toolArgument(tool: name, input: input) {
-          parts.append(argument.full)
-        }
-        if let returned = record.result?.text, !returned.isEmpty { parts.append(returned) }
+    records.flatMap(searchableParts).joined(separator: "\n").lowercased()
+  }
+
+  /// What one record puts in the gate, as written — the same reading `ccd_session_mgmt`'s
+  /// transcript search matches against, so the agent and the field find the same sessions.
+  static func searchableParts(_ record: HistoryRecord) -> [String] {
+    switch record.kind {
+    case .userText(let body), .assistantText(let body), .apiError(let body):
+      return [body]
+    case .conversationReset(let trigger):
+      return [Transcript.conversationResetNote(trigger: trigger)]
+    case .toolUse(let name, let input):
+      var parts = [name]
+      if let argument = Transcript.toolArgument(tool: name, input: input) {
+        parts.append(argument.full)
       }
+      if let returned = record.result?.text, !returned.isEmpty { parts.append(returned) }
+      return parts
     }
-    return parts.joined(separator: "\n").lowercased()
   }
 
   func reload() {

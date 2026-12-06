@@ -1846,6 +1846,7 @@ enum ClaudeSessionStore {
     // last thing the branch keeps. Records hukan does not show (thinking, tool results) are on
     // the chain too, so anchoring this way never drops part of the finished turn above.
     let forkAnchor = record["parentUuid"] as? String
+    let line = record["uuid"] as? String
 
     switch record["type"] as? String {
     case "user":
@@ -1856,7 +1857,7 @@ enum ClaudeSessionStore {
         out.records.append(
           HistoryRecord(
             kind: .userText(peer.body), stamp: at, forkAnchor: forkAnchor,
-            messageUUID: record["uuid"] as? String, from: peer.from))
+            messageUUID: record["uuid"] as? String, from: peer.from, lineUUID: line))
         return out
       }
       guard record["isMeta"] as? Bool != true, let message = record["message"] as? [String: Any]
@@ -1884,7 +1885,7 @@ enum ClaudeSessionStore {
           HistoryRecord(
             kind: .userText(text), stamp: at, forkAnchor: forkAnchor,
             messageUUID: record["uuid"] as? String, reports: sideSessionReportTitles(text),
-            images: images))
+            images: images, lineUUID: line))
       }
 
     case "assistant":
@@ -1900,14 +1901,15 @@ enum ClaudeSessionStore {
         case "text":
           guard let text = block["text"] as? String else { continue }
           out.records.append(
-            HistoryRecord(kind: apiError ? .apiError(text) : .assistantText(text), stamp: at))
+            HistoryRecord(
+              kind: apiError ? .apiError(text) : .assistantText(text), stamp: at, lineUUID: line))
         case "tool_use":
           out.records.append(
             HistoryRecord(
               kind: .toolUse(
                 name: block["name"] as? String ?? "tool",
                 input: block["input"] as? [String: Any] ?? [:]), stamp: at,
-              toolUseID: block["id"] as? String))
+              toolUseID: block["id"] as? String, lineUUID: line))
         default:
           continue
         }
