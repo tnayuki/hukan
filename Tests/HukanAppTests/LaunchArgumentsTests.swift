@@ -72,4 +72,20 @@ final class LaunchArgumentsTests: XCTestCase {
     XCTAssertTrue(HukanMCP.tools.contains { $0.name == HukanMCP.setTagsTool })
     XCTAssertTrue(ClaudeSession.tagInstruction.contains("`kind: value`"))
   }
+
+  /// A resume is not given `--model` — the engine starts on the model it remembered — so a model
+  /// picked while the session was down is held for its next start to send down the stream, the way
+  /// a pick on a running engine is. Left to the flag, the pick was dropped: the engine reported its
+  /// old model on the first turn and the picker snapped back to it.
+  func testAModelPickedWhileTheEngineIsDownIsHeldForTheNextStart() {
+    let session = AgentSession(worktreeID: UUID(), isDetached: true)
+    session.model = "opus"
+    session.setModel("sonnet")
+    XCTAssertNil(
+      flag(
+        "--model", in: ClaudeSession.launchArguments(id: session.id, model: "sonnet", resume: true))
+    )
+    XCTAssertEqual(session.modelPickedWhileDown, "sonnet")
+    XCTAssertEqual(session.model, "sonnet")
+  }
 }

@@ -1286,6 +1286,12 @@ final class AgentSession {
         tools: tools, resume: isDetached, fork: forkOrigin, rollbackTo: rollbackAnchor,
         sideSession: origin.map { !$0.detached } ?? false,
         notesFolder: origin.map { SideSessionReports.notesFolder(family: $0.familyID).path })
+      // Only a resume needs it said again; every other launch was given `--model`. It queues
+      // behind the initialize handshake, so it lands before the first turn opens.
+      if let picked = modelPickedWhileDown, isDetached {
+        session.setModel(picked)
+      }
+      modelPickedWhileDown = nil
       runner = session
       titleAsked = false
       // The branch has been taken, or the cut has been made: either way the engine has written
@@ -1967,9 +1973,21 @@ final class AgentSession {
     // The user's explicit pick supersedes what the engine last reported, so the picker follows
     // the choice rather than snapping back to the reported model on the next refresh.
     reportedModel = nil
-    runner?.setModel(model)
+    if let runner {
+      runner.setModel(model)
+      modelPickedWhileDown = nil
+    } else {
+      modelPickedWhileDown = model
+    }
     onStateChange?()
   }
+
+  /// A model picked while no engine was running, for the next start to send. A fresh engine is
+  /// launched on `model` (`--model`), but a resumed one starts on the model it remembered and
+  /// passes over the flag (`ClaudeSession.launchArguments`) — so the pick goes down the open stream
+  /// as soon as the engine is up, the way a pick on a running session does. Without it the engine
+  /// reported its old model on the first turn and the picker snapped back to it.
+  private(set) var modelPickedWhileDown: String?
 
   /// Ask this session's engine for the account's plan usage. The figures are account-wide, not
   /// this session's, so any running session answers for all of them — which is why the caller
