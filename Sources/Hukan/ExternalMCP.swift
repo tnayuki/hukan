@@ -489,9 +489,9 @@ enum ExternalMCP {
     if let usage = session.contextUsage {
       lines.append("context window: \(usage.percentage)% used")
     }
-    if !session.tasks.isEmpty {
+    if !session.listedTasks.isEmpty {
       lines.append("tasks:")
-      for task in session.tasks {
+      for task in session.listedTasks {
         let box: String
         switch task.status {
         case .completed: box = "[x]"

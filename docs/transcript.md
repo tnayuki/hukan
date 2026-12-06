@@ -197,6 +197,30 @@ and the reasoning behind it; read the file before changing the area it covers.
   outliving its turn is the signal that the work stopped half-done** — and that signal is free,
   where a rail badge for it would not be: the rail's one signal is the dot, and an agent with
   unfinished tasks is already the pulsing row.
+- **The card has two sources, and the plan wins.** On Claude 5 models the engine offers no task
+  tools unless a session opts in, so the store above stays empty; the list is kept through the
+  desktop app's `update_plan` instead (`ccd_turn`, `docs/model.md`). When the conversation has
+  such a plan, the card draws it — the same card, folded to the count and the step in progress,
+  opened to the steps left — and the store otherwise, for older models and opted-in sessions.
+  The plan is not a store of hukan's: it is the conversation's `update_plan` calls replayed, from
+  the stream as they arrive and from the transcript when the conversation is read back, through
+  the one function that answers the call — so a reopened session shows the plan it showed while it
+  ran, and a reset or going back shows that conversation's own. The call has no transcript line,
+  for `TaskUpdate`'s reason: `{"advance": true}` says nothing without the list. A step left in
+  progress is checked off when the agent closes its turn — the turn's last message stopped on
+  `end_turn`, read on the stream at the turn's successful `result` and in the file from the
+  message itself, since the `result` is never written there. An interrupted or failed turn leaves
+  the step where it was, and so does a local slash command, whose successful `result` follows no
+  message of the agent's. A rollback replays the plan up to the cut, and a branch inherits its
+  source's plan up to the fork point before its own transcript exists. A step handed to a side
+  session names it, and when a session this one started answers to that name, what it is doing —
+  working, waiting, failed or idle — as its row would. **A call a subagent makes moves nothing and
+  is told so**: the plan is taken only from the conversation's own messages, and a call is
+  matched to its block on the stream by tool-use id (the call's `_meta`), whose
+  `parent_tool_use_id` says whose it is. The engine writes a message before it runs the tools in
+  it, so the block is normally there first; a call ahead of its block waits a few seconds for it,
+  and one whose block never comes — a subagent's, when the engine does not stream subagents — is
+  answered as not shown. No hook is registered for this.
 - **A conversation another process is writing is followed by reading its file, not by asking more
   often.** Opened here, such a session's pane is fixed at whatever it said when it was opened:
   there is no stream to hear it on, the engine being someone else's. The file is the one thing it

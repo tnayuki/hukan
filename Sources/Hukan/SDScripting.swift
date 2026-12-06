@@ -513,11 +513,12 @@ final class SDSession: NSObject {
       .joined(separator: "\n")
   }
 
-  /// The agent's own task list, one line a task — `[x]` done, `[~]` in flight, `[ ]` still to
-  /// do. The whole list, where the card shows only what is left: a script is reading data, not
-  /// glancing at a card, and the finished tasks are half of what it might be checking.
+  /// The agent's own task list — the one the card draws (`AgentSession.listedTasks`) — one line a
+  /// task: `[x]` done, `[~]` in flight, `[ ]` still to do. The whole list, where the card shows
+  /// only what is left: a script is reading data, not glancing at a card, and the finished tasks
+  /// are half of what it might be checking.
   @objc var tasks: String {
-    (agentSession?.tasks ?? [])
+    (agentSession?.listedTasks ?? [])
       .map { task in
         let box: String
         switch task.status {

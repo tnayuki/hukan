@@ -108,7 +108,12 @@ and the reasoning behind it; read the file before changing the area it covers.
   calls on it, read when it is used rather than on every turn. **The rule is a line per tool the
   window depends on the agent calling**, not one line in total: the session's tags (`docs/rail.md`) are the
   second, for the same reason — a tool nothing mentions is a tool the model never calls unasked —
-  and binding a pull request it opens (`bind_pr`, `docs/rail.md`) the third.
+  and binding a pull request it opens (`bind_pr`, `docs/rail.md`) the third, and keeping the
+  task list (`update_plan`, `docs/transcript.md`) the fourth: on Claude 5 models the engine no
+  longer offers the agent task tools of its own, so the card has nothing to draw unless the agent
+  keeps the list through this one. Its line says only when — a request that edits files or runs
+  more than one command — and the practice (sent beside another call, advanced as steps finish)
+  is the tool description's.
   **The one exception is a section, "Starting other sessions"**: when a piece of work is a session
   of its own rather than this one's or a subagent's. A line saying the tool exists reads as
   permission, not practice, and a session is meant to be reached for unasked — a fix spotted in
@@ -297,7 +302,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   message nobody typed here must not read as one somebody did. The terminals' editor has a socket
   of its own (`docs/desk.md`).
 - **The desktop app's own in-process servers are hosted under the app's names**, `ccd_window`
-  (`docs/mods.md`), `ccd_pr` and `ccd_session_mgmt`, so a mod or an agent that learnt the app calls
+  (`docs/mods.md`), `ccd_pr`, `ccd_session_mgmt` and `ccd_turn`, so a mod or an agent that learnt the app calls
   the same tools here with no branch on which host it is in. Of `ccd_pr`, only what a local record
   answers is taken: `bind_pr`, `unbind_pr` and `get_status` (`docs/rail.md`). The app's
   `get_status` reports the pull request's state, checks and reviews, and `set_monitor` and
@@ -307,7 +312,16 @@ and the reasoning behind it; read the file before changing the area it covers.
   `ccd_session_mgmt`, what calls an act the rail already has, and the reading beside it (the
   session-family bullet below; the acts and their cards are in `docs/rail.md`). None of its tools
   is loaded with the conversation or named in the system prompt: they are reached for when the
-  person asks, which the description found on search carries.
+  person asks, which the description found on search carries. Of `ccd_turn`, `update_plan` alone,
+  loaded with the conversation and named by its line: the task list the card draws. **Its plan is
+  not stored**: the transcript records every call with its input and every turn that ended
+  normally (an assistant message stopped on `end_turn`), so the plan is those replayed through
+  one function — live off the stream, from the file when a conversation is opened again — and a
+  conversation a reset replaced, or one gone back to, has its own. Not taken yet: `wrap_up`, the
+  recap and buttons the app draws under a turn. It asks for a call in every turn and puts a box
+  under each, which changes how a conversation reads — to decide once the list is in use. Without
+  it the app's rule for the list stands: the last step is left in progress and is checked off when
+  the turn ends normally.
 - **A session another session started is a side session, and the command is the desktop
   app's.** `start_session` takes the desktop app's name and arguments — `initiation`, `title`,
   `prompt`, `context` fresh or fork, `background`, `name`, `use_worktree`, `source_branch`,

@@ -367,6 +367,16 @@ final class ClaudeSession {
     "When you open a pull request, or the user names one this session works on, bind it to this "
     + "session with `mcp__\(PullRequestMCP.serverName)__\(PullRequestMCP.bindTool)` (its URL)."
 
+  /// The fourth line, for the same reason as the pull request's: the task list the person watches
+  /// is only as good as the agent keeping it, and on Claude 5 models nothing else keeps one — the
+  /// engine's own task tools are not offered. Loaded with the conversation (`alwaysLoad`), the
+  /// tool's description carries the practice — sent beside another call, advanced as steps
+  /// finish — and this line is what makes a request of that size the cue. Named by the desktop
+  /// app's server, so it says nothing about hukan.
+  static let planInstruction =
+    "When a request edits files or runs more than one command, keep the user's task list for it "
+    + "with `\(TurnPlanMCP.qualifiedName)`."
+
   /// The one section that is a way of working rather than a line about a tool: when a piece of
   /// work becomes a session of its own. A tool the agent is meant to reach for unasked needs more
   /// than its name and its description — the description says what a call does, never when the
@@ -429,7 +439,8 @@ final class ClaudeSession {
   /// What `--append-system-prompt` carries: one line per tool the window depends on the agent
   /// calling, and the one section on starting sessions.
   static let systemPromptAppendix = [
-    worktreeInstruction, tagInstruction, pullRequestInstruction, sessionsInstruction,
+    worktreeInstruction, tagInstruction, pullRequestInstruction, planInstruction,
+    sessionsInstruction,
   ]
   .joined(separator: "\n")
 
@@ -555,17 +566,17 @@ final class ClaudeSession {
 
   /// The `initialize` request, the first thing written to a fresh engine. No hooks. What it does
   /// register is the MCP servers hukan hosts in this process — its own (`HukanMCP`), and the
-  /// desktop app's window-layout, pull-request and session-management ones under that app's names
-  /// (`WindowMCP`, `PullRequestMCP`, `SessionManagementMCP`): named here, their
-  /// messages arrive on this stream as `mcp_message` control requests from then on, and hukan's
-  /// config sets the per-call clock — a call may be waiting on a person answering a card, which
-  /// the session-management tools put up too. Both keys read off the shipped binary; see `HukanMCP`.
+  /// desktop app's window-layout, pull-request, session-management and turn ones under that app's
+  /// names (`WindowMCP`, `PullRequestMCP`, `SessionManagementMCP`, `TurnPlanMCP`): named here,
+  /// their messages arrive on this stream as `mcp_message` control requests from then on, and
+  /// hukan's config sets the per-call clock — a call may be waiting on a person answering a card,
+  /// which the session-management tools put up too. Both keys read off the shipped binary; see `HukanMCP`.
   static let initializeRequest: [String: Any] = [
     "subtype": "initialize",
     "hooks": [String: Any](),
     "sdkMcpServers": [
       HukanMCP.serverName, WindowMCP.serverName, PullRequestMCP.serverName,
-      SessionManagementMCP.serverName,
+      SessionManagementMCP.serverName, TurnPlanMCP.serverName,
     ],
     "sdkMcpServerConfigs": [
       HukanMCP.serverName: ["timeout": HukanMCP.toolTimeoutMilliseconds],
@@ -1492,6 +1503,9 @@ enum ClaudeSessionStore {
     /// Where this read left the file, so what is written next can be picked up without reading
     /// the whole thing again — see `historyTail`.
     let cursor: HistoryCursor
+    /// What moved `update_plan`'s plan, in order: the calls and the turns that ended normally —
+    /// replayed (`TurnPlan.replay`), they are the plan the conversation left.
+    var planEvents: [TurnPlan.Event] = []
   }
 
   /// How far a transcript has been read: the bytes taken off it, and the uuid of the last line
@@ -1511,9 +1525,11 @@ enum ClaudeSessionStore {
     ///
     /// `outcomes` are what the results of calls drawn before this read said, the results having
     /// arrived in it — keyed by the call's id, for the caller to put on lines it already shows.
+    ///
+    /// `planEvents` are what the appended lines did to `update_plan`'s plan, as `History` has them.
     case appended(
       records: [HistoryRecord], cursor: HistoryCursor, title: String?,
-      outcomes: [String: ToolOutcome])
+      outcomes: [String: ToolOutcome], planEvents: [TurnPlan.Event])
     /// The file cannot be continued from where it was left: it shrank, or what was appended
     /// hangs off something other than the last line taken. That is a rollback, which moves the
     /// branch rather than extending it, so the conversation has to be walked again from the top.
@@ -1633,9 +1649,12 @@ enum ClaudeSessionStore {
   ///
   /// `sidechain` reads a subagent's own file, where every record is marked as one — the mark that
   /// in a session's file says "a subagent's, not this conversation's".
-  private static func liveBranch(inTranscript data: Data, sidechain: Bool = false) -> [[String:
-    Any]]
-  {
+  ///
+  /// `through` takes the branch to that record instead of to the last one written — the
+  /// conversation as a rollback to it left it, before anything has been written after the cut.
+  private static func liveBranch(
+    inTranscript data: Data, sidechain: Bool = false, through anchor: String? = nil
+  ) -> [[String: Any]] {
     var byUUID: [String: [String: Any]] = [:]
     var tip: String?
     for line in data.split(separator: 0x0a) {
@@ -1648,7 +1667,7 @@ enum ClaudeSessionStore {
       byUUID[uuid] = record
       tip = uuid
     }
-    guard var cursor = tip else { return [] }
+    guard var cursor = anchor ?? tip else { return [] }
 
     var chain: [[String: Any]] = []
     var seen = Set<String>()
@@ -1722,7 +1741,17 @@ enum ClaudeSessionStore {
       title: title, records: records, lastStamp: lastStamp,
       cost: estimate(branch),
       cursor: HistoryCursor(
-        offset: consumedBytes(of: data), lastUUID: branch.last?["uuid"] as? String))
+        offset: consumedBytes(of: data), lastUUID: branch.last?["uuid"] as? String),
+      planEvents: sidechain ? [] : branch.flatMap(TurnPlan.events(inRecord:)))
+  }
+
+  /// What moved `update_plan`'s plan on the branch that ends at `anchor` — the conversation a
+  /// rollback to that record keeps, read before the engine has written past the cut.
+  static func planEvents(id: UUID, worktree: URL, through anchor: String) -> [TurnPlan.Event] {
+    guard let data = try? Data(contentsOf: transcriptURL(id: id, worktree: worktree)) else {
+      return []
+    }
+    return liveBranch(inTranscript: data, through: anchor).flatMap(TurnPlan.events(inRecord:))
   }
 
   /// One line of a transcript read as what it contributes: the blocks it puts in the
@@ -1961,6 +1990,7 @@ enum ClaudeSessionStore {
 
     var records: [HistoryRecord] = []
     var outcomes: [String: ToolOutcome] = [:]
+    var planEvents: [TurnPlan.Event] = []
     var last = cursor.lastUUID
     var title: (rank: Int, title: String)?
     let complete = data[data.startIndex..<data.index(data.startIndex, offsetBy: whole)]
@@ -1981,11 +2011,12 @@ enum ClaudeSessionStore {
       let read = parsed(record)
       records.append(contentsOf: read.records)
       outcomes.merge(read.outcomes) { $1 }
+      planEvents += TurnPlan.events(inRecord: record)
     }
     return .appended(
       records: records,
       cursor: HistoryCursor(offset: cursor.offset + whole, lastUUID: last), title: title?.title,
-      outcomes: attach(outcomes, to: &records))
+      outcomes: attach(outcomes, to: &records), planEvents: planEvents)
   }
 
   /// Estimated cost for a session, re-read from its transcript without building the styled

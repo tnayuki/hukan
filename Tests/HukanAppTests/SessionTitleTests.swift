@@ -138,7 +138,7 @@ final class SessionTitleTests: XCTestCase {
           .joined(separator: "\n") + "\n").utf8))
     try handle.close()
     guard
-      case .appended(_, _, let title, _) = ClaudeSessionStore.historyTail(
+      case .appended(_, _, let title, _, _) = ClaudeSessionStore.historyTail(
         id: id, worktree: worktree, since: cursor)
     else { return XCTFail("expected the appended names to be read") }
     XCTAssertEqual(title, "Chosen name")

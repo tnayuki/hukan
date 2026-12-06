@@ -338,6 +338,19 @@ final class Workspace {
     return moved
   }
 
+  /// What `session`'s task card lists (`AgentSession.listedTasks`), a step handed to a side
+  /// session saying what that session is doing — looked up by the short name the step gives,
+  /// among the sessions this one started. A name no such session answers to is shown as given.
+  func cardTasks(of session: AgentSession) -> [AgentTask] {
+    session.listedTasks.map { task in
+      guard let name = task.note else { return task }
+      let side = sessions.first { $0.origin?.parentID == session.id && $0.origin?.name == name }
+      var noted = task
+      noted.note = TaskCard.sessionNote(name: name, state: side.map(TaskCard.stepState(of:)))
+      return noted
+    }
+  }
+
   /// `sessions` and, for archiving, the side sessions they started that have nothing left to do —
   /// the desktop app archives those with the session that started them, since they were that
   /// session's work. One still working, or waiting on you, stays: archiving stops the engine, and

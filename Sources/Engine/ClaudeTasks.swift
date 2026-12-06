@@ -26,6 +26,10 @@ struct AgentTask: Equatable {
   /// block, which is why the card resolves these against the list rather than trusting the
   /// field on its own.
   let blockedBy: [String]
+  /// What the card says beside the task, after its subject. None of the store's own: a step of
+  /// `update_plan`'s plan (`TurnPlan`) handed to a side session carries that session's name here,
+  /// and its state once the window has looked it up.
+  var note: String? = nil
 
   /// What to call the task on the card: its `activeForm` while it is the one running, since that
   /// is the phrasing written for exactly this, and its subject otherwise.

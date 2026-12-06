@@ -1258,7 +1258,7 @@ final class RunningColumnViewController: NSViewController {
     }
     if session.hasOpenTasks {
       cards.append(
-        TaskCard(tasks: session.tasks, expanded: session.tasksExpanded) {
+        TaskCard(tasks: workspace.cardTasks(of: session), expanded: session.tasksExpanded) {
           [weak self, weak session]
           in
           session?.tasksExpanded.toggle()

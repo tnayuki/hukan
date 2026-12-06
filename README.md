@@ -72,10 +72,14 @@ outcome folds under it. The last row is Other, a field for the answer nobody off
 keyboard while the card is up, Return sends it with whatever is ticked, and Escape hands the
 keyboard back to the composer — where a line interrupts the question instead of answering it.
 
-**Tasks.** The agent's task list as a card, read from Claude Code's store rather than from the
-calls that write it. Folded it is the count and the task in flight; opened it is what is left,
-with anything waiting on an unlanded task marked as held up. The card leaves when the list
-finishes, so one still standing after the turn says the work stopped half-done.
+**Tasks.** The agent's task list as a card. On Claude 5 models, where Claude Code gives the agent
+no task tools of its own, the agent keeps the list through the desktop app's `update_plan`, which
+hukan hosts under the same name; the plan is read back from the transcript when a session is
+reopened, and the step left in progress is checked off when the turn ends normally. Otherwise the
+card reads Claude Code's task store. Folded it is the count and the task in flight; opened it is
+what is left, with anything waiting on an unlanded task marked as held up, and a step handed to a
+side session says what that session is doing. The card leaves when the list finishes, so one
+still standing after the turn says the work stopped half-done.
 
 **Going back.** Every message you sent carries a quiet `…` once there is a conversation above it.
 *Fork Before This Message* opens a sibling session in the same worktree holding everything above

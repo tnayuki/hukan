@@ -2000,6 +2000,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     workspace.selectedSessionID = session.id
     session.seedForkedConversation(inherited, anchor: anchor)
     session.inheritPendingPrefix(from: source)
+    session.inheritPlan(
+      fromConversation: source.id, in: source.lastKnownWorktree ?? worktree.url, through: anchor)
     // Eager, like the `+` button and for the same reason plus one: the branch's transcript does
     // not exist until the engine writes it, so nothing is on disk to resume until this runs.
     session.start(at: worktree.url, holdIdle: true)

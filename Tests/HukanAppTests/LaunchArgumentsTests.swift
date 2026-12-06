@@ -31,7 +31,8 @@ final class LaunchArgumentsTests: XCTestCase {
     XCTAssertEqual(
       flag("--append-system-prompt", in: arguments),
       ClaudeSession.worktreeInstruction + "\n" + ClaudeSession.tagInstruction + "\n"
-        + ClaudeSession.pullRequestInstruction + "\n" + ClaudeSession.sessionsInstruction)
+        + ClaudeSession.pullRequestInstruction + "\n" + ClaudeSession.planInstruction + "\n"
+        + ClaudeSession.sessionsInstruction)
     XCTAssertTrue(ClaudeSession.worktreeInstruction.contains("EnterWorktree"))
     XCTAssertTrue(ClaudeSession.worktreeInstruction.contains("ExitWorktree"))
   }
@@ -59,6 +60,9 @@ final class LaunchArgumentsTests: XCTestCase {
     // The pull-request line names the desktop app's server, never hukan.
     XCTAssertTrue(ClaudeSession.pullRequestInstruction.contains("mcp__ccd_pr__bind_pr"))
     XCTAssertFalse(ClaudeSession.pullRequestInstruction.lowercased().contains("hukan"))
+    // And the task list's.
+    XCTAssertTrue(ClaudeSession.planInstruction.contains("mcp__ccd_turn__update_plan"))
+    XCTAssertFalse(ClaudeSession.planInstruction.lowercased().contains("hukan"))
     // So does the section on starting sessions, and the side session's own.
     XCTAssertFalse(
       ClaudeSession.sessionsInstruction
@@ -78,6 +82,17 @@ final class LaunchArgumentsTests: XCTestCase {
 
   func testThePullRequestInstructionNamesAToolTheServerLists() {
     XCTAssertTrue(PullRequestMCP.tools.contains { $0.name == PullRequestMCP.bindTool })
+  }
+
+  /// One line: the cue is a request that edits files or runs more than one command, and the
+  /// practice — beside another call, advanced as steps finish — is the tool description's.
+  func testThePlanInstructionIsOneLineNamingAToolTheServerLists() {
+    XCTAssertTrue(TurnPlanMCP.tools.contains { $0.name == TurnPlanMCP.updatePlanTool })
+    XCTAssertFalse(ClaudeSession.planInstruction.contains("\n"))
+    XCTAssertTrue(ClaudeSession.planInstruction.contains("edits files"))
+    XCTAssertTrue(ClaudeSession.planInstruction.contains("more than one command"))
+    XCTAssertTrue(TurnPlanMCP.description.contains("IN THE SAME MESSAGE"))
+    XCTAssertTrue(TurnPlanMCP.description.contains("{\"advance\": true}"))
   }
 
   /// A resume is not given `--model` — the engine starts on the model it remembered — so a model

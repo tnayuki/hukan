@@ -942,12 +942,15 @@ public enum Transcript {
   /// tools are the sharper case: `TaskUpdate` is a status and an id, which says nothing at all
   /// without the list beside it, and `TaskCreate`'s subject is a row of that list already.
   /// `TaskStop` and `TaskOutput` only share the prefix — they drive background tasks, and are
-  /// ordinary calls with an ordinary line.
+  /// ordinary calls with an ordinary line. `update_plan` (the desktop app's `ccd_turn`, spelt out
+  /// here rather than named through the engine's type) is the task list on newer models, and its
+  /// `{"advance": true}` says as little on its own as `TaskUpdate` does.
   ///
   /// The live path skips the block outright; this is what keeps a conversation *replayed* from
   /// disk reading the way it did while it ran.
   public static func hasOwnCard(tool name: String) -> Bool {
     name == "AskUserQuestion" || name == "TaskCreate" || name == "TaskUpdate"
+      || name == "mcp__ccd_turn__update_plan"
   }
 
   /// The tools that launch a subagent — `Agent`, and `Task`, its name in engines before it.

@@ -57,6 +57,10 @@ enum HukanMCP {
     /// The hosted server it was made to: `hukan`'s own, or the desktop app's `ccd_window`
     /// (`WindowMCP`).
     var server: String = serverName
+    /// The id of the tool call this is, as the engine passes it in the call's `_meta`
+    /// (`claudecode/toolUseId`, read off the shipped binary, 2.1.330) — the same id the call's
+    /// `tool_use` block carries on the stream and in the transcript. Nil when the engine sent none.
+    var toolUseID: String? = nil
 
     func string(_ key: String) -> String? {
       guard let value = arguments[key] as? String, !value.isEmpty else { return nil }
@@ -663,6 +667,9 @@ enum HukanMCP {
       ]),
   ]
 
+  /// The `_meta` key a `tools/call` names its tool call by (`Call.toolUseID`).
+  static let toolUseIDKey = "claudecode/toolUseId"
+
   /// What a `tools/list` answers with.
   static var toolList: [[String: Any]] { listing(tools) }
 
@@ -732,7 +739,8 @@ enum HukanMCP {
         return
       }
       let call = Call(
-        name: name, arguments: params["arguments"] as? [String: Any] ?? [:], server: server)
+        name: name, arguments: params["arguments"] as? [String: Any] ?? [:], server: server,
+        toolUseID: (params["_meta"] as? [String: Any])?[toolUseIDKey] as? String)
       handler(call) { outcome in reply(response(id: id, result: content(for: outcome))) }
     default:
       reply(response(id: id, error: -32601, "method not found: \(method)"))

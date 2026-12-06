@@ -595,9 +595,10 @@ final class QuestionCard: LayerSurface, NSTextFieldDelegate {
   }
 }
 
-/// The agent's own task list, read from the engine's own store (see `AgentTask`) rather than
-/// from the calls that write it — which is also why the transcript carries no line for those
-/// calls (see `Transcript.hasOwnCard`). Folded it is one row: how far the list has got, and what
+/// The agent's own task list: `update_plan`'s plan when the conversation keeps one (`TurnPlan`),
+/// and otherwise the engine's own store (see `AgentTask`), read rather than followed through the
+/// calls that write it. Either way the transcript carries no line for the calls (see
+/// `Transcript.hasOwnCard`); `AgentSession.listedTasks` decides which. Folded it is one row: how far the list has got, and what
 /// is in flight. Opened it is what is *left* of the list, capped and scrolling past that like a
 /// plan — the store keeps every task the session ever had, and a wall of finished work is not
 /// what the card is for; the count carries the finished ones.
@@ -714,8 +715,35 @@ final class TaskCard: LayerSurface {
         NSAttributedString(
           string: "\(glyph)\t\(task.subject)",
           attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
+      if let note = task.note {
+        result.append(
+          NSAttributedString(
+            string: " — \(note)",
+            attributes: [
+              .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor,
+              .paragraphStyle: paragraph,
+            ]))
+      }
     }
     return result
+  }
+
+  /// What a plan step handed to a side session says of it: the session's short name, and — when
+  /// a session of that name was started by this one — what it is doing, in the rail's terms.
+  static func sessionNote(name: String, state: String?) -> String {
+    state.map { "\(name) · \($0)" } ?? name
+  }
+
+  /// A side session's state as a plan step shows it — working, waiting, failed or idle, the
+  /// states the rail draws a row in. A card waiting on you outranks the work behind it, as on
+  /// the rail.
+  static func stepState(of session: AgentSession) -> String {
+    switch session.state {
+    case .needsAttention, .signedOut: return "waiting"
+    case .failed: return session.isWorking ? "working" : "failed"
+    case .running: return "working"
+    case .idle: return session.isWorking ? "working" : "idle"
+    }
   }
 
   /// The header is the disclosure — the whole of it, not a chevron to hit. A click inside the

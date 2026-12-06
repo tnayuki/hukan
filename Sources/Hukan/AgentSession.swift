@@ -661,7 +661,176 @@ final class AgentSession {
   /// Whether there is a task card to show at all. A finished list is not one to show: the work a
   /// list describes ends with every task completed, so the card leaves when the work does — and
   /// a card still standing once the turn ended is the sign the work stopped half-done.
-  var hasOpenTasks: Bool { tasks.contains { $0.status != .completed } }
+  var hasOpenTasks: Bool { listedTasks.contains { $0.status != .completed } }
+
+  /// The plan `update_plan` keeps (`TurnPlan`), as this conversation's calls have left it — nil
+  /// when none has set one. Nothing saves it: it is the calls the stream delivered, or the ones
+  /// the transcript holds when the conversation is read back, replayed. Internal so tests can
+  /// seed it.
+  var turnPlan: TurnPlan?
+
+  /// What each `update_plan` call the stream delivered answered, by its tool-use id. The call
+  /// and its `tool_use` block reach hukan separately, in either order; whichever comes first
+  /// moves nothing twice — the block moves the plan, and a call arriving after it is answered
+  /// with what the block's move said.
+  private var planAnswers: [String: TurnPlan.Outcome] = [:]
+
+  /// What moved the plan on the stream since the pane last started over, kept for a history read
+  /// that lands after some of it: the read is the file, which may not hold the newest of these
+  /// yet (`adoptPlan(read:)`).
+  private var livePlanEvents: [TurnPlan.Event] = []
+
+  /// The list the task card draws: `update_plan`'s plan when the conversation keeps one, which is
+  /// how Claude 5 models keep a list, and Claude Code's own task store otherwise — older models,
+  /// or a session opted into the engine's task tools. A step handed to a side session carries
+  /// that session's short name as its note.
+  var listedTasks: [AgentTask] {
+    guard let turnPlan else { return tasks }
+    return turnPlan.steps.enumerated().map { index, step in
+      AgentTask(
+        id: String(index + 1), subject: step.content, activeForm: "", status: step.status,
+        blockedBy: [], note: step.session)
+    }
+  }
+
+  private func setTurnPlan(_ plan: TurnPlan?) {
+    guard plan != turnPlan else { return }
+    turnPlan = plan
+    onStateChange?()
+  }
+
+  /// The `update_plan` calls whose block arrived carrying a `parent_tool_use_id`: a subagent's,
+  /// answered with `subagentPlanRefusal` and never applied.
+  private var subagentPlanCalls: Set<String> = []
+
+  /// Calls that arrived before their block, held until it does (`answerPlanCall`).
+  private var heldPlanCalls: [String: (HukanMCP.Outcome) -> Void] = [:]
+
+  /// How long a call waits for its block. The engine writes an assistant message to the stream
+  /// as each block closes and only then runs the tool, so the block is normally there first and
+  /// this bound is only met by a call whose block never comes — a subagent's, when the engine
+  /// does not stream subagents' messages. Long enough for a stream backed up behind a burst of
+  /// output, short enough that a subagent is not held up noticeably. Settable for tests.
+  static var planBlockWait: TimeInterval = 3
+
+  /// The app's answer to a subagent (read off its bundle), less the `wrap_up` hukan lacks.
+  static let subagentPlanRefusal =
+    "Not shown: you are a subagent, and only the main conversation's task list is shown. Do not "
+    + "call update_plan again; carry on with your task and report your result as usual."
+
+  /// What a call whose block never arrived is told. Every main-conversation call's block is on
+  /// the stream, so a missing one is taken as a subagent's — said as a guess, since hukan cannot
+  /// see the subagent's messages to be sure.
+  static let unseenPlanCallAnswer =
+    "Not shown: this call did not appear in the main conversation's messages, so it is taken as "
+    + "a subagent's, and only the main conversation's task list is shown. If you are the main "
+    + "conversation, send the update again."
+
+  /// An `update_plan` call of this conversation's, as the stream delivered its block. A call held
+  /// waiting for it is answered with what it did.
+  private func applyPlanCall(id: String?, input: [String: Any]) {
+    if let id, planAnswers[id] != nil { return }
+    let outcome = TurnPlan.apply(input, to: turnPlan)
+    if let id { planAnswers[id] = outcome }
+    livePlanEvents.append(.call(id: id, input: input))
+    setTurnPlan(outcome.plan)
+    if let id, let held = heldPlanCalls.removeValue(forKey: id) {
+      held(outcome.isError ? .error(outcome.text) : .text(outcome.text))
+    }
+  }
+
+  /// A subagent's `update_plan` block: it moves nothing, and its call is refused.
+  private func notePlanCallOfSubagent(id: String) {
+    subagentPlanCalls.insert(id)
+    heldPlanCalls.removeValue(forKey: id)?(.error(Self.subagentPlanRefusal))
+  }
+
+  /// A turn ended normally: the step left in progress is checked off.
+  private func endPlanTurn() {
+    livePlanEvents.append(.turnEnded)
+    setTurnPlan(turnPlan?.endingTurn())
+  }
+
+  /// Whether the turn now ending was closed by the agent itself: its last message was the main
+  /// conversation's, not a synthetic error, and stopped on `end_turn` — or, where the stream
+  /// does not spell the stop reason, carried no tool call. The same mark the transcript's replay
+  /// reads (`TurnPlan.events(inRecord:)`), so a turn with no message at all — a local slash
+  /// command — checks nothing off live either. Reset at each `result`.
+  private var turnClosedByAgent = false
+
+  /// `update_plan` answered. The plan is moved by the call's block on the stream, never here, so
+  /// the answer waits for that block: what it did when it is the main conversation's, the
+  /// subagent refusal when it carries a `parent_tool_use_id`. Normally the block is already
+  /// there; otherwise the call is held for `planBlockWait` and, if none comes, answered as a
+  /// subagent's (`unseenPlanCallAnswer`). An engine that sends no tool-use id gets what the input
+  /// does to the plan as it stands, which is what its block will do.
+  func answerPlanCall(_ call: HukanMCP.Call, done: @escaping (HukanMCP.Outcome) -> Void) {
+    guard let id = call.toolUseID else {
+      let outcome = TurnPlan.apply(call.arguments, to: turnPlan)
+      done(outcome.isError ? .error(outcome.text) : .text(outcome.text))
+      return
+    }
+    if let outcome = planAnswers[id] {
+      done(outcome.isError ? .error(outcome.text) : .text(outcome.text))
+      return
+    }
+    if subagentPlanCalls.contains(id) {
+      done(.error(Self.subagentPlanRefusal))
+      return
+    }
+    heldPlanCalls[id] = done
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.planBlockWait) { [weak self] in
+      self?.heldPlanCalls.removeValue(forKey: id)?(.error(Self.unseenPlanCallAnswer))
+    }
+  }
+
+  /// Take the plan a read of the transcript gives. Whatever the stream delivered that the read
+  /// does not hold yet is replayed on top: the file is written in order, so what it lacks is
+  /// everything after the last call of the stream's that it has.
+  private func adoptPlan(read events: [TurnPlan.Event]) {
+    let read = Set(
+      events.compactMap { event -> String? in
+        if case .call(let id?, _) = event { return id }
+        return nil
+      })
+    let lastRead = livePlanEvents.lastIndex { event in
+      if case .call(let id?, _) = event { return read.contains(id) }
+      return false
+    }
+    let newer = lastRead.map { Array(livePlanEvents[($0 + 1)...]) } ?? livePlanEvents
+    setTurnPlan(TurnPlan.replay(events + newer))
+  }
+
+  /// Forget the plan with the conversation it was the plan of.
+  private func forgetPlan() {
+    turnPlan = nil
+    planAnswers = [:]
+    livePlanEvents = []
+    subagentPlanCalls = []
+    planReads += 1
+  }
+
+  /// Advanced each time the plan is forgotten, and captured by every read of a plan off a
+  /// transcript that is not the pane's own history (a rollback's, a fork's): a read that lands
+  /// after a later cut is of a conversation that is no longer there, even when the id and the
+  /// history generation are unchanged — two rollbacks in a row share both.
+  private var planReads = 0
+
+  /// The plan a branch inherits: its source's, up to the point it was taken. The branch's own
+  /// transcript does not exist until its engine writes it, so the read its pane makes on open
+  /// finds nothing, and the plan would otherwise start empty — refusing the `advance` its first
+  /// turn sends. Read off the source's transcript through `anchor`, as the engine's fork does.
+  func inheritPlan(fromConversation source: UUID, in worktree: URL, through anchor: String) {
+    let conversation = id
+    let reads = planReads
+    DispatchQueue.global(qos: .userInitiated).async {
+      let events = ClaudeSessionStore.planEvents(id: source, worktree: worktree, through: anchor)
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.id == conversation, !events.isEmpty else { return }
+        self.landPlanRead(events, reads: reads)
+      }
+    }
+  }
 
   /// Re-read the task list from the engine's store. A no-op when nothing moved, which is what
   /// makes it safe to call from the same paths `onStateChange` drives: the change would
@@ -875,6 +1044,7 @@ final class AgentSession {
         self.costApproximate = history.cost.approximate
         self.costTokens = history.cost.tokens
         self.costTokensByModel = history.cost.byModel
+        self.adoptPlan(read: history.planEvents)
         // Only when nothing live has happened yet, or this would drag the clock
         // backwards and suppress the separator the next message deserves.
         if self.lastStamp == nil { self.lastStamp = history.lastStamp }
@@ -915,7 +1085,7 @@ final class AgentSession {
         switch tail {
         case .unchanged:
           break
-        case .appended(let records, let cursor, let title, let outcomes):
+        case .appended(let records, let cursor, let title, let outcomes, let planEvents):
           self.historyCursor = cursor
           // Nothing of this session is hukan's, so the file is the only place its tip is said.
           if let tip = cursor.lastUUID { self.lastRecordUUID = tip }
@@ -924,6 +1094,10 @@ final class AgentSession {
             self.onStateChange?()
           }
           if !records.isEmpty { self.appendFollowed(records) }
+          // The holder's calls, which reach this window only through the file.
+          if !planEvents.isEmpty {
+            self.setTurnPlan(TurnPlan.replay(planEvents, from: self.turnPlan))
+          }
           for (id, outcome) in outcomes {
             if let changed = outcome.changes { self.addChanges(changed, toToolUse: id) }
             if let returned = outcome.result { self.setResult(returned, toToolUse: id) }
@@ -963,6 +1137,8 @@ final class AgentSession {
     historyCursor = nil
     lastRecordUUID = nil
     hasLoadedHistory = false
+    // The plan is the branch's too, and the read that follows replays it.
+    forgetPlan()
     onReload?()
     loadHistoryIfNeeded(at: worktreeURL)
   }
@@ -994,6 +1170,8 @@ final class AgentSession {
     costTokensByModel = [:]
     contextUsage = nil
     tasks = []
+    // `update_plan`'s plan was this conversation's; the next one has its own calls.
+    forgetPlan()
     subagentWorktrees = []
     onReload?()
   }
@@ -1074,6 +1252,24 @@ final class AgentSession {
   /// conversation with the answer arriving under no question.
   static func isFromElsewhere(_ payload: [String: Any]) -> Bool {
     payload["origin"] != nil
+  }
+
+  /// Whether a streamed main-conversation message is the one the agent ends its turn with: not a
+  /// synthetic error, and stopped on `end_turn` — or, when the stream leaves the stop reason
+  /// unset, carrying no tool call, since a message that calls a tool is followed by its result.
+  static func closesTurn(_ message: [String: Any], apiError: Bool) -> Bool {
+    guard !apiError, message["model"] as? String != "<synthetic>" else { return false }
+    if let stop = message["stop_reason"] as? String { return stop == "end_turn" }
+    let blocks = message["content"] as? [[String: Any]] ?? []
+    return !blocks.contains { $0["type"] as? String == "tool_use" }
+  }
+
+  /// Whether a streamed message is a subagent's rather than the conversation's own: the engine
+  /// tags one with the id of the call that launched the subagent, and leaves the field null on
+  /// the conversation's own.
+  static func isSubagentMessage(_ payload: [String: Any]) -> Bool {
+    guard let parent = payload["parent_tool_use_id"] as? String else { return false }
+    return !parent.isEmpty
   }
 
   /// Whether a message from elsewhere is the engine waking its own agent — a background task
@@ -2039,6 +2235,37 @@ final class AgentSession {
     onStateChange?()
     // The conversation just got shorter, which is the other thing that moves the context figure.
     refreshContextUsage()
+    replayPlan(through: anchor)
+  }
+
+  /// The plan as the conversation stood at `anchor`, read off the transcript: the calls after the
+  /// cut are unreachable now, and so is what they did to the list.
+  private func replayPlan(through anchor: String) {
+    let reads = startPlanRead()
+    guard let home = lastKnownWorktree else { return }
+    let conversation = id
+    DispatchQueue.global(qos: .userInitiated).async {
+      let events = ClaudeSessionStore.planEvents(id: conversation, worktree: home, through: anchor)
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.id == conversation else { return }
+        self.landPlanRead(events, reads: reads)
+      }
+    }
+  }
+
+  /// A cut's read of the plan begins: the plan it cut is forgotten, and what is returned is the
+  /// token its result must still match to land (`planReads`).
+  func startPlanRead() -> Int {
+    forgetPlan()
+    onStateChange?()
+    return planReads
+  }
+
+  /// A cut's read lands — unless another cut, or anything else that forgot the plan, came after
+  /// it, in which case it is the plan of a conversation that is no longer on screen.
+  func landPlanRead(_ events: [TurnPlan.Event], reads: Int) {
+    guard reads == planReads else { return }
+    adoptPlan(read: events)
   }
 
   /// Show the conversation a branch inherits, before its engine has written a line of it.
@@ -2341,7 +2568,7 @@ final class AgentSession {
   }
 
   /// One JSON-RPC message for a server hukan hosts — its own, or the desktop app's `ccd_window`,
-  /// `ccd_pr` or `ccd_session_mgmt` —
+  /// `ccd_pr`, `ccd_session_mgmt` or `ccd_turn` —
   /// arrived on this session's stream. The handshake and the tool list are the protocol's; a call
   /// goes to `performTool` — only for a tool that server lists (`HukanMCP.handle`). The reply goes to the runner that
   /// asked, not whichever is up when the answer comes — a call waiting on a card can outlive a
@@ -2354,6 +2581,7 @@ final class AgentSession {
       case WindowMCP.serverName: WindowMCP.toolList
       case PullRequestMCP.serverName: PullRequestMCP.toolList
       case SessionManagementMCP.serverName: SessionManagementMCP.toolList
+      case TurnPlanMCP.serverName: TurnPlanMCP.toolList
       default: nil
       }
     guard let runner, let server, let tools, let message = request["message"] as? [String: Any]
@@ -2383,6 +2611,11 @@ final class AgentSession {
       }
       if setTags(tags) { onTagsChange?() }
       done(.text(self.tags.isEmpty ? "No tags." : self.tags.joined(separator: "\n")))
+      return
+    }
+    // The plan is the session's too, and only draws its card.
+    if call.server == TurnPlanMCP.serverName {
+      answerPlanCall(call, done: done)
       return
     }
     guard let onBrowserTool else {
@@ -2905,6 +3138,9 @@ final class AgentSession {
       // Flagged rather than worded, so the flag is what is read: matching the sentence would be
       // matching the engine's own phrasing, which moves on an upgrade.
       let apiError = event.payload["is_api_error_message"] as? Bool == true
+      if !Self.isSubagentMessage(event.payload) {
+        turnClosedByAgent = Self.closesTurn(message, apiError: apiError)
+      }
 
       // A failed request is the exception: the engine reports it as a message of its own
       // (`is_api_error_message`, `model: "<synthetic>"`), which is the agent's turn ending
@@ -2938,6 +3174,15 @@ final class AgentSession {
         let name = block["name"] as? String ?? "tool"
         let input = block["input"] as? [String: Any] ?? [:]
         if let id = block["id"] as? String { pendingTools[id] = name }
+        // The main conversation's own plan only: a subagent's message carries the call that
+        // launched it.
+        if name == TurnPlanMCP.qualifiedName {
+          if !Self.isSubagentMessage(event.payload) {
+            applyPlanCall(id: block["id"] as? String, input: input)
+          } else if let id = block["id"] as? String {
+            notePlanCallOfSubagent(id: id)
+          }
+        }
         // A tool hukan answers with a card of its own — the question, the task list — would only
         // be duplicated by a transcript line. See `Transcript.hasOwnCard`, which is what keeps a
         // replayed conversation reading the same way as a live one.
@@ -3057,12 +3302,14 @@ final class AgentSession {
       // would be the same question twice — the first of them saying nothing about which tab.
       // The window-layout tools ask nothing at all: they only change what is on screen, and
       // refuse whatever the user is in the middle of. Nor do the pull-request ones: like the
-      // tags, they only label the session's row. The session-management ones put up a card of
+      // tags, they only label the session's row — nor `update_plan`, which only draws the task
+      // card. The session-management ones put up a card of
       // their own, naming the session and the act, when the act is the person's to agree to.
       if toolName.hasPrefix("mcp__\(HukanMCP.serverName)__")
         || toolName.hasPrefix("mcp__\(WindowMCP.serverName)__")
         || toolName.hasPrefix("mcp__\(PullRequestMCP.serverName)__")
         || toolName.hasPrefix("mcp__\(SessionManagementMCP.serverName)__")
+        || toolName.hasPrefix("mcp__\(TurnPlanMCP.serverName)__")
       {
         runner?.respond(requestID: requestID, allow: true, updatedInput: input)
         return
@@ -3141,7 +3388,13 @@ final class AgentSession {
         }
       } else {
         append(Transcript.text("\n"))
+        // The turn ended normally, so the step the agent left in progress is done — the rule
+        // `update_plan`'s description gives it, there being no `wrap_up` to close the turn. Only
+        // a turn the agent closed: a local slash command ends in a successful `result` too, with
+        // no message of the agent's, and the transcript's replay would not check it off.
+        if turnClosedByAgent { endPlanTurn() }
       }
+      turnClosedByAgent = false
       turnReportedFailure = false
       turnReportedRetry = false
       // Delivers the next type-ahead line, if any, which reopens `state`/`isTurnActive`.
