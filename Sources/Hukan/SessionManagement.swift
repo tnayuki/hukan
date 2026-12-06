@@ -228,7 +228,7 @@ extension WorkspaceWindowController {
   /// hukan keeps no record of which turns have been read.
   static func state(of session: AgentSession) -> String? {
     guard session.heldByPID == nil else { return nil }
-    switch session.state {
+    switch session.railState {
     case .needsAttention, .signedOut: return "needs_input"
     case .failed: return session.isWorking ? "working" : "failed"
     case .running: return "working"
@@ -768,7 +768,9 @@ extension WorkspaceWindowController {
   private func busyRefusal(_ session: AgentSession, caller: AgentSession) -> String? {
     let subject = name(session, caller)
     if session.heldByPID != nil { return Self.heldRefusal(subject) }
-    if session.state == .needsAttention { return Self.waitingRefusal(subject) }
+    // The rail's state, not the engine's: a turn that ended blocked on the person's answer
+    // (`wrap_up`) leaves the engine idle, and archiving or deleting would take the question away.
+    if session.railState == .needsAttention { return Self.waitingRefusal(subject) }
     if session.isWorking {
       return "\(Self.capitalized(subject)) is working; stop it first, or wait for its turn to end."
     }

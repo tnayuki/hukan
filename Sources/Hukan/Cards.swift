@@ -147,6 +147,108 @@ final class ApprovalCard: LayerSurface {
   @objc private func denyClicked() { onDecision(false) }
 }
 
+/// The next-step box: what the agent's `wrap_up` left at the end of its turn (`TurnWrapUp`) — the
+/// recap, the one question, and the buttons that answer it, recommendation first. A card in the
+/// stack like the others, never modal: the composer below stays the person's, and anything sent
+/// from it puts the box away, as a click on a button does. A turn blocked on the answer is drawn
+/// orange, as a card stopped on you is; otherwise the box is only an offer.
+final class NextStepCard: LayerSurface {
+  private let actions: [TurnWrapUp.Action]
+  private let onAction: (TurnWrapUp.Action) -> Void
+
+  /// The button an app action is drawn as.
+  static func title(of action: TurnWrapUp.Action) -> String {
+    switch action {
+    case .reply(let label): label
+    case .app("commit"): "Commit"
+    case .app("create_pr"): "Create PR"
+    case .app("verify"): "Verify"
+    case .app("archive"): "Archive"
+    case .app(let other): other
+    }
+  }
+
+  init(wrapUp: TurnWrapUp, onAction: @escaping (TurnWrapUp.Action) -> Void) {
+    actions = wrapUp.actions
+    self.onAction = onAction
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 8
+    layer?.borderWidth = 1
+    let blocked = wrapUp.blocked
+    paintLayer = {
+      let tint = blocked ? NSColor.systemOrange : NSColor.controlAccentColor
+      $0.borderColor = tint.withAlphaComponent(0.5).cgColor
+      $0.backgroundColor = tint.withAlphaComponent(0.06).cgColor
+    }
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel("Next step")
+
+    let recap = NSTextField(wrappingLabelWithString: wrapUp.recap)
+    recap.font = .systemFont(ofSize: 12)
+    recap.textColor = .secondaryLabelColor
+    recap.isSelectable = true
+    // Wraps rather than widening the pane, like every card's text (see `ApprovalCard`).
+    recap.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+    let stack = NSStackView(views: [recap])
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 8
+    addSubview(stack)
+    stack.pin(to: self, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
+    recap.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+    guard let ask = wrapUp.ask else { return }
+    let icon = NSImageView()
+    icon.image = NSImage(
+      systemSymbolName: blocked ? "exclamationmark.circle.fill" : "arrow.turn.down.right",
+      accessibilityDescription: blocked ? "Waiting on you" : "Next step")
+    icon.contentTintColor = blocked ? .systemOrange : .controlAccentColor
+    icon.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
+    let question = NSTextField(wrappingLabelWithString: ask)
+    question.font = .systemFont(ofSize: 12, weight: .semibold)
+    question.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    question.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+    var buttons: [NSView] = []
+    for (index, action) in actions.enumerated() {
+      let button = NSButton(
+        title: Self.title(of: action), target: self, action: #selector(actionClicked(_:)))
+      button.bezelStyle = .rounded
+      button.controlSize = .small
+      button.tag = index
+      // The recommendation is the primary button — accent-filled, with no key of its own: the
+      // keyboard belongs to the composer under the box.
+      if index == 0 { button.bezelColor = .controlAccentColor }
+      button.setContentHuggingPriority(.required, for: .horizontal)
+      button.setContentCompressionResistancePriority(.required, for: .horizontal)
+      buttons.append(button)
+    }
+    // The primary stands at the trailing end, as an alert's default button does.
+    let header = NSStackView(views: [icon, question] + buttons.reversed())
+    header.orientation = .horizontal
+    header.alignment = .centerY
+    header.spacing = 6
+    stack.addArrangedSubview(header)
+    header.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  @objc private func actionClicked(_ sender: NSButton) {
+    guard actions.indices.contains(sender.tag) else { return }
+    onAction(actions[sender.tag])
+  }
+
+  /// The buttons, in the order the agent gave them — for tests, which press them by index.
+  func press(_ index: Int) {
+    guard actions.indices.contains(index) else { return }
+    onAction(actions[index])
+  }
+}
+
 /// The card a browser tool call stops on: whether this session's agent may have the tab it asked
 /// for, and how far. Three answers where the approval card has two, because reading a page and
 /// acting on it as you are different decisions and this is the one place they are made — the
@@ -738,7 +840,7 @@ final class TaskCard: LayerSurface {
   /// states the rail draws a row in. A card waiting on you outranks the work behind it, as on
   /// the rail.
   static func stepState(of session: AgentSession) -> String {
-    switch session.state {
+    switch session.railState {
     case .needsAttention, .signedOut: return "waiting"
     case .failed: return session.isWorking ? "working" : "failed"
     case .running: return "working"

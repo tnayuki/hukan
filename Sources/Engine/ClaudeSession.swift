@@ -377,6 +377,14 @@ final class ClaudeSession {
     "When a request edits files or runs more than one command, keep the user's task list for it "
     + "with `\(TurnPlanMCP.qualifiedName)`."
 
+  /// The fifth, for the next-step box and the row's status: both are only as current as the agent
+  /// closing its turns with the call, and nothing else fills them. The fields and their limits are
+  /// the tool description's; this line says when — the turns that did work — and the one thing a
+  /// call cannot carry, that the answer follows it in full.
+  static let wrapUpInstruction =
+    "At the end of every turn in which you changed files, ran commands or kept a task list, call "
+    + "`\(TurnPlanMCP.wrapUpQualifiedName)`, then write your answer to the user in full after it."
+
   /// The one section that is a way of working rather than a line about a tool: when a piece of
   /// work becomes a session of its own. A tool the agent is meant to reach for unasked needs more
   /// than its name and its description — the description says what a call does, never when the
@@ -440,7 +448,7 @@ final class ClaudeSession {
   /// calling, and the one section on starting sessions.
   static let systemPromptAppendix = [
     worktreeInstruction, tagInstruction, pullRequestInstruction, planInstruction,
-    sessionsInstruction,
+    wrapUpInstruction, sessionsInstruction,
   ]
   .joined(separator: "\n")
 
@@ -1752,6 +1760,27 @@ enum ClaudeSessionStore {
       return []
     }
     return liveBranch(inTranscript: data, through: anchor).flatMap(TurnPlan.events(inRecord:))
+  }
+
+  /// What the end of a transcript says of its last turn's `wrap_up` — the rail's status for a
+  /// session nobody has opened, read at launch for every row. The tail alone, since what decides
+  /// it is the last turn and its opening message, and a read of every whole transcript would be
+  /// the launch storm reading history on open exists to avoid. The branch is followed back from
+  /// the tip as far as the tail reaches, so a rolled-back turn that was answered since is not
+  /// read. A last turn longer than the tail reads as none.
+  static func wrapUpTail(id: UUID, worktree: URL, bytes: Int = 256 * 1024) -> TurnWrapUp.Replay {
+    guard let handle = try? FileHandle(forReadingFrom: transcriptURL(id: id, worktree: worktree))
+    else { return TurnWrapUp.Replay() }
+    defer { try? handle.close() }
+    let size = (try? handle.seekToEnd()) ?? 0
+    let start = size > UInt64(bytes) ? size - UInt64(bytes) : 0
+    try? handle.seek(toOffset: start)
+    guard var data = try? handle.readToEnd() else { return TurnWrapUp.Replay() }
+    // A tail cut mid-line starts at the next whole one.
+    if start > 0, let newline = data.firstIndex(of: 0x0a) {
+      data = data[data.index(after: newline)...]
+    }
+    return TurnWrapUp.replay(liveBranch(inTranscript: data).flatMap(TurnPlan.events(inRecord:)))
   }
 
   /// One line of a transcript read as what it contributes: the blocks it puts in the

@@ -221,6 +221,24 @@ and the reasoning behind it; read the file before changing the area it covers.
   it, so the block is normally there first; a call ahead of its block waits a few seconds for it,
   and one whose block never comes — a subagent's, when the engine does not stream subagents — is
   answered as not shown. No hook is registered for this.
+- **The next-step box is a card in the stack, not something under the transcript.** The desktop
+  app's `wrap_up` (`ccd_turn`, `docs/model.md`) closes a turn with a recap and, when the turn
+  leaves the person something to decide, one question and one or two buttons, recommendation
+  first. Here that is a card above the composer, nearest the field where an approval would stand,
+  and never modal — the composer under it stays the person's: **anything sent puts the box away**,
+  a button included, and so does the next turn starting. It shows the recap, the question and the
+  buttons; a call with nothing pending draws no box, its recap being the status alone
+  (`docs/rail.md`). Orange when the agent said it is blocked on the answer, as a card stopped on
+  you is; the accent's quiet tint otherwise, being an offer. A reply button sends its label as the
+  person's message; an app action sends the request for it, since hukan acts on nothing itself,
+  save archiving the session's own row. A reply that would run a command — a leading `/` or `!` —
+  is dropped, as the app drops it. The box is the last turn's only: it is the replay of the
+  conversation's calls, as the plan is, so it stands again on a reopened session whose last turn
+  ended with one and nobody has written since, and not otherwise. The call has no transcript
+  line: the box is its card, and the answer the agent writes after it — in full, which the recap
+  never replaces — says the rest. A call that is refused (an action that does not hold, a field
+  that swallowed the next one) leaves no box; a subagent's leaves nothing at all and is told so,
+  by the same matching of call to block as the plan's.
 - **A conversation another process is writing is followed by reading its file, not by asking more
   often.** Opened here, such a session's pane is fixed at whatever it said when it was opened:
   there is no stream to hear it on, the engine being someone else's. The file is the one thing it

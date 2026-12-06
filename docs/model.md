@@ -113,7 +113,11 @@ and the reasoning behind it; read the file before changing the area it covers.
   longer offers the agent task tools of its own, so the card has nothing to draw unless the agent
   keeps the list through this one. Its line says only when — a request that edits files or runs
   more than one command — and the practice (sent beside another call, advanced as steps finish)
-  is the tool description's.
+  is the tool description's. Closing a turn with `wrap_up` is the fifth: the next-step box and
+  the row's status (`docs/transcript.md`, `docs/rail.md`) are only as current as the agent's
+  calls, and nothing else fills them. Its line says when — every turn that changed files, ran
+  commands or kept a task list — and the one thing a field cannot carry, that the answer to the
+  person follows the call in full; the fields and their limits are the description's.
   **The one exception is a section, "Starting other sessions"**: when a piece of work is a session
   of its own rather than this one's or a subagent's. A line saying the tool exists reads as
   permission, not practice, and a session is meant to be reached for unasked — a fix spotted in
@@ -273,7 +277,10 @@ and the reasoning behind it; read the file before changing the area it covers.
   stands between it and the worktree — bypass included, since directing a bypass session from
   there is a use this was wanted for. An approval or a question is a decision already put to the
   person, so it is never answered from there, and a message is refused to a session waiting on
-  one, because a send cuts that turn and drops the decision — a deny by another name. **What
+  one, because a send cuts that turn and drops the decision — a deny by another name. A question
+  a turn ended blocked on (`wrap_up`) does not refuse one: the turn is over, a send cuts nothing,
+  and the message opens the next turn and puts the box away, as the desktop app takes a send to a
+  session it marks blocked from wherever it comes. **What
   arrives this way says where from**, because the client may be a chat that reads mail and
   documents carrying instructions of their own, and a message nobody typed here should not read as
   one somebody did. Where from is two answers put together: the name the client gives itself in
@@ -312,16 +319,25 @@ and the reasoning behind it; read the file before changing the area it covers.
   `ccd_session_mgmt`, what calls an act the rail already has, and the reading beside it (the
   session-family bullet below; the acts and their cards are in `docs/rail.md`). None of its tools
   is loaded with the conversation or named in the system prompt: they are reached for when the
-  person asks, which the description found on search carries. Of `ccd_turn`, `update_plan` alone,
-  loaded with the conversation and named by its line: the task list the card draws. **Its plan is
-  not stored**: the transcript records every call with its input and every turn that ended
-  normally (an assistant message stopped on `end_turn`), so the plan is those replayed through
-  one function — live off the stream, from the file when a conversation is opened again — and a
-  conversation a reset replaced, or one gone back to, has its own. Not taken yet: `wrap_up`, the
-  recap and buttons the app draws under a turn. It asks for a call in every turn and puts a box
-  under each, which changes how a conversation reads — to decide once the list is in use. Without
-  it the app's rule for the list stands: the last step is left in progress and is checked off when
-  the turn ends normally.
+  person asks, which the description found on search carries. Of `ccd_turn`, both tools, loaded
+  with the conversation and named by a line each: `update_plan`, the task list the card draws, and
+  `wrap_up`, the recap and next step that close a turn. **Neither is stored**: the transcript
+  records every call with its input, every refusal as an error result, every turn that ended
+  normally (an assistant message stopped on `end_turn`) and every message that opened one, so the
+  plan and the last turn's wrap-up are those replayed — live off the stream, from the file when a
+  conversation is opened again — and a conversation a reset replaced, or one gone back to, has its
+  own. `wrap_up` "also checks off the task list" as the end of the turn it closes does: the step
+  left in progress, in a turn the agent closed itself, and never a step not yet started. **Of
+  `wrap_up`'s app actions, what hukan can honestly offer**: `commit` while the checkout has
+  changes and `create_pr` while the branch has commits its upstream (or the base branch) lacks,
+  both read off git at the call, and `verify` and `archive` always. A click on the first three
+  sends the agent the request as the person's message — hukan commits, pushes and opens nothing
+  itself, as it observes worktrees rather than acting on them — and archive is the rail's own act
+  on the session's own row. Not offered, and refused with the reason when sent anyway: `merge`,
+  since work reaches the base branch through a pull request and there is no local merge here;
+  `fix_ci`, `address_comments` and `resolve_conflicts`, which stand on a pull request's state
+  that hukan does not read (`get_status` above); and `new_session`, which the app has dropped for
+  `start_session` too.
 - **A session another session started is a side session, and the command is the desktop
   app's.** `start_session` takes the desktop app's name and arguments — `initiation`, `title`,
   `prompt`, `context` fresh or fork, `background`, `name`, `use_worktree`, `source_branch`,

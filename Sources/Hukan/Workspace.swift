@@ -18,7 +18,13 @@ final class Workspace {
     didSet {
       // Rewired on every change rather than once per session, so a session adopted from another
       // window reports here from then on, not to the workspace it left.
-      for session in sessions { session.onNoteChange = { [weak self] in self?.notesChanged() } }
+      for session in sessions {
+        session.onNoteChange = { [weak self] in self?.notesChanged() }
+        session.isArchivedHere = { [weak self, weak session] in
+          guard let self, let session else { return false }
+          return self.archivedSessionIDs.contains(session.id)
+        }
+      }
       notesChanged()
     }
   }
@@ -330,6 +336,8 @@ final class Workspace {
       if archived {
         guard canArchive(session) else { continue }
         session.stop()
+        // Put away is answered: its next-step box, and any question it stopped on, go with it.
+        session.dismissNextStep()
         moved = archivedSessionIDs.insert(session.id).inserted || moved
       } else {
         moved = archivedSessionIDs.remove(session.id) != nil || moved
@@ -354,7 +362,8 @@ final class Workspace {
   /// `sessions` and, for archiving, the side sessions they started that have nothing left to do —
   /// the desktop app archives those with the session that started them, since they were that
   /// session's work. One still working, or waiting on you, stays: archiving stops the engine, and
-  /// a turn nobody asked to stop is not the starter's to end. So does one another process holds,
+  /// a turn nobody asked to stop is not the starter's to end — nor is a question a side session's
+  /// last turn ended blocked on (`railState`) the starter's to put away. So does one another process holds,
   /// whose turns this window does not hear and which hukan does not act on. A side session moved
   /// to top level is its own (`SessionOrigin.detached`).
   private func withSettledSideSessions(_ sessions: [AgentSession]) -> [AgentSession] {
@@ -364,7 +373,7 @@ final class Workspace {
     while let parent = frontier.popLast() {
       for child in self.sessions
       where child.origin?.parentID == parent && child.origin?.detached == false
-        && !ids.contains(child.id) && !child.isWorking && child.state != .needsAttention
+        && !ids.contains(child.id) && !child.isWorking && child.railState != .needsAttention
         && child.heldByPID == nil
       {
         ids.insert(child.id)

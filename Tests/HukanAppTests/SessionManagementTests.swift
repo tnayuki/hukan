@@ -345,6 +345,30 @@ final class SessionManagementTests: XCTestCase {
     waiting.state = .needsAttention
     XCTAssertTrue(
       call(f, "archive_session", ["session_id": id(waiting)]).text.contains("theirs to give"))
+    // Waiting on the person as a turn that ended blocked on its question is: the engine is idle,
+    // the row is not.
+    let asking = add(f, "Asking")
+    asking.apply(
+      ClaudeEvent(
+        type: "assistant", subtype: nil,
+        payload: [
+          "type": "assistant", "uuid": "a1", "parent_tool_use_id": NSNull(),
+          "message": [
+            "role": "assistant", "stop_reason": "end_turn",
+            "content": [
+              [
+                "type": "tool_use", "id": "w1", "name": TurnPlanMCP.wrapUpQualifiedName,
+                "input": ["recap": "Done.", "ask": "Ship it?", "blocked": true],
+              ]
+            ],
+          ],
+        ]))
+    asking.apply(
+      ClaudeEvent(type: "result", subtype: "success", payload: ["is_error": false, "result": ""]))
+    XCTAssertEqual(asking.railState, .needsAttention)
+    XCTAssertTrue(
+      call(f, "archive_session", ["session_id": id(asking)]).text.contains("theirs to give"))
+    XCTAssertFalse(f.workspace.archivedSessionIDs.contains(asking.id))
     let held = add(f, "Held")
     held.markHeldElsewhere(by: getpid())
     XCTAssertTrue(

@@ -279,6 +279,9 @@ final class RunningColumnViewController: NSViewController {
   /// `onSetMaximized` for the column beside it. The columns are the window's, so maximizing is
   /// asked for here, never done here.
   var onSetMaximized: ((Bool) -> Void)?
+  /// The next-step box's archive button archived the session: the rail and the saved state are
+  /// the window's to bring up to date.
+  var onArchived: (() -> Void)?
 
   /// Whether the window is showing this column alone right now. Set by the window controller once
   /// the columns have moved, and read back by the header's double-click so it knows which way it
@@ -1287,6 +1290,18 @@ final class RunningColumnViewController: NSViewController {
       cards.append(
         ApprovalCard(approval: approval) { [weak session] allow in
           session?.resolveApproval(allow: allow)
+        })
+    } else if let next = session.nextStep {
+      // The last turn's next step, nearest the field like a decision — it is one, when blocked.
+      cards.append(
+        NextStepCard(wrapUp: next) { [weak self, weak session] action in
+          guard let session else { return }
+          session.takeNextStep(action) {
+            guard let workspace = self?.workspace,
+              workspace.setArchived(true, for: [session])
+            else { return }
+            self?.onArchived?()
+          }
         })
     }
     guard !cards.isEmpty else { return }

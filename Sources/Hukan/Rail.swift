@@ -924,7 +924,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       let (session, worktree) = (entry.session, entry.worktree)
       return RailNode(
         title: session.title ?? "New session",
-        state: session.state,
+        state: session.railState,
         isDetached: session.isDetached,
         heldElsewhere: session.heldByPID != nil,
         worktree: worktree,
@@ -973,7 +973,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
           } ?? false
         }
         let state: RunState? =
-          sessions.contains { $0.state == .needsAttention }
+          sessions.contains { $0.railState == .needsAttention }
           ? .needsAttention
           : sessions.contains { $0.state == .running && $0.isWorking } ? .running : nil
         return RailNode(
@@ -1180,7 +1180,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       else { return }
       func all(_ node: RailNode) -> [RailNode] { node.children.flatMap { [$0] + all($0) } }
       let below = all(row).compactMap(\.session)
-      if row.state != .needsAttention, below.contains(where: { $0.state == .needsAttention }) {
+      if row.state != .needsAttention, below.contains(where: { $0.railState == .needsAttention }) {
         row.state = .needsAttention
       } else if row.state != .needsAttention, !session.isWorking,
         below.contains(where: { $0.state == .running && $0.isWorking })
@@ -1858,13 +1858,15 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     // redraw and a new height (see `heightOfRowByItem`). Not on a hit row, which is a snippet of
     // the transcript.
     if let detail = detail(of: node), let session = node.session {
-      let flow = TagFlowView(tags: detail.tags, branch: detail.branch) { [weak self] url in
+      let flow = TagFlowView(tags: detail.tags, branch: detail.branch, status: detail.status) {
+        [weak self] url in
         self?.openTag(url, of: session)
       }
       flow.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(flow)
       let width = tagWidth(of: node)
-      let flowHeight = TagFlowView.height(of: detail.tags, branch: detail.branch, width: width)
+      let flowHeight = TagFlowView.height(
+        of: detail.tags, branch: detail.branch, status: detail.status, width: width)
       NSLayoutConstraint.activate([
         flow.leadingAnchor.constraint(
           equalTo: cell.leadingAnchor, constant: indent + Self.tagLeading),
@@ -1956,6 +1958,9 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     /// nobody can speak to one directly, its approvals come to the parent — so where its work went
     /// is said here, on the row of the session that sent it.
     var childWorktrees: [BranchMark.Content] = []
+    /// The session's status: the first sentence of its last turn's `wrap_up` recap, closing the
+    /// line, until a message opens the next turn.
+    var status: String?
     /// How many lines the row draws below the branch and tags.
     var extraLines: Int { agents.count + childWorktrees.count }
   }
@@ -1978,6 +1983,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         branch: .init(name: worktree.displayName, path: worktree.url.path),
         tags: SessionTags.chips(tags: session.tags, pullRequests: session.pullRequests))
     }
+    detail.status = session.wrapUpStatus
     detail.agents = Self.agentLines(session.runningSubagents)
     if let workspace {
       detail.childWorktrees = session.subagentWorktrees.compactMap { url in
@@ -2021,7 +2027,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       return outlineView.rowHeight
     }
     let line = TagFlowView.height(
-      of: detail.tags, branch: detail.branch, width: tagWidth(of: node))
+      of: detail.tags, branch: detail.branch, status: detail.status, width: tagWidth(of: node))
     let extra = CGFloat(detail.extraLines) * (Self.extraLineGap + Self.extraLineHeight)
     return Self.tagTop + line + extra + Self.tagBottom
   }

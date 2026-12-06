@@ -120,6 +120,49 @@ extension Workspace {
     startSessionsRegistryWatcher()
     rescanHeldSessions()
     loadTitles()
+    loadWrapUps()
+  }
+
+  /// Give every row not yet opened the status its last turn's `wrap_up` left — off the end of its
+  /// transcript, in batches as `loadTitles` does, since there is nothing else it is kept in. A
+  /// session already read, or heard from, is skipped (`AgentSession.adoptWrapUpPreview`).
+  private func loadWrapUps() {
+    let requests = sessions.compactMap { session -> (UUID, URL)? in
+      guard !session.hasAskedForWrapUpPreview, let home = transcriptHome(of: session) else {
+        return nil
+      }
+      session.hasAskedForWrapUpPreview = true
+      return (session.id, home)
+    }
+    guard !requests.isEmpty else { return }
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      var batch: [(UUID, TurnWrapUp.Replay)] = []
+      var since = DispatchTime.now().uptimeNanoseconds
+      func deliver() {
+        guard !batch.isEmpty else { return }
+        let landing = batch
+        batch = []
+        since = DispatchTime.now().uptimeNanoseconds
+        DispatchQueue.main.async { self?.adopt(wrapUps: landing) }
+      }
+      for (id, url) in requests {
+        guard self != nil else { return }
+        let replay = ClaudeSessionStore.wrapUpTail(id: id, worktree: url)
+        guard replay.shown != nil else { continue }
+        batch.append((id, replay))
+        if DispatchTime.now().uptimeNanoseconds - since > 100_000_000 { deliver() }
+      }
+      deliver()
+    }
+  }
+
+  private func adopt(wrapUps: [(UUID, TurnWrapUp.Replay)]) {
+    for (id, replay) in wrapUps {
+      guard let session = sessions.first(where: { $0.id == id }) else { continue }
+      // An archived one lands put away (`AgentSession.adoptWrapUp`).
+      session.adoptWrapUpPreview(replay)
+    }
+    onSessionsChanged?()
   }
 
   /// Name every session that does not have one yet.

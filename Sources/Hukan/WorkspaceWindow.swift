@@ -336,6 +336,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       self.startSessionFromRail(session)
     }
     running.onStartSession = { [weak self] session in self?.startSessionFromRail(session) }
+    running.onArchived = { [weak self] in
+      self?.reload()
+      self?.window?.invalidateRestorableState()
+    }
     files.desk.onOpenModURL = { [weak self] deskID, url in
       guard let self, let session = self.workspace.session(id: deskID) else { return }
       self.openTag(url, of: session)
@@ -2184,6 +2188,19 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       self.running.reload()
     }
     session.onNeedsStart = { [weak self] in self?.startSession(session) }
+    // Which of a next-step box's app actions hold: read in the checkout the session stands in.
+    session.nextStepAvailability = { [weak self, weak session] answer in
+      guard let self, let session,
+        let url = self.workspace.worktree(id: session.worktreeID)?.url
+      else { return answer(AgentSession.defaultAvailability) }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let facts = Git.nextStepFacts(at: url)
+        var available = AgentSession.defaultAvailability
+        if facts.changes { available.insert("commit") }
+        if facts.unpublished { available.insert("create_pr") }
+        DispatchQueue.main.async { answer(available) }
+      }
+    }
     // What the mods last drew is kept in the window's state, so a newer picture marks it dirty.
     session.onModMemoryChange = { [weak self] in self?.window?.invalidateRestorableState() }
     session.onInstructed = { [weak self] in self?.unarchiveOnInstruction(session) }
@@ -2807,9 +2824,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// Looked at again after a while, as the desktop app waits for a card to have settled: an
   /// approval answered in a moment is not worth continuing anyone over.
   private func sideSessionStateChanged(_ session: AgentSession) {
-    guard session.origin?.detached == false, session.state == .needsAttention else { return }
+    guard session.origin?.detached == false, session.railState == .needsAttention else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self, weak session] in
-      guard let self, let session, session.state == .needsAttention else { return }
+      guard let self, let session, session.railState == .needsAttention else { return }
       self.wakeAncestors(of: session)
     }
   }
@@ -2836,12 +2853,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       parent.sideNotes = []
       return
     }
-    guard !parent.isWorking, parent.state != .needsAttention, parent.state != .signedOut,
-      parent.heldByPID == nil
-    else { return }
+    guard SideSessionReports.mayContinue(parent) else { return }
     let below = descendants(of: parent)
-    guard !below.contains(where: { $0.isWorking && $0.state != .needsAttention }) else { return }
-    let waiting = below.filter { $0.state == .needsAttention }
+    guard !below.contains(where: { $0.isWorking && $0.railState != .needsAttention }) else {
+      return
+    }
+    let waiting = below.filter { $0.railState == .needsAttention }
     let newlyWaiting = waiting.filter { !parent.announcedWaiting.contains($0.id) }
     guard !parent.sideNotes.isEmpty || !newlyWaiting.isEmpty else { return }
     let notes = parent.sideNotes

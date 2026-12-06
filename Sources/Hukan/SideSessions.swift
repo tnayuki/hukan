@@ -154,6 +154,16 @@ enum SideSessionReports {
   /// past this the reports wait in the transcript for the person instead.
   static let wakeCap = 5
 
+  /// Whether a session may be continued with the reports of the sessions it started: nothing
+  /// running, signed in, its engine its own — and nothing waiting on the person, a question its
+  /// last turn ended blocked on included (`AgentSession.railState`). A continuation opens a turn,
+  /// and a turn opening puts that question away unanswered; the reports wait for the person's
+  /// next message instead.
+  static func mayContinue(_ parent: AgentSession) -> Bool {
+    !parent.isWorking && parent.railState != .needsAttention && parent.state != .signedOut
+      && parent.heldByPID == nil
+  }
+
   /// A name for a new worktree and its branch, from what the call gave: `[a-z0-9-]`, at most 24.
   static func slug(_ text: String) -> String {
     var out = ""

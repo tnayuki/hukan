@@ -542,6 +542,39 @@ enum Git {
     return found
   }
 
+  /// What a next-step box's app actions stand on (`TurnWrapUp`): whether the worktree has
+  /// anything to commit — untracked files included, as everywhere hukan reads a change — and
+  /// whether the branch carries commits not yet published: ahead of its upstream when it has one,
+  /// and otherwise ahead of the base branch the History section measures against.
+  ///
+  /// The changes are asked of git's status rather than of a diff against HEAD, which a repository
+  /// with no commit yet has none of: its first commit is exactly what an unborn branch with files
+  /// staged or lying untracked is waiting for.
+  static func nextStepFacts(at url: URL) -> (changes: Bool, unpublished: Bool) {
+    guard let repo = openRepository(at: url) else { return (false, false) }
+    defer { git_repository_free(repo) }
+    var options = git_status_options()
+    git_status_options_init(&options, UInt32(GIT_STATUS_OPTIONS_VERSION))
+    options.show = GIT_STATUS_SHOW_INDEX_AND_WORKDIR
+    options.flags =
+      UInt32(GIT_STATUS_OPT_INCLUDE_UNTRACKED.rawValue)
+      | UInt32(GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS.rawValue)
+    var list: OpaquePointer?
+    var changes = false
+    if git_status_list_new(&list, repo, &options) == 0, let list {
+      changes = git_status_list_entrycount(list) > 0
+      git_status_list_free(list)
+    }
+    var head: OpaquePointer?
+    guard git_repository_head(&head, repo) == 0, let head else { return (changes, false) }
+    defer { git_reference_free(head) }
+    if let upstream = upstreamOID(repo, head: head) {
+      return (changes, aheadCount(repo, head: head, base: upstream, limit: 1) > 0)
+    }
+    guard let (_, base) = baseBranch(repo, head: head) else { return (changes, false) }
+    return (changes, aheadCount(repo, head: head, base: base, limit: 1) > 0)
+  }
+
   /// The branch this worktree's work is measured against: what the remote calls its default
   /// branch, falling back to a local `main`/`master` in a repository that has no remote. HEAD's
   /// own branch is never the base — it would hide everything and leave the section permanently

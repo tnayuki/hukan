@@ -944,13 +944,14 @@ public enum Transcript {
   /// `TaskStop` and `TaskOutput` only share the prefix — they drive background tasks, and are
   /// ordinary calls with an ordinary line. `update_plan` (the desktop app's `ccd_turn`, spelt out
   /// here rather than named through the engine's type) is the task list on newer models, and its
-  /// `{"advance": true}` says as little on its own as `TaskUpdate` does.
+  /// `{"advance": true}` says as little on its own as `TaskUpdate` does. Its `wrap_up` has the
+  /// next-step box and the row's status, and the answer the agent writes after it says the rest.
   ///
   /// The live path skips the block outright; this is what keeps a conversation *replayed* from
   /// disk reading the way it did while it ran.
   public static func hasOwnCard(tool name: String) -> Bool {
     name == "AskUserQuestion" || name == "TaskCreate" || name == "TaskUpdate"
-      || name == "mcp__ccd_turn__update_plan"
+      || name == "mcp__ccd_turn__update_plan" || name == "mcp__ccd_turn__wrap_up"
   }
 
   /// The tools that launch a subagent — `Agent`, and `Task`, its name in engines before it.

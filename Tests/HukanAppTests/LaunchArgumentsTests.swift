@@ -32,7 +32,7 @@ final class LaunchArgumentsTests: XCTestCase {
       flag("--append-system-prompt", in: arguments),
       ClaudeSession.worktreeInstruction + "\n" + ClaudeSession.tagInstruction + "\n"
         + ClaudeSession.pullRequestInstruction + "\n" + ClaudeSession.planInstruction + "\n"
-        + ClaudeSession.sessionsInstruction)
+        + ClaudeSession.wrapUpInstruction + "\n" + ClaudeSession.sessionsInstruction)
     XCTAssertTrue(ClaudeSession.worktreeInstruction.contains("EnterWorktree"))
     XCTAssertTrue(ClaudeSession.worktreeInstruction.contains("ExitWorktree"))
   }
@@ -63,6 +63,9 @@ final class LaunchArgumentsTests: XCTestCase {
     // And the task list's.
     XCTAssertTrue(ClaudeSession.planInstruction.contains("mcp__ccd_turn__update_plan"))
     XCTAssertFalse(ClaudeSession.planInstruction.lowercased().contains("hukan"))
+    // And the wrap-up's.
+    XCTAssertTrue(ClaudeSession.wrapUpInstruction.contains("mcp__ccd_turn__wrap_up"))
+    XCTAssertFalse(ClaudeSession.wrapUpInstruction.lowercased().contains("hukan"))
     // So does the section on starting sessions, and the side session's own.
     XCTAssertFalse(
       ClaudeSession.sessionsInstruction
@@ -82,6 +85,18 @@ final class LaunchArgumentsTests: XCTestCase {
 
   func testThePullRequestInstructionNamesAToolTheServerLists() {
     XCTAssertTrue(PullRequestMCP.tools.contains { $0.name == PullRequestMCP.bindTool })
+  }
+
+  /// One line, plan A: every turn that did work closes with the call, and the answer follows it
+  /// in full; the fields and their limits are the description's.
+  func testTheWrapUpInstructionIsOneLineNamingAToolTheServerLists() {
+    XCTAssertTrue(TurnPlanMCP.tools.contains { $0.name == TurnPlanMCP.wrapUpTool })
+    XCTAssertFalse(ClaudeSession.wrapUpInstruction.contains("\n"))
+    XCTAssertTrue(ClaudeSession.wrapUpInstruction.contains("changed files"))
+    XCTAssertTrue(ClaudeSession.wrapUpInstruction.contains("ran commands"))
+    XCTAssertTrue(ClaudeSession.wrapUpInstruction.contains("kept a task list"))
+    XCTAssertTrue(ClaudeSession.wrapUpInstruction.contains("in full after it"))
+    XCTAssertTrue(TurnPlanMCP.wrapUpDescription.contains("recap never replaces"))
   }
 
   /// One line: the cue is a request that edits files or runs more than one command, and the

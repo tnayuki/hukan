@@ -65,6 +65,22 @@ final class GitTests: XCTestCase {
     XCTAssertEqual(Git.currentBranch(at: root), "main")
   }
 
+  /// What a next-step box's commit stands on: a repository with no commit yet has something to
+  /// commit as soon as a file is untracked or staged — there is no HEAD to diff against.
+  func testAnUnbornBranchWithFilesHasSomethingToCommit() throws {
+    makeRepository()
+    XCTAssertFalse(Git.nextStepFacts(at: root).changes)
+    try write("a", to: "untracked.txt")
+    XCTAssertTrue(Git.nextStepFacts(at: root).changes)
+    git(["add", "."])
+    XCTAssertTrue(Git.nextStepFacts(at: root).changes)
+    XCTAssertFalse(Git.nextStepFacts(at: root).unpublished)
+    git(["commit", "-q", "-m", "first"])
+    XCTAssertFalse(Git.nextStepFacts(at: root).changes)
+    try write("b", to: "untracked.txt")
+    XCTAssertTrue(Git.nextStepFacts(at: root).changes)
+  }
+
   /// A repository with no commits yet still names its branch — the one HEAD points at.
   func testABranchWithNoCommitsYetIsStillNamed() throws {
     makeRepository()

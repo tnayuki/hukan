@@ -27,11 +27,11 @@ final class TurnPlanTests: XCTestCase {
 
   // MARK: The server
 
-  func testTheServerIsOfferedUnderTheDesktopAppsNameWithUpdatePlanAlone() throws {
+  func testTheServerIsOfferedUnderTheDesktopAppsName() throws {
     XCTAssertEqual(TurnPlanMCP.serverName, "ccd_turn")
     XCTAssertEqual(TurnPlanMCP.qualifiedName, "mcp__ccd_turn__update_plan")
     let listing = TurnPlanMCP.toolList
-    XCTAssertEqual(listing.compactMap { $0["name"] as? String }, ["update_plan"])
+    XCTAssertEqual(listing.compactMap { $0["name"] as? String }, ["update_plan", "wrap_up"])
     let tool = try XCTUnwrap(listing.first)
     XCTAssertEqual((tool["_meta"] as? [String: Any])?["anthropic/alwaysLoad"] as? Bool, true)
     XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true)
@@ -41,8 +41,7 @@ final class TurnPlanTests: XCTestCase {
       (properties["scope"] as? [String: Any])?["enum"] as? [String],
       ["first_task", "continuation", "new_task"])
     XCTAssertEqual(Set(properties.keys), ["scope", "items", "advance", "done", "start"])
-    // No `wrap_up`, so the description says the turn's end checks off the last step.
-    XCTAssertFalse(TurnPlanMCP.description.contains("wrap_up"))
+    // A turn without `wrap_up` still checks off its last step, so the description says so.
     XCTAssertTrue(TurnPlanMCP.description.contains("checked off when your turn ends normally"))
     XCTAssertFalse(TurnPlanMCP.description.lowercased().contains("hukan"))
   }

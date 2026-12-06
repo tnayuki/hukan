@@ -341,7 +341,7 @@ enum ExternalMCP {
     _ message: String, to session: AgentSession, from client: String?,
     reattaching reattach: ((AgentSession) -> Void)?
   ) -> HukanMCP.Outcome {
-    if let waiting = waitingOn(session) {
+    if let waiting = waitingOn(session, includingWrapUp: false) {
       return .error(
         "The session is waiting on the developer for \(waiting). That is theirs to answer in "
           + "hukan, so nothing was sent.")
@@ -401,7 +401,7 @@ enum ExternalMCP {
   static func state(of session: AgentSession) -> String {
     if session.heldByPID != nil { return "held elsewhere" }
     if session.isDetached { return "not started" }
-    switch session.state {
+    switch session.railState {
     case .running: return "working"
     case .needsAttention: return "waiting on you"
     case .idle: return "done"
@@ -411,8 +411,13 @@ enum ExternalMCP {
   }
 
   /// What the session is blocked on, if it is: the same three cards the stack above the composer
-  /// can hold.
-  static func waitingOn(_ session: AgentSession) -> String? {
+  /// can hold, and the question a turn ended blocked on (`wrap_up`'s `blocked`).
+  ///
+  /// Only the cards refuse a send (`send`): they wait inside a turn, which a message would cut,
+  /// taking the decision with it. A `wrap_up` question is asked once the turn is over, so a send
+  /// cuts nothing — it opens the next turn and puts the box away, as the desktop app does with a
+  /// send to a session it marks blocked, from wherever it comes.
+  static func waitingOn(_ session: AgentSession, includingWrapUp: Bool = true) -> String? {
     if let approval = session.pendingApproval {
       let call =
         approval.detail.isEmpty ? approval.toolName : "\(approval.toolName): \(approval.detail)"
@@ -426,6 +431,9 @@ enum ExternalMCP {
     }
     if let grant = session.pendingGrant {
       return "access to the web tab \"\(grant.title)\" (\(grant.level.label))"
+    }
+    if includingWrapUp, session.waitsOnWrapUp, let wrapUp = session.turnWrapUp {
+      return "an answer to \"\(wrapUp.ask ?? wrapUp.status)\""
     }
     return nil
   }

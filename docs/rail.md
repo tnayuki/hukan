@@ -29,7 +29,20 @@ and the reasoning behind it; read the file before changing the area it covers.
   under the title names the branch, then the tags** — the branch rather than the worktree's
   directory, since git never checks one branch out twice, so the branch names the worktree, and
   it is what the pull request and the agent call it too; the path is the branch's tooltip. Every session row has that line, so the
-  rows are one height again apart from tags that wrap. The heading drops the branch it carried,
+  rows are one height again apart from tags that wrap. **The line ends in the session's status**:
+  the first sentence of the recap its last turn closed with (`wrap_up`, `docs/model.md`), standing
+  until a message opens the next turn — the desktop app's sidebar status, in the room the branch
+  and tags leave, or on a line of its own under them when too little is left, cut to one line
+  either way. It is laid out by the same function that gives the row its height before the row
+  exists, so the status is one more item of the line rather than an exception to the heights
+  rule. Not stored: it is the transcript's last turn, read off the file's tail at launch for every
+  row and off the whole conversation once it is opened. **A turn that ended `blocked` puts the row
+  in the needs-you state** a waiting card does — the question is the person's — until a message
+  opens the next turn; it is the row's state only, so an archived session stays folded, archiving
+  having been the answer, and an outside client's send is refused as it is for a card. It waits as
+  a card does in the family too: its side sessions' reports are not delivered over it, since the
+  turn they would open puts the question away unanswered, and archiving the session that started
+  it does not take it along. The heading drops the branch it carried,
   the rows below saying it already. **What has moved in the worktree is not on the row, and a tool
   call says what it changed instead.** The row carried the worktree's diffstat at its trailing
   edge, and that number is the worktree's, not the session's: with no worktrees in use every row

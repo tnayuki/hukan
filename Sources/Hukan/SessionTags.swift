@@ -134,20 +134,31 @@ enum SessionTags {
 }
 
 /// A session row's line under its title: the branch it stands on, then its tags, in order,
-/// wrapping onto as many lines as they need. Laid out by hand rather than by a stack, because the
-/// row's height has to be known before the row exists — the rail asks for it to place every row
-/// below — and `height` is that same layout, run without the views.
+/// wrapping onto as many lines as they need, and last the session's status — the first sentence
+/// of its last turn's recap (`TurnWrapUp`) — in what the last line leaves, or on a line of its own
+/// when too little is left, cut to one line either way. Laid out by hand rather than by a stack,
+/// because the row's height has to be known before the row exists — the rail asks for it to place
+/// every row below — and `height` is that same layout, run without the views.
 final class TagFlowView: NSView {
   static let spacing = NSSize(width: 4, height: 3)
+  /// The least room the status takes on a line it shares; with less, it starts a line of its own.
+  static let statusMinimum: CGFloat = 80
 
   private let branch: BranchMark?
   private let chips: [TagChip]
-  private var items: [NSView] { (branch.map { [$0] } ?? []) + chips }
+  private let status: NSTextField?
+  private var items: [NSView] {
+    (branch.map { [$0] } ?? []) + chips + (status.map { [$0] } ?? [])
+  }
 
   /// `open` is what a chip naming a page does when it is clicked.
-  init(tags: [String], branch: BranchMark.Content? = nil, open: ((URL) -> Void)? = nil) {
+  init(
+    tags: [String], branch: BranchMark.Content? = nil, status: String? = nil,
+    open: ((URL) -> Void)? = nil
+  ) {
     self.branch = branch.map(BranchMark.init)
     chips = tags.map { TagChip(tag: $0, open: open) }
+    self.status = status.map(Self.statusLabel)
     super.init(frame: .zero)
     items.forEach(addSubview)
   }
@@ -157,34 +168,71 @@ final class TagFlowView: NSView {
 
   override var isFlipped: Bool { true }
 
+  private static let statusFont = NSFont.systemFont(ofSize: 11)
+
+  private static func statusLabel(_ text: String) -> NSTextField {
+    let label = NSTextField(labelWithString: text)
+    label.font = statusFont
+    label.textColor = .secondaryLabelColor
+    label.lineBreakMode = .byTruncatingTail
+    label.maximumNumberOfLines = 1
+    label.toolTip = text
+    label.setAccessibilityLabel("Status: \(text)")
+    return label
+  }
+
+  /// The size a status takes before it is fitted to its line.
+  static func statusSize(of text: String) -> NSSize {
+    let size = (text as NSString).size(withAttributes: [.font: statusFont])
+    return NSSize(
+      width: ceil(size.width) + 4, height: ceil(statusFont.ascender - statusFont.descender) + 2)
+  }
+
   /// Where each chip goes in `width`: along a line until the next would not fit, then down a line.
-  /// A chip wider than the whole line is cut to it rather than overrunning the row.
-  private static func frames(of sizes: [NSSize], width: CGFloat) -> [NSRect] {
+  /// A chip wider than the whole line is cut to it rather than overrunning the row. With
+  /// `fillsLast` the last item is the status, which takes what its line leaves.
+  static func frames(of sizes: [NSSize], width: CGFloat, fillsLast: Bool = false) -> [NSRect] {
     var frames: [NSRect] = []
     var origin = NSPoint.zero
-    for size in sizes {
+    var lineHeight: CGFloat = 0
+    for (index, size) in sizes.enumerated() {
+      if fillsLast, index == sizes.count - 1 {
+        if origin.x > 0, width - origin.x < statusMinimum {
+          origin = NSPoint(x: 0, y: origin.y + lineHeight + spacing.height)
+        }
+        let room = max(width - origin.x, 0)
+        frames.append(
+          NSRect(origin: origin, size: NSSize(width: min(size.width, room), height: size.height)))
+        break
+      }
       let chipWidth = min(size.width, max(width, 0))
       if origin.x > 0, origin.x + chipWidth > width {
         origin = NSPoint(x: 0, y: origin.y + size.height + spacing.height)
       }
       frames.append(NSRect(origin: origin, size: NSSize(width: chipWidth, height: size.height)))
+      lineHeight = size.height
       origin.x += chipWidth + spacing.width
     }
     return frames
   }
 
-  /// How tall a line of `tags`, led by `branch`, stands in `width` — what the rail asks before it
-  /// has a row to measure.
-  static func height(of tags: [String], branch: BranchMark.Content? = nil, width: CGFloat)
-    -> CGFloat
-  {
-    let sizes = (branch.map { [BranchMark.size(of: $0)] } ?? []) + tags.map { TagChip.size(of: $0) }
-    return frames(of: sizes, width: width).reduce(0) { max($0, $1.maxY) }
+  /// How tall a line of `tags`, led by `branch` and closed by `status`, stands in `width` — what
+  /// the rail asks before it has a row to measure.
+  static func height(
+    of tags: [String], branch: BranchMark.Content? = nil, status: String? = nil, width: CGFloat
+  ) -> CGFloat {
+    let sizes =
+      (branch.map { [BranchMark.size(of: $0)] } ?? []) + tags.map { TagChip.size(of: $0) }
+      + (status.map { [statusSize(of: $0)] } ?? [])
+    return frames(of: sizes, width: width, fillsLast: status != nil)
+      .reduce(0) { max($0, $1.maxY) }
   }
 
   override func layout() {
     super.layout()
-    let frames = Self.frames(of: items.map(\.intrinsicContentSize), width: bounds.width)
+    var sizes = items.map(\.intrinsicContentSize)
+    if let status { sizes[sizes.count - 1] = Self.statusSize(of: status.stringValue) }
+    let frames = Self.frames(of: sizes, width: bounds.width, fillsLast: status != nil)
     for (item, frame) in zip(items, frames) { item.frame = frame }
   }
 }

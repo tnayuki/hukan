@@ -699,12 +699,31 @@ final class AgentSession {
     onStateChange?()
   }
 
-  /// The `update_plan` calls whose block arrived carrying a `parent_tool_use_id`: a subagent's,
-  /// answered with `subagentPlanRefusal` and never applied.
+  /// The `ccd_turn` calls — `update_plan` and `wrap_up` — whose block arrived carrying a
+  /// `parent_tool_use_id`: a subagent's, answered with `subagentPlanRefusal` and never applied.
   private var subagentPlanCalls: Set<String> = []
 
-  /// Calls that arrived before their block, held until it does (`answerPlanCall`).
-  private var heldPlanCalls: [String: (HukanMCP.Outcome) -> Void] = [:]
+  /// What became of a held call's block: the main conversation's, a subagent's, or none within
+  /// `planBlockWait`.
+  enum CallBlock {
+    case main
+    case subagent
+    case missing
+  }
+
+  /// `ccd_turn` calls that arrived before their block, held until it does (`awaitBlock`).
+  private var heldPlanCalls: [String: (CallBlock) -> Void] = [:]
+
+  /// The one place a `ccd_turn` call waits for its block on the stream — matched by the tool-use
+  /// id the call's `_meta` names — to learn whose it is. `then` runs once: when the block
+  /// arrives (`applyPlanCall`, `applyWrapUpCall`, `notePlanCallOfSubagent`), or with `.missing`
+  /// after `planBlockWait`.
+  private func awaitBlock(of id: String, _ then: @escaping (CallBlock) -> Void) {
+    heldPlanCalls[id] = then
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.planBlockWait) { [weak self] in
+      self?.heldPlanCalls.removeValue(forKey: id)?(.missing)
+    }
+  }
 
   /// How long a call waits for its block. The engine writes an assistant message to the stream
   /// as each block closes and only then runs the tool, so the block is normally there first and
@@ -713,18 +732,19 @@ final class AgentSession {
   /// output, short enough that a subagent is not held up noticeably. Settable for tests.
   static var planBlockWait: TimeInterval = 3
 
-  /// The app's answer to a subagent (read off its bundle), less the `wrap_up` hukan lacks.
+  /// The app's answer to a subagent (read off its bundle), for both of the server's tools.
   static let subagentPlanRefusal =
-    "Not shown: you are a subagent, and only the main conversation's task list is shown. Do not "
-    + "call update_plan again; carry on with your task and report your result as usual."
+    "Not shown: you are a subagent, and only the main conversation's task list and wrap-up are "
+    + "shown. Do not call update_plan or wrap_up again; carry on with your task and report your "
+    + "result as usual."
 
   /// What a call whose block never arrived is told. Every main-conversation call's block is on
   /// the stream, so a missing one is taken as a subagent's — said as a guess, since hukan cannot
   /// see the subagent's messages to be sure.
   static let unseenPlanCallAnswer =
     "Not shown: this call did not appear in the main conversation's messages, so it is taken as "
-    + "a subagent's, and only the main conversation's task list is shown. If you are the main "
-    + "conversation, send the update again."
+    + "a subagent's, and only the main conversation's task list and wrap-up are shown. If you "
+    + "are the main conversation, make the call again."
 
   /// An `update_plan` call of this conversation's, as the stream delivered its block. A call held
   /// waiting for it is answered with what it did.
@@ -734,21 +754,174 @@ final class AgentSession {
     if let id { planAnswers[id] = outcome }
     livePlanEvents.append(.call(id: id, input: input))
     setTurnPlan(outcome.plan)
-    if let id, let held = heldPlanCalls.removeValue(forKey: id) {
-      held(outcome.isError ? .error(outcome.text) : .text(outcome.text))
-    }
+    if let id { heldPlanCalls.removeValue(forKey: id)?(.main) }
   }
 
-  /// A subagent's `update_plan` block: it moves nothing, and its call is refused.
+  /// A subagent's `update_plan` or `wrap_up` block: it moves nothing, and its call is refused.
   private func notePlanCallOfSubagent(id: String) {
     subagentPlanCalls.insert(id)
-    heldPlanCalls.removeValue(forKey: id)?(.error(Self.subagentPlanRefusal))
+    heldPlanCalls.removeValue(forKey: id)?(.subagent)
   }
 
-  /// A turn ended normally: the step left in progress is checked off.
+  /// A turn ended normally: the step left in progress is checked off, and the turn's last
+  /// accepted `wrap_up` becomes the box and the status.
   private func endPlanTurn() {
     livePlanEvents.append(.turnEnded)
     setTurnPlan(turnPlan?.endingTurn())
+    moveWrapUp(.turnEnded)
+  }
+
+  // MARK: wrap_up
+
+  /// What `wrap_up` left (`TurnWrapUp.Replay`): the box and the status of the last turn, and the
+  /// calls of the turn under way. Like the plan, nothing saves it — it is the same events
+  /// replayed, from the stream and from the transcript. Internal so tests can read it.
+  private(set) var wrapUpReplay = TurnWrapUp.Replay()
+
+  /// The last turn's wrap-up, standing until a message opens the next turn.
+  var turnWrapUp: TurnWrapUp? { wrapUpReplay.shown }
+
+  /// The box was put away without a message — its archive button. Not saved: a session archived
+  /// is out of sight, and the box is the last turn's either way.
+  private var nextStepDismissed = false
+
+  /// The box above the composer: the last turn's wrap-up when something waits on the person, not
+  /// put away, and nothing else is going on — a turn under way, or a card of its own.
+  var nextStep: TurnWrapUp? {
+    guard let wrapUp = turnWrapUp, wrapUp.showsBox, !nextStepDismissed, !isTurnActive,
+      pendingApproval == nil, pendingQuestion == nil, pendingGrant == nil
+    else { return nil }
+    return wrapUp
+  }
+
+  /// The session's status on its rail row: the first sentence of the last turn's recap.
+  var wrapUpStatus: String? { turnWrapUp?.status }
+
+  /// Whether the last turn stopped on a question only the person can answer (`blocked`).
+  var waitsOnWrapUp: Bool {
+    turnWrapUp?.blocked == true && !nextStepDismissed && state == .idle && !isTurnActive
+  }
+
+  /// The state the rail draws: a turn that ended blocked on the person's answer is waiting on
+  /// them like a card is, until a message opens the next turn.
+  var railState: RunState { waitsOnWrapUp ? .needsAttention : state }
+
+  /// The `wrap_up` calls whose block the stream delivered as the main conversation's.
+  private var wrapUpBlocks: Set<String> = []
+
+  private func moveWrapUp(_ event: TurnPlan.Event) {
+    let before = wrapUpReplay.shown
+    wrapUpReplay.apply(event)
+    if wrapUpReplay.shown != before {
+      nextStepDismissed = false
+      onStateChange?()
+    }
+  }
+
+  /// A `wrap_up` call of this conversation's, as the stream delivered its block — never a
+  /// subagent's (`notePlanCallOfSubagent`). The box waits for the turn to end, and the plan's
+  /// check-off with it: a turn the agent closed checks off its step in progress either way
+  /// (`endPlanTurn`), which is all "it also checks off the task list" asks.
+  private func applyWrapUpCall(id: String?, input: [String: Any]) {
+    livePlanEvents.append(.wrapUp(id: id, input: input))
+    moveWrapUp(.wrapUp(id: id, input: input))
+    if let id {
+      wrapUpBlocks.insert(id)
+      heldPlanCalls.removeValue(forKey: id)?(.main)
+    }
+  }
+
+  /// A message opened a turn: the box and the status of the one before go.
+  func notePrompted() {
+    livePlanEvents.append(.prompted)
+    moveWrapUp(.prompted)
+  }
+
+  /// Whether the tail read below has been asked for, so a discovery pass reads each transcript's
+  /// tail once.
+  var hasAskedForWrapUpPreview = false
+
+  /// Take the last turn's wrap-up off the end of the transcript, for the rail, before the
+  /// session has been opened (`ClaudeSessionStore.wrapUpTail`). Ignored once anything fuller has
+  /// spoken — the whole history, or the stream.
+  func adoptWrapUpPreview(_ replay: TurnWrapUp.Replay) {
+    guard !hasLoadedHistory, livePlanEvents.isEmpty else { return }
+    adoptWrapUp(replay)
+  }
+
+  /// Put the box away without sending anything.
+  func dismissNextStep() {
+    guard !nextStepDismissed, turnWrapUp != nil else { return }
+    nextStepDismissed = true
+    onStateChange?()
+  }
+
+  /// Which of the offered app actions hold in the session's checkout. Read off the main thread;
+  /// `answer` comes back on it.
+  var nextStepAvailability: ((@escaping (Set<String>) -> Void) -> Void)?
+
+  /// `wrap_up` answered. Whose the call is comes from its block, as for `update_plan`
+  /// (`awaitBlock`): a subagent's changes nothing and is told so. The conversation's is checked
+  /// against what holds in the checkout now, and a refusal keeps it out of the box — recorded as
+  /// the error result the transcript will carry, so a replay refuses it too.
+  func answerWrapUpCall(_ call: HukanMCP.Call, done: @escaping (HukanMCP.Outcome) -> Void) {
+    let read: () -> Void = { [weak self] in
+      let finish: (Set<String>?) -> Void = { [weak self] available in
+        let outcome = TurnWrapUp.read(call.arguments, id: call.toolUseID, available: available)
+        if outcome.isError, let id = call.toolUseID, let self {
+          self.livePlanEvents.append(.refused(id: id))
+          self.moveWrapUp(.refused(id: id))
+        }
+        done(outcome.isError ? .error(outcome.text) : .text(outcome.text))
+      }
+      if let availability = self?.nextStepAvailability {
+        availability { finish($0) }
+      } else {
+        finish(Self.defaultAvailability)
+      }
+    }
+    guard let id = call.toolUseID, !wrapUpBlocks.contains(id) else { return read() }
+    if subagentPlanCalls.contains(id) { return done(.error(Self.subagentPlanRefusal)) }
+    awaitBlock(of: id) { block in
+      switch block {
+      case .main: read()
+      case .subagent: done(.error(Self.subagentPlanRefusal))
+      case .missing: done(.error(Self.unseenPlanCallAnswer))
+      }
+    }
+  }
+
+  /// A button of the box, clicked. A reply sends its label as the person's answer; an app action
+  /// sends the request for it — the window commits, pushes and opens nothing itself — except
+  /// archive, the rail's own act on the session's own row, which `archive` performs. Either way
+  /// the box goes: a send opens the next turn, and an archive puts it away.
+  func takeNextStep(_ action: TurnWrapUp.Action, archive: () -> Void) {
+    switch action {
+    case .reply(let label):
+      send(label)
+    case .app(let name):
+      if let request = Self.request(forAction: name) {
+        send(request)
+      } else if name == "archive" {
+        dismissNextStep()
+        archive()
+      }
+    }
+  }
+
+  /// What holds where nothing can be read: the actions that need no checkout.
+  static let defaultAvailability: Set<String> = ["verify", "archive"]
+
+  /// What a button of the box sends, for an app action: the request, put to the agent as the
+  /// person's message — the window does none of these itself. Nil for archive, which is the
+  /// rail's own act and sends nothing.
+  static func request(forAction action: String) -> String? {
+    switch action {
+    case "commit": "Commit the changes."
+    case "create_pr": "Open a pull request for this work."
+    case "verify": "Verify the change works."
+    default: nil
+    }
   }
 
   /// Whether the turn now ending was closed by the agent itself: its last message was the main
@@ -778,9 +951,16 @@ final class AgentSession {
       done(.error(Self.subagentPlanRefusal))
       return
     }
-    heldPlanCalls[id] = done
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.planBlockWait) { [weak self] in
-      self?.heldPlanCalls.removeValue(forKey: id)?(.error(Self.unseenPlanCallAnswer))
+    awaitBlock(of: id) { [weak self] block in
+      switch block {
+      case .main:
+        let outcome = self?.planAnswers[id]
+        done(
+          outcome.map { $0.isError ? .error($0.text) : .text($0.text) }
+            ?? .error(Self.unseenPlanCallAnswer))
+      case .subagent: done(.error(Self.subagentPlanRefusal))
+      case .missing: done(.error(Self.unseenPlanCallAnswer))
+      }
     }
   }
 
@@ -788,25 +968,39 @@ final class AgentSession {
   /// does not hold yet is replayed on top: the file is written in order, so what it lacks is
   /// everything after the last call of the stream's that it has.
   private func adoptPlan(read events: [TurnPlan.Event]) {
-    let read = Set(
-      events.compactMap { event -> String? in
-        if case .call(let id?, _) = event { return id }
-        return nil
-      })
+    let read = Set(events.compactMap(\.callID))
     let lastRead = livePlanEvents.lastIndex { event in
-      if case .call(let id?, _) = event { return read.contains(id) }
-      return false
+      event.callID.map(read.contains) ?? false
     }
     let newer = lastRead.map { Array(livePlanEvents[($0 + 1)...]) } ?? livePlanEvents
     setTurnPlan(TurnPlan.replay(events + newer))
+    adoptWrapUp(TurnWrapUp.replay(events + newer))
   }
 
-  /// Forget the plan with the conversation it was the plan of.
+  /// A wrap-up read off the transcript — the whole history, its tail, a rollback's or a fork's
+  /// read. One that lands on an archived session lands put away: archiving answered it, and the
+  /// archive is all that is kept of that answer (`dismissNextStep`).
+  private func adoptWrapUp(_ replay: TurnWrapUp.Replay) {
+    guard replay != wrapUpReplay else { return }
+    if replay.shown != wrapUpReplay.shown {
+      nextStepDismissed = replay.shown != nil && isArchivedHere?() == true
+    }
+    wrapUpReplay = replay
+    onStateChange?()
+  }
+
+  /// Whether the window holding this session has it archived — set by the workspace it is in.
+  var isArchivedHere: (() -> Bool)?
+
+  /// Forget the plan with the conversation it was the plan of — and its wrap-up.
   private func forgetPlan() {
     turnPlan = nil
     planAnswers = [:]
     livePlanEvents = []
     subagentPlanCalls = []
+    wrapUpBlocks = []
+    wrapUpReplay = TurnWrapUp.Replay()
+    nextStepDismissed = false
     planReads += 1
   }
 
@@ -1097,6 +1291,7 @@ final class AgentSession {
           // The holder's calls, which reach this window only through the file.
           if !planEvents.isEmpty {
             self.setTurnPlan(TurnPlan.replay(planEvents, from: self.turnPlan))
+            self.adoptWrapUp(TurnWrapUp.replay(planEvents, from: self.wrapUpReplay))
           }
           for (id, outcome) in outcomes {
             if let changed = outcome.changes { self.addChanges(changed, toToolUse: id) }
@@ -2138,6 +2333,8 @@ final class AgentSession {
       title = guess.isEmpty ? (attachments.isEmpty ? "" : "画像") : guess
     }
     hasSent = true
+    // A message opens the next turn, which the last one's box and status do not outlive.
+    notePrompted()
     appendUserMessage(
       Transcript.userMessage(
         said,
@@ -2615,6 +2812,7 @@ final class AgentSession {
     }
     // The plan is the session's too, and only draws its card.
     if call.server == TurnPlanMCP.serverName {
+      if call.name == TurnPlanMCP.wrapUpTool { return answerWrapUpCall(call, done: done) }
       answerPlanCall(call, done: done)
       return
     }
@@ -3176,11 +3374,14 @@ final class AgentSession {
         if let id = block["id"] as? String { pendingTools[id] = name }
         // The main conversation's own plan only: a subagent's message carries the call that
         // launched it.
-        if name == TurnPlanMCP.qualifiedName {
-          if !Self.isSubagentMessage(event.payload) {
-            applyPlanCall(id: block["id"] as? String, input: input)
-          } else if let id = block["id"] as? String {
-            notePlanCallOfSubagent(id: id)
+        if name == TurnPlanMCP.qualifiedName || name == TurnPlanMCP.wrapUpQualifiedName {
+          let id = block["id"] as? String
+          if Self.isSubagentMessage(event.payload) {
+            if let id { notePlanCallOfSubagent(id: id) }
+          } else if name == TurnPlanMCP.qualifiedName {
+            applyPlanCall(id: id, input: input)
+          } else {
+            applyWrapUpCall(id: id, input: input)
           }
         }
         // A tool hukan answers with a card of its own — the question, the task list — would only
@@ -3233,6 +3434,8 @@ final class AgentSession {
           }
         }
         userMessages.append((anchor: lastRecordUUID, uuid: uuid))
+        // Whoever sent it, it opens a turn, as the transcript reads it.
+        notePrompted()
       }
 
       // A tool's result is where two things become true. The store a task tool wrote is on disk
@@ -3302,8 +3505,8 @@ final class AgentSession {
       // would be the same question twice — the first of them saying nothing about which tab.
       // The window-layout tools ask nothing at all: they only change what is on screen, and
       // refuse whatever the user is in the middle of. Nor do the pull-request ones: like the
-      // tags, they only label the session's row — nor `update_plan`, which only draws the task
-      // card. The session-management ones put up a card of
+      // tags, they only label the session's row — nor `update_plan` and `wrap_up`, which only
+      // draw the task card and the next-step box. The session-management ones put up a card of
       // their own, naming the session and the act, when the act is the person's to agree to.
       if toolName.hasPrefix("mcp__\(HukanMCP.serverName)__")
         || toolName.hasPrefix("mcp__\(WindowMCP.serverName)__")
@@ -3389,9 +3592,10 @@ final class AgentSession {
       } else {
         append(Transcript.text("\n"))
         // The turn ended normally, so the step the agent left in progress is done — the rule
-        // `update_plan`'s description gives it, there being no `wrap_up` to close the turn. Only
-        // a turn the agent closed: a local slash command ends in a successful `result` too, with
-        // no message of the agent's, and the transcript's replay would not check it off.
+        // `update_plan`'s description gives it — and the turn's `wrap_up`, if it made one, is
+        // its box. Only a turn the agent closed: a local slash command ends in a successful
+        // `result` too, with no message of the agent's, and the transcript's replay would not
+        // check it off.
         if turnClosedByAgent { endPlanTurn() }
       }
       turnClosedByAgent = false
