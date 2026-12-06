@@ -1,0 +1,200 @@
+import XCTest
+
+@testable import Hukan
+
+/// Moving a session to a checkout of another open repository: the engine's `set_cwd` answer read,
+/// where Move To offers to go, what may not move, and the row, the notes and a scratch directory
+/// following the session once the engine says it moved (`WorkspaceWindowController.relocate`).
+final class MoveSessionTests: XCTestCase {
+  private var root: URL!
+  private var made: [URL] = []
+
+  override func setUpWithError() throws {
+    root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("hukan-move-\(UUID().uuidString)").resolvingSymlinksInPath()
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  }
+
+  override func tearDownWithError() throws {
+    try? FileManager.default.removeItem(at: root)
+    for url in made { try? FileManager.default.removeItem(at: url) }
+  }
+
+  private func folder(_ name: String) throws -> URL {
+    let url = root.appendingPathComponent(name)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+  }
+
+  private func window() throws -> (WorkspaceWindowController, NSWindow) {
+    let controller = WorkspaceWindowController(workspace: Workspace())
+    return (controller, try XCTUnwrap(controller.window))
+  }
+
+  func testTheEnginesAnswersAreRead() {
+    XCTAssertEqual(
+      ClaudeSession.workingDirectoryChange([
+        "status": "ok", "cwd": "/p", "changed": true, "transcript_relocated": false,
+      ]),
+      .moved(path: "/p", changed: true, transcriptRelocated: false))
+    XCTAssertEqual(
+      ClaudeSession.workingDirectoryChange(["status": "needs_trust", "directory": "/p"]),
+      .needsTrust(directory: "/p"))
+    XCTAssertEqual(
+      ClaudeSession.workingDirectoryChange([
+        "status": "rejected", "reason": "not_found", "message": "Directory not found",
+      ]),
+      .rejected(reason: "not_found", message: "Directory not found"))
+    XCTAssertNil(ClaudeSession.workingDirectoryChange(["status": "ok"]))
+    XCTAssertNil(ClaudeSession.workingDirectoryChange([:]))
+  }
+
+  /// Every repository open in any window, this window's first, less scratch and less the checkout
+  /// the session is in — only what is open, since opening is Open's act.
+  func testMoveToOffersTheOpenRepositories() throws {
+    let (controller, controllerWindow) = try window()
+    defer { controllerWindow.close() }
+    let (other, otherWindow) = try window()
+    defer { otherWindow.close() }
+    let workspace = controller.workspace
+    let session = AgentSession(worktreeID: workspace.addWorktree(try folder("here")).id)
+    workspace.sessions.append(session)
+    workspace.addWorktree(try folder("near"))
+    made.append(try workspace.makeScratch().url)
+    other.workspace.addWorktree(try folder("far"))
+
+    // Only this test's: another test's window may still be open, with its own repositories.
+    let ours: Set = ["here", "near", "far", "Scratch"]
+    let destinations = controller.moveDestinations(for: session).filter { ours.contains($0.title) }
+
+    XCTAssertEqual(destinations.map(\.title), ["near", "far"])
+    XCTAssertEqual(destinations.map { $0.checkouts.count }, [1, 1])
+    XCTAssertTrue(destinations.allSatisfy { $0.refusal == nil })
+    XCTAssertEqual(
+      controller.moveDestinations(for: session).first?.title, "near", "this window's first")
+  }
+
+  /// A family reports and wakes within one window, so a session nested under another, or with one
+  /// nested under it, may move within the window but not to another; detached, it may.
+  func testAFamilyStaysInItsWindow() throws {
+    let (controller, controllerWindow) = try window()
+    defer { controllerWindow.close() }
+    let (other, otherWindow) = try window()
+    defer { otherWindow.close() }
+    let workspace = controller.workspace
+    let worktree = workspace.addWorktree(try folder("here"))
+    let parent = AgentSession(worktreeID: worktree.id)
+    let child = AgentSession(worktreeID: worktree.id)
+    child.origin = SessionOrigin(parentID: parent.id, name: "probe")
+    workspace.sessions += [parent, child]
+    workspace.addWorktree(try folder("near"))
+    other.workspace.addWorktree(try folder("far"))
+
+    for session in [parent, child] {
+      let destinations = controller.moveDestinations(for: session)
+      XCTAssertNil(destinations.first { $0.title == "near" }?.refusal)
+      XCTAssertNotNil(destinations.first { $0.title == "far" }?.refusal)
+    }
+    child.origin?.detached = true
+    XCTAssertNil(controller.moveDestinations(for: child).first { $0.title == "far" }?.refusal)
+  }
+
+  /// Within the window: the session stands in the other repository's checkout, and its note leaves
+  /// the old repository's file for the new one's.
+  func testTheRowFollowsTheSessionWithinTheWindow() throws {
+    let (controller, controllerWindow) = try window()
+    defer { controllerWindow.close() }
+    let from = try folder("from")
+    let to = try folder("to")
+    let workspace = controller.workspace
+    let session = AgentSession(worktreeID: workspace.addWorktree(from).id)
+    XCTAssertTrue(session.setTags(["kept"]))
+    workspace.sessions.append(session)
+    workspace.addWorktree(to)
+    workspace.saveNotes()
+    XCTAssertNotNil(workspace.notes.note(for: session.id, inRepository: from.path))
+
+    controller.relocate(session, to: to)
+
+    XCTAssertEqual(workspace.worktree(id: session.worktreeID)?.url.path, to.path)
+    XCTAssertTrue(workspace.session(id: session.id) === session)
+    XCTAssertEqual(workspace.selectedSessionID, session.id)
+    XCTAssertNil(workspace.notes.note(for: session.id, inRepository: from.path))
+    XCTAssertEqual(workspace.notes.note(for: session.id, inRepository: to.path)?.tags, ["kept"])
+    XCTAssertTrue(session.transcript.string.contains("Moved to \(to.path)."))
+    workspace.notes.remove(session.id, inRepository: to.path)
+  }
+
+  /// To a repository another window holds: that window takes the session.
+  func testTheWindowHoldingTheRepositoryTakesTheSession() throws {
+    let (source, sourceWindow) = try window()
+    defer { sourceWindow.close() }
+    let (holder, holderWindow) = try window()
+    defer { holderWindow.close() }
+    let to = try folder("to")
+    let session = AgentSession(worktreeID: source.workspace.addWorktree(try folder("from")).id)
+    source.workspace.sessions.append(session)
+    holder.workspace.addWorktree(to)
+
+    source.relocate(session, to: to)
+
+    XCTAssertNil(source.workspace.session(id: session.id))
+    XCTAssertTrue(holder.workspace.session(id: session.id) === session)
+    XCTAssertEqual(holder.workspace.worktree(id: session.worktreeID)?.url.path, to.path)
+    XCTAssertFalse(source.workspace.repositories.contains { $0.id == to.path })
+  }
+
+  /// Out of scratch: the scratch directory leaves the window with its last session, and goes from
+  /// disk when nothing is left in it.
+  func testMovingOutOfScratchRetiresItsDirectory() throws {
+    let (controller, controllerWindow) = try window()
+    defer { controllerWindow.close() }
+    let workspace = controller.workspace
+    let scratch = try workspace.makeScratch()
+    made.append(scratch.url)
+    let session = AgentSession(worktreeID: scratch.id)
+    workspace.sessions.append(session)
+    let project = try folder("project")
+    workspace.addWorktree(project)
+
+    controller.relocate(session, to: project)
+
+    XCTAssertFalse(workspace.repositories.contains { $0.isScratch })
+    XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.url.path))
+    XCTAssertEqual(workspace.worktree(id: session.worktreeID)?.url.path, project.path)
+  }
+
+  /// A scratch directory with files made in it stays on disk; only the window lets go of it.
+  func testFilesMadeInScratchStay() throws {
+    let (controller, controllerWindow) = try window()
+    defer { controllerWindow.close() }
+    let workspace = controller.workspace
+    let scratch = try workspace.makeScratch()
+    made.append(scratch.url)
+    try "idea\n".write(
+      to: scratch.url.appendingPathComponent("notes.md"), atomically: true, encoding: .utf8)
+    let session = AgentSession(worktreeID: scratch.id)
+    workspace.sessions.append(session)
+    let project = try folder("project")
+    workspace.addWorktree(project)
+
+    controller.relocate(session, to: project)
+
+    XCTAssertFalse(workspace.repositories.contains { $0.isScratch })
+    XCTAssertTrue(FileManager.default.fileExists(atPath: scratch.url.path))
+  }
+
+  /// The move is the engine's, and nothing but a send and Start brings one up: a session whose
+  /// engine is down says to start it, as Rename does; one another process has says so first.
+  func testWhatMayNotMove() throws {
+    let (controller, controllerWindow) = try window()
+    defer { controllerWindow.close() }
+    let workspace = controller.workspace
+    let session = AgentSession(worktreeID: workspace.addWorktree(try folder("from")).id)
+    workspace.sessions.append(session)
+
+    XCTAssertEqual(controller.moveRefusal(session), "Start the session to move it.")
+    session.markHeldElsewhere(by: getpid())
+    XCTAssertEqual(controller.moveRefusal(session), "Another process has this session open.")
+  }
+}

@@ -2243,6 +2243,26 @@ final class AgentSession {
     onStateChange?()
   }
 
+  /// Ask the engine to move this session to `path` (`ClaudeSession.setWorkingDirectory`): the move
+  /// is the engine's, since the transcript goes with it, so it needs the engine up — and does not
+  /// bring it up, which only a send and Start do. The completion runs on the main thread, nil when
+  /// no answer came — no engine, or one that did not take the request. Where the session stands in
+  /// the window is the caller's to move once the answer says it moved.
+  func moveFolder(
+    to path: String, trustedDirectory: String? = nil,
+    completion: @escaping (ClaudeSession.WorkingDirectoryChange?) -> Void
+  ) {
+    guard let runner else { return completion(nil) }
+    runner.setWorkingDirectory(path, trustedDirectory: trustedDirectory) { [weak self] change in
+      // Where the transcript is now, as an `EnterWorktree` result says it: what an exit's
+      // resume check and the next history read go by, whether or not a pane is attached.
+      if case .moved(let path, true, true) = change {
+        self?.lastKnownWorktree = URL(fileURLWithPath: path)
+      }
+      completion(change)
+    }
+  }
+
   /// Stamp the rail's sort key and let the window take the row out of the Archived fold — for a
   /// composer send, and for a message the engine replays from Remote Control or another session.
   private func noteInstruction() {

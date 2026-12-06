@@ -196,6 +196,16 @@ and the reasoning behind it; read the file before changing the area it covers.
   only what the context menu acts on; the batch is sessions only, and `approve`/`deny` are
   pointedly not in it, since making a decision cheaper by the dozen is the opposite of why they
   are guarded.
+- **Move To is a row's, one at a time, by menu or by drag.** The right-click offers it for a
+  single session of this window's, beside the other lifecycle items: each repository open in any
+  window, this window's first, its checkouts one level down when it has several, never scratch
+  and never the checkout the session is in. When the session cannot move now the item is greyed
+  and its tooltip says why, as Rename's does. **A session row is a drag handle** for the same
+  move: dropped on a repository's heading — or anywhere in its block, which retargets to the
+  heading — it goes to that repository's main checkout, in this window or another's; a row that
+  cannot move is not picked up. It never drops between rows, since the order is the rail's own,
+  and a linked checkout is the menu's to choose, the rail having no row for one. What the move is
+  and is not is in `docs/model.md`.
 - **A cleared conversation is a step back away, not a row.** A reset gives the row a new
   conversation and keeps the old one as a previous conversation (`docs/model.md`), and the row's
   right-click carries *Resume Previous Conversation* — the desktop app's "Resume previous

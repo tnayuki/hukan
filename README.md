@@ -161,6 +161,17 @@ still running, with its tabs. Archiving one keeps its directory; deleting it del
 and every file in it. A window closing hands its scratch sessions to another window, and with no
 window left they come back in the next one to open.
 
+A running session moves to another open repository with its conversation — *Move To* on its
+right-click, which names each repository open in any window and, one level down, its checkouts,
+or its row dragged onto a repository's heading, which means its main checkout. It is how an idea
+worked out in scratch goes into the project made for it: open the project, then move the session
+there. Claude Code makes the move itself, transcript and all, and tells the agent it moved; the
+row, its tags and its desk's file tabs follow, to the window that has the repository. A folder
+Claude Code has not been told to trust is asked about on a card first. Move To is greyed, with the
+reason, for a session that is stopped (start it first), working, waiting on you, archived, or open
+in another process. A scratch folder its last session left is removed when nothing is left in
+it, and kept when files were made there.
+
 **Change review.** Branch and diffstat against `HEAD` in the toolbar, the changed files in the
 panel's ± scope, the changed lines in the open file's gutter. A file git has never seen counts as
 added throughout — a brand-new file is what an agent writes most, and waiting for `git add` would

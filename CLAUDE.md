@@ -42,7 +42,8 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
   a list of repository paths, not a dimmed row on the rail, since a closed repository has nothing
   to say. The notes are what a row says that nothing else records — tags, archive, order — one
   file per repository, since a window closing or failing to restore must not take them.
-- **Where a session is, is read off `EnterWorktree`/`ExitWorktree`**, and the system prompt
+- **Where a session is, is read off `EnterWorktree`/`ExitWorktree`** — or off the engine's answer
+  to a move the person asks it for (`set_cwd`), never moved by hukan itself — and the system prompt
   carries one line per tool the window depends on the agent calling, plus one section on when work
   becomes a session of its own — and nothing about what hukan is.
 - **A session another session started is a side session**, still a session — a row you speak to,

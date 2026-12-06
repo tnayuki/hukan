@@ -856,6 +856,38 @@ final class Workspace {
     return true
   }
 
+  /// One session on its way to another window, with what is its: the terminals on its desk and
+  /// whether it is archived. Its worktree stays — the session is leaving it, for a checkout of a
+  /// repository the other window holds (`WorkspaceWindowController.moveFolder`).
+  struct DetachedSession {
+    let session: AgentSession
+    let terminals: [TerminalSession]
+    let archived: Bool
+  }
+
+  func detachSession(_ session: AgentSession) -> DetachedSession? {
+    guard sessions.contains(where: { $0 === session }) else { return nil }
+    let detached = DetachedSession(
+      session: session, terminals: terminals.filter { $0.deskID == session.id },
+      archived: archivedSessionIDs.contains(session.id))
+    sessions.removeAll { $0 === session }
+    terminals.removeAll { $0.deskID == session.id }
+    archivedSessionIDs.remove(session.id)
+    if selectedSessionID == session.id { selectedSessionID = nil }
+    syncTranscriptWatcher()
+    return detached
+  }
+
+  func adoptSession(_ detached: DetachedSession) {
+    let session = detached.session
+    guard !sessions.contains(where: { $0 === session }) else { return }
+    sessions.append(session)
+    terminals.append(contentsOf: detached.terminals)
+    if detached.archived { archivedSessionIDs.insert(session.id) }
+    session.onHeldChange = { [weak self] in self?.onSessionsChanged?() }
+    syncTranscriptWatcher()
+  }
+
   /// Close a repository: drop it and every worktree of it from the window, stopping any
   /// agent still attached. Nothing on disk is touched — the worktrees stay in git and the
   /// transcripts stay where Claude Code put them, so reopening brings it all back.

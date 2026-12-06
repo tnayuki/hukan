@@ -9,6 +9,8 @@ extension NSPasteboard.PasteboardType {
   /// the only thing this drag means is "put this repository here".
   static let hukanGroupRow = NSPasteboard.PasteboardType("dev.tnayuki.hukan.group-row")
   static let hukanRepositoryRow = NSPasteboard.PasteboardType("dev.tnayuki.hukan.repository-row")
+  /// A session row dragged onto a repository's heading: Move To by hand, carrying the session's id.
+  static let hukanSessionRow = NSPasteboard.PasteboardType("dev.tnayuki.hukan.session-row")
 }
 
 /// A row in the rail. Sessions are what the rail lists; the worktree a session currently
@@ -236,6 +238,13 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   /// id and the window is what moves everything keyed by it — a row nobody has opened since launch
   /// is not wired to it yet.
   var onResumePreviousConversation: ((AgentSession) -> Void)?
+  /// Why a session may not be moved now (`WorkspaceWindowController.moveRefusal`), said on its
+  /// greyed Move To item.
+  var moveRefusal: ((AgentSession) -> String?)?
+  /// Where Move To offers to take a session (`WorkspaceWindowController.moveDestinations`).
+  var moveDestinations: ((AgentSession) -> [WorkspaceWindowController.MoveDestination])?
+  /// Move a session to a checkout, chosen from Move To.
+  var onMoveSession: ((AgentSession, URL) -> Void)?
   /// Delete a session for good — the rail has already confirmed, so the window just does it.
   var onDeleteSession: ((AgentSession) -> Void)?
   /// Replace a session's tags with what was typed into the rail's editor.
@@ -424,8 +433,9 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     outlineView.doubleAction = #selector(sessionRowDoubleClicked)
     contextMenu.delegate = self
     outlineView.menu = contextMenu
-    // Reordering repositories, or moving them between windows. `.move` stays inside this app.
-    outlineView.registerForDraggedTypes([.hukanRepositoryRow, .hukanGroupRow])
+    // Reordering repositories, or moving them between windows; a session onto a repository's
+    // heading, which moves it there. `.move` stays inside this app.
+    outlineView.registerForDraggedTypes([.hukanRepositoryRow, .hukanGroupRow, .hukanSessionRow])
     outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
     outlineView.setDraggingSourceOperationMask([], forLocal: false)
     // An insertion line rather than a gap: a repository is one outline item now, so a gap opened
@@ -1300,18 +1310,26 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
 
   // MARK: - Reordering repositories
 
-  /// Only the repository heading is a handle, because it is the only row that *is* what moves:
-  /// grab it and everything under it comes along, because it *is* one outline item now. A worktree
-  /// heading is inside it, so dragging one would move something above it — the same "you cannot
-  /// tell what you grabbed" that keeps session rows out, and the reason neither is offered even
-  /// though the context menu is offered on every row (a menu names what it acts on; a drag
-  /// cannot).
+  /// The repository heading is a handle because it is a row that *is* what moves: grab it and
+  /// everything under it comes along, because it *is* one outline item now. A session row is the
+  /// other, for the same reason — the session is what it moves, and only onto a repository's
+  /// heading (`sessionDrop`), never to a place in the order, which is the rail's own.
   ///
   /// Never while searching: the results list is not in repository order, so there is no order
   /// there to rearrange.
   func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any)
     -> NSPasteboardWriting?
   {
+    // A session row is a handle too, now that the rail is flat: it is exactly what moves, and
+    // where it can go is a repository's heading (Move To by hand). Only one this window holds and
+    // that can move now; a row that cannot is not picked up at all, as a heading in a search is not.
+    if !isSearching, let node = item as? RailNode, let session = node.session, !node.isHit,
+      !isElsewhere(session), moveRefusal?(session) == nil
+    {
+      let entry = NSPasteboardItem()
+      entry.setString(session.id.uuidString, forType: .hukanSessionRow)
+      return entry
+    }
     // Not the Scratch heading: it stands first in every window, in no group, and moves nowhere.
     guard !isSearching, let node = item as? RailNode,
       let repositoryID = node.groupID ?? (node.isRepositoryHeading ? node.repositoryID : nil),
@@ -1327,6 +1345,11 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
     proposedChildIndex index: Int
   ) -> NSDragOperation {
+    if let move = sessionDrop(info, item: item) {
+      outlineView.setDropItem(move.heading, dropChildIndex: NSOutlineViewDropOnItemIndex)
+      return .move
+    }
+    if info.draggingPasteboard.string(forType: .hukanSessionRow) != nil { return [] }
     guard !isSearching, let workspace,
       let source = (info.draggingSource as? NSView)?.window?.windowController
         as? WorkspaceWindowController,
@@ -1358,6 +1381,10 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   func outlineView(
     _ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int
   ) -> Bool {
+    if let move = sessionDrop(info, item: item) {
+      move.source.moveFolder(move.session, to: move.url)
+      return true
+    }
     guard !isSearching, let workspace else { return false }
     guard
       let source = (info.draggingSource as? NSView)?.window?.windowController
@@ -1401,6 +1428,40 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     guard changed else { return false }
     onReorderRepositories?()
     return true
+  }
+
+  /// A dragged session row over this rail, read as a move: the repository heading it is over —
+  /// the row itself, or the heading of the block it is in, so the whole block is the target — and
+  /// that repository's main checkout, when it is one Move To offers the session (the window
+  /// holding the session decides, `WorkspaceWindowController.moveDestinations`). nil for anything
+  /// else, which lands nowhere.
+  private func sessionDrop(_ info: NSDraggingInfo, item: Any?) -> (
+    source: WorkspaceWindowController, session: AgentSession, url: URL, heading: RailNode
+  )? {
+    guard !isSearching, let workspace,
+      let raw = info.draggingPasteboard.string(forType: .hukanSessionRow),
+      let id = UUID(uuidString: raw),
+      let source = (info.draggingSource as? NSView)?.window?.windowController
+        as? WorkspaceWindowController,
+      let session = source.workspace.session(id: id),
+      source.moveRefusal(session) == nil
+    else { return nil }
+    var node = item as? RailNode
+    while let current = node, !current.isRepositoryHeading {
+      node = outlineView.parent(forItem: current) as? RailNode
+    }
+    guard let heading = node, let repositoryID = heading.repositoryID,
+      repositoryID != Scratch.railID,
+      let repository = workspace.repositories.first(where: { $0.id == repositoryID }),
+      let main = repository.worktrees.first(where: \.isMain) ?? repository.worktrees.first
+    else { return nil }
+    let url = main.url.standardizedFileURL
+    guard
+      let destination = source.moveDestinations(for: session).first(where: { destination in
+        destination.checkouts.contains { $0.url.standardizedFileURL == url }
+      }), destination.refusal == nil
+    else { return nil }
+    return (source, session, main.url, heading)
   }
 
   private func draggedRepositoryID(from info: NSDraggingInfo) -> String? {
@@ -2200,6 +2261,46 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
           }
         }
       }
+      // To a checkout of another open repository, conversation and all — the desktop app's move,
+      // which the engine does. One session's, greyed with the reason when it cannot move now, as
+      // Rename is; a repository with several checkouts names them one level down.
+      if clicked.count == 1, let session = clicked.first {
+        let move = NSMenuItem(title: "Move To", action: nil, keyEquivalent: "")
+        let destinations = moveDestinations?(session) ?? []
+        if let refusal = moveRefusal?(session) {
+          move.toolTip = refusal
+        } else if destinations.isEmpty {
+          move.toolTip = "No other repository is open."
+        } else {
+          let submenu = NSMenu()
+          for destination in destinations {
+            func item(_ title: String, _ url: URL) -> NSMenuItem {
+              let item = NSMenuItem(
+                title: title, action: #selector(moveClickedSession(_:)), keyEquivalent: "")
+              item.target = self
+              item.representedObject = [session, url] as [Any]
+              if let refusal = destination.refusal {
+                item.action = nil
+                item.toolTip = refusal
+              }
+              return item
+            }
+            if destination.checkouts.count == 1, let only = destination.checkouts.first {
+              submenu.addItem(item(destination.title, only.url))
+            } else {
+              let parent = NSMenuItem(title: destination.title, action: nil, keyEquivalent: "")
+              let checkouts = NSMenu()
+              for checkout in destination.checkouts {
+                checkouts.addItem(item(checkout.title, checkout.url))
+              }
+              parent.submenu = checkouts
+              submenu.addItem(parent)
+            }
+          }
+          move.submenu = submenu
+        }
+        menu.addItem(move)
+      }
       menu.addItem(.separator())
     }
     // The ways to name a session: the tags it is labelled with, the file to read it out of, the
@@ -2514,6 +2615,13 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     guard let session = (sender.representedObject as? [AgentSession])?.first else { return }
     onResumePreviousConversation?(session)
     reload()
+  }
+
+  @objc private func moveClickedSession(_ sender: NSMenuItem) {
+    guard let pair = sender.representedObject as? [Any], pair.count == 2,
+      let session = pair[0] as? AgentSession, let url = pair[1] as? URL
+    else { return }
+    onMoveSession?(session, url)
   }
 
   @objc private func detachClickedSession(_ sender: NSMenuItem) {

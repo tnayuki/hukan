@@ -770,6 +770,11 @@ final class RunningColumnViewController: NSViewController {
     if let attached, worktreeIDs.contains(attached.worktreeID) { attach(nil) }
   }
 
+  /// Let go of `session` when it is the one on screen — it is leaving for another window.
+  func detach(_ session: AgentSession) {
+    if attached === session { attach(nil) }
+  }
+
   private func attach(_ session: AgentSession?) {
     guard attached !== session else { return }
     // A question already up on the session arriving is marked as claimed without being focused:

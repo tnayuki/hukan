@@ -2382,6 +2382,13 @@ final class WorktreeDeskViewController: NSViewController {
     (fileTabsByDesk[deskID] ?? []).contains { $0.content.hasUnsavedEdit }
   }
 
+  /// Whether any desk's tab holds an unsaved edit to a file of one of `worktreeIDs`.
+  func hasUnsavedEdit(inWorktrees worktreeIDs: Set<UUID>) -> Bool {
+    fileTabsByDesk.values.joined().contains {
+      worktreeIDs.contains($0.worktreeID) && $0.content.hasUnsavedEdit
+    }
+  }
+
   private func confirmClosingFileTabs(where closing: (UUID, UUID) -> Bool) -> Bool {
     let previous = surface
     for (deskID, tabs) in fileTabsByDesk {

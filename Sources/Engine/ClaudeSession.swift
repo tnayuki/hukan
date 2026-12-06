@@ -685,6 +685,58 @@ final class ClaudeSession {
     write(["type": "control_request", "request_id": requestID, "request": request])
   }
 
+  /// What a `set_cwd` came back with.
+  enum WorkingDirectoryChange: Equatable {
+    /// The session runs in `path` now, its realpath; `changed` is false when it already did.
+    /// `transcriptRelocated` is false only when the transcript could not follow and the move was
+    /// kept anyway, so a lookup by the new directory misses it.
+    case moved(path: String, changed: Bool, transcriptRelocated: Bool)
+    /// Nothing changed: Claude Code has not been told to trust `directory`. Asked again with
+    /// `trustedDirectory` set to exactly this string once the person has agreed.
+    case needsTrust(directory: String)
+    /// Nothing changed, for `reason` (`not_found`, `busy`, …), said in `message`.
+    case rejected(reason: String, message: String)
+  }
+
+  /// Move the session to another working directory: the desktop app's "move to folder", which
+  /// the engine does itself as the headless twin of `/cd` — the same validation and `Cd(...)`
+  /// rules, the transcript carried into the new directory's project slot, plugins and MCP servers
+  /// re-homed, and, after a turn, a notice to the model that it moved. Read off the 2.1.330
+  /// binary (`handleSetCwdControlRequest`); the request is `path`, plus `trust_accepted` with
+  /// `trusted_directory` echoing a `needs_trust` answer once the person agreed to trust it.
+  /// nil is no answer: an engine that errored, an older one without the request, or one gone.
+  func setWorkingDirectory(
+    _ path: String, trustedDirectory: String? = nil,
+    completion: @escaping (WorkingDirectoryChange?) -> Void
+  ) {
+    var parameters: [String: Any] = ["path": path]
+    if let trustedDirectory {
+      parameters["trust_accepted"] = true
+      parameters["trusted_directory"] = trustedDirectory
+    }
+    ask("set_cwd", parameters) { reply in
+      completion(reply.flatMap(Self.workingDirectoryChange))
+    }
+  }
+
+  static func workingDirectoryChange(_ reply: [String: Any]) -> WorkingDirectoryChange? {
+    switch reply["status"] as? String {
+    case "ok":
+      guard let path = reply["cwd"] as? String else { return nil }
+      return .moved(
+        path: path, changed: reply["changed"] as? Bool ?? true,
+        transcriptRelocated: reply["transcript_relocated"] as? Bool ?? true)
+    case "needs_trust":
+      guard let directory = reply["directory"] as? String else { return nil }
+      return .needsTrust(directory: directory)
+    case "rejected":
+      return .rejected(
+        reason: reply["reason"] as? String ?? "", message: reply["message"] as? String ?? "")
+    default:
+      return nil
+    }
+  }
+
   /// Account plan usage, as the engine reads it off the API's rate-limit headers — the same
   /// figures `/usage` prints, but as numbers rather than as a sentence to parse.
   func requestUsage(completion: @escaping ([String: Any]?) -> Void) {

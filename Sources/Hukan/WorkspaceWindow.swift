@@ -369,6 +369,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
     rail.onStartSession = { [weak self] session in self?.startSessionFromRail(session) }
     rail.onDetachSession = { [weak self] session in self?.detach(session) }
+    rail.moveRefusal = { [weak self] session in self?.moveRefusal(session) }
+    rail.moveDestinations = { [weak self] session in self?.moveDestinations(for: session) ?? [] }
+    rail.onMoveSession = { [weak self] session, url in self?.moveFolder(session, to: url) }
     rail.onResumePreviousConversation = { [weak self] session in
       self?.resumePreviousConversation(of: session)
     }
@@ -3044,6 +3047,214 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     reload()
   }
 
+  // MARK: Move To
+
+  /// Why `session` may not be moved now, or nil — said on its greyed Move To item, as Rename says
+  /// why it is greyed, and the reason a drag of its row lands nowhere. The move is the engine's
+  /// (`set_cwd`), and nothing but a send and Start brings an engine up, so a session whose engine
+  /// is down is started by the person first. The rest are the desktop app's refusals: not under a
+  /// turn or a decision, not archived, not a session another process has.
+  func moveRefusal(_ session: AgentSession) -> String? {
+    if session.heldByPID != nil { return "Another process has this session open." }
+    if !session.isRunning { return "Start the session to move it." }
+    if session.isWorking || session.isTurnActive {
+      return "The session is working; move it once its turn ends."
+    }
+    if session.pendingApproval != nil || session.pendingQuestion != nil
+      || session.pendingGrant != nil
+    {
+      return "The session is waiting on you; answer it, then move it."
+    }
+    if workspace.archivedSessionIDs.contains(session.id) {
+      return "Unarchive the session to move it."
+    }
+    return nil
+  }
+
+  /// A repository a session can be moved into: its checkouts, less the one the session is in, and
+  /// why none of them may be chosen, if that is so.
+  struct MoveDestination {
+    let title: String
+    let checkouts: [(title: String, url: URL)]
+    let refusal: String?
+  }
+
+  /// Where Move To offers to take `session`: every repository open in any window — this window's
+  /// first — and never scratch, which a session starts in and does not move into. Only what is
+  /// open: opening a repository is Open's act, not a side effect of a move. A repository another
+  /// window holds takes the session over with its desk, so it is refused while the desk holds an
+  /// unsaved edit, which is this window's buffer.
+  func moveDestinations(for session: AgentSession) -> [MoveDestination] {
+    let here = workspace.worktree(id: session.worktreeID)?.url.standardizedFileURL
+    let windows = [self] + Self.all.filter { $0 !== self }
+    // What keeps it in this window. A family reports and wakes within the window it is in
+    // (`parent(of:)`, `descendants(of:)`), so a session nested under another, or with sessions
+    // nested under it, would stop hearing from them in another — detached first, it may go.
+    let elsewhere: String? =
+      files.desk.hasUnsavedEdit(inDesk: session.id)
+      ? "Save or discard the unsaved edit on its desk to move it to another window."
+      : parent(of: session) != nil || !descendants(of: session).isEmpty
+        ? "A session nested under another, or with sessions under it, stays in this window."
+        : nil
+    return windows.flatMap { window in
+      window.workspace.repositories.filter { !$0.isScratch }.compactMap { repository in
+        let checkouts = repository.worktrees
+          .filter { $0.url.standardizedFileURL != here }
+          .map { (title: $0.displayName, url: $0.url) }
+        guard !checkouts.isEmpty else { return nil }
+        return MoveDestination(
+          title: repository.name, checkouts: checkouts,
+          refusal: window !== self ? elsewhere : nil)
+      }
+    }
+  }
+
+  /// Whether `session` may go to `target` now — what the menu offered, asked again where time has
+  /// passed since: the trust card may have stood while the repository closed or the desk changed.
+  private func mayMove(_ session: AgentSession, to target: URL) -> Bool {
+    guard moveRefusal(session) == nil else { return false }
+    let url = target.standardizedFileURL
+    return moveDestinations(for: session).contains { destination in
+      destination.refusal == nil
+        && destination.checkouts.contains { $0.url.standardizedFileURL == url }
+    }
+  }
+
+  /// Move `session` to `target`, a checkout open in some window: the engine moves
+  /// (`AgentSession.moveFolder`), and once it says it did, the row, the desk and the notes follow
+  /// (`relocate`). A folder Claude Code has not been told to trust is asked about on a card above
+  /// the composer, as a decision put to the person, and the move asked again with the answer.
+  func moveFolder(_ session: AgentSession, to target: URL, trustedDirectory: String? = nil) {
+    guard mayMove(session, to: target) else { return NSSound.beep() }
+    session.moveFolder(to: target.path, trustedDirectory: trustedDirectory) {
+      [weak self, weak session] change in
+      guard let self, let session else { return }
+      switch change {
+      case nil:
+        session.note(
+          "The session could not be moved to \(target.path): Claude Code did not take the "
+            + "request. It may need updating.")
+      case .rejected(_, let message):
+        session.note("The session was not moved: \(message)")
+      case .needsTrust(let directory):
+        self.askToTrust(directory, for: session, target: target)
+      case .moved(_, let changed, let relocated):
+        guard changed else { return }
+        self.relocate(session, to: target)
+        if !relocated {
+          session.note(
+            "Claude Code moved the session but could not move its transcript, which stays in "
+              + "the old folder; a later resume may not find it.")
+        }
+      }
+    }
+  }
+
+  private func askToTrust(_ directory: String, for session: AgentSession, target: URL) {
+    let consent = SessionConsent(
+      act: "work in \u{201C}\(directory)\u{201D}",
+      detail:
+        "Claude Code has not been told to trust this folder. Trusting it lets sessions there use "
+        + "its own settings, hooks and MCP servers, as the trust prompt in a terminal does. The "
+        + "session then moves there.",
+      confirm: "Trust and Move")
+    session.requestGrant(
+      tabID: UUID(), title: consent.act, url: "", level: .drive, consent: consent
+    ) { [weak self, weak session] level in
+      guard let self, let session else { return }
+      // The card's answer resumes a turn (`resolveGrant`), which this one, raised between
+      // turns, never held: the row goes back to idle rather than reading as working.
+      if !session.isTurnActive {
+        session.state = .idle
+        session.onStateChange?()
+      }
+      guard level != nil else {
+        return session.note("The session was not moved: the folder was not trusted.")
+      }
+      guard self.mayMove(session, to: target) else {
+        return session.note(
+          "The session was not moved: \(target.path) can no longer take it — its repository "
+            + "closed, or the session changed while the card stood.")
+      }
+      self.moveFolder(session, to: target, trustedDirectory: directory)
+    }
+  }
+
+  /// The engine has moved `session` to `url`: the row follows it there. Into a checkout of a
+  /// repository this window holds, the way an `EnterWorktree` is followed; into one another window
+  /// holds, to that window, which takes the session over (`adoptMovedSession`).
+  /// Its desk's file tabs follow as they do between worktrees (`WorktreeDeskViewController
+  /// .sessionMoved`), its note moves to the new repository's file, and a scratch directory it was
+  /// the last session in leaves the window, removed when nothing is left in it.
+  func relocate(_ session: AgentSession, to url: URL) {
+    let previous = session.worktreeID
+    let from = workspace.worktree(id: previous)?.repository
+    session.note("Moved to \(url.path).")
+    if let holder = Self.holdingRepository(url), holder !== self {
+      holder.adoptMovedSession(session, from: self, to: url)
+    } else {
+      place(session, at: url)
+      reload()
+    }
+    if let from, from.id != workspace.worktree(id: session.worktreeID)?.repositoryID {
+      workspace.notes.remove(session.id, inRepository: from.id)
+      retireScratch(from)
+    }
+    workspace.saveNotes()
+    window?.invalidateRestorableState()
+  }
+
+  /// Stand `session` at `url`, a checkout of a repository this window holds.
+  private func place(_ session: AgentSession, at url: URL) {
+    let previous = session.worktreeID
+    let worktree = workspace.addWorktree(url)
+    session.worktreeID = worktree.id
+    session.goneWorktree = nil
+    files.desk.sessionMoved(session, from: previous)
+    workspace.selectedWorktreeID = worktree.id
+    workspace.selectedSessionID = session.id
+  }
+
+  /// A session another window moved to a folder of a repository this one holds: it comes here
+  /// with its desk and terminals, and lands at `url`.
+  fileprivate func adoptMovedSession(
+    _ session: AgentSession, from source: WorkspaceWindowController, to url: URL
+  ) {
+    source.running.detach(session)
+    let tabs = source.files.desk.detachTabs(in: [session.id])
+    guard let detached = source.workspace.detachSession(session) else { return }
+    workspace.adoptSession(detached)
+    files.desk.adoptTabs(tabs)
+    attach(session)
+    for terminal in detached.terminals { wireTerminal(terminal) }
+    place(session, at: url)
+    workspace.saveNotes()
+    source.reload()
+    reload()
+    window?.invalidateRestorableState()
+    window?.makeKeyAndOrderFront(nil)
+  }
+
+  /// A scratch directory whose last session moved out leaves the window, as one whose last session
+  /// was deleted does, and goes from disk when nothing is left in it: the transcript went with the
+  /// session, and files made there stay until someone removes them.
+  private func retireScratch(_ repository: Repository) {
+    guard repository.isScratch, workspace.repositories.contains(where: { $0 === repository })
+    else { return }
+    let worktreeIDs = Set(repository.worktrees.map(\.id))
+    guard !workspace.sessions.contains(where: { worktreeIDs.contains($0.worktreeID) }) else {
+      return
+    }
+    // A tab holding an unsaved edit stayed on the scratch buffer it was typed into; taking the
+    // directory out of the window now would drop it unasked. It goes at the next launch's pass
+    // (`adoptUnheldScratch`), once that edit is saved or thrown away.
+    guard !files.desk.hasUnsavedEdit(inWorktrees: worktreeIDs) else { return }
+    let urls = repository.worktrees.map(\.url)
+    workspace.dropRepository(repository)
+    for url in urls where Scratch.isEmpty(url) { Scratch.remove(url) }
+    reload()
+  }
+
   /// The unsaved edits a closing repository would take with it: on the desks of its sessions, and
   /// on any other desk's tab showing one of its worktrees' files. False on a Cancel.
   private func confirmClosingEdits(inRepository repositoryID: String) -> Bool {
@@ -4174,6 +4385,11 @@ extension WorkspaceWindowController {
           }
       }
       for repository in empty {
+        // Not while a tab holds an unsaved edit to one of its files — left there when its last
+        // session moved out — since taking the directory out would drop the edit unasked.
+        if controller.files.desk.hasUnsavedEdit(inWorktrees: Set(repository.worktrees.map(\.id))) {
+          continue
+        }
         // Removed only when there is nothing in it; files made before a first message stay on
         // disk, out of the window — the rule for a directory nobody holds, below.
         if repository.worktrees.allSatisfy({ Scratch.isEmpty($0.url) }) {

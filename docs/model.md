@@ -98,7 +98,26 @@ and the reasoning behind it; read the file before changing the area it covers.
   engine stopped (see the repository bullet). That is why the exit had to be followed at all — an
   `ExitWorktree` with `remove` is git ceasing to list a worktree while the session in it lives on,
   and until the session had gone home first, the reconcile stopped the one process that had just
-  finished its task. Nothing steers the model toward those tools by
+  finished its task. **The person moves a session the same way, through the engine**: *Move To*
+  is the desktop app's move, which it does by asking the engine — `set_cwd`, the headless twin of
+  `/cd` — and hukan asks the same. The engine changes directory, carries the transcript into the
+  new folder's project slot, re-homes plugins and MCP servers, and after a turn tells the model it
+  moved; hukan moves nothing on disk and writes no transcript, and follows the answer as it
+  follows `EnterWorktree`: the row goes to the checkout, the desk's file tabs as they do between
+  worktrees, the note to the new repository's file. **Only into a checkout already open**, in any
+  window: opening a repository is Open's act, and a move that also opened one would be two acts
+  in one; work begun in scratch goes into a project by opening the project and then moving the
+  session. A repository another window holds takes the session over, one window per repository,
+  and a desk with an unsaved edit does not go, since the buffer is this window's; nor does a
+  session nested under another or with sessions under it, since a family reports and wakes within
+  the window it is in — detached, it goes. Whatever was checked when the move was chosen is
+  checked again when it is sent, since a trust card may have stood in between. **It needs the
+  engine up and does not bring it up**: nothing but a send and Start starts an engine — Rename is
+  greyed the same way — so a stopped session is started first, by the person. A folder the engine
+  has not been told to trust is answered `needs_trust` with nothing changed, and the question goes
+  on a card above the composer — a decision put to the person, never modal — before the move is
+  asked again with the answer. Refused where the app refuses: under a turn or a decision,
+  archived, or held by another process. Nothing steers the model toward those tools by
   itself: a `git worktree add` in Bash reaches the rail, since git lists it, but the engine's
   directory never moves and the desk goes on measuring the checkout the session left. So hukan
   appends one line to the system prompt saying to use them. One line, a fact about the tools and
