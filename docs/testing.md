@@ -55,9 +55,19 @@ Anything *assertable* belongs in `HukanAppTests` as a real test instead.
 ## Snapshot tests pin the look
 
 `xcodebuild test` renders every `RenderCase` through the app's own drawing path and
-pixel-compares against the reference PNGs in `Tests/HukanAppTests/Snapshots/`. When a change
-is intended, re-record with `TEST_RUNNER_HUKAN_RECORD=1 xcodebuild test …`, then eyeball the
-new PNGs before committing. The approval, question and task cards — real AppKit views, which the
+pixel-compares against the reference PNGs in `Tests/HukanAppTests/Snapshots/`.
+
+**The references CI compares are CI's drawing, recorded on CI.** Text is set by the OS, and the
+desk's macOS runs ahead of the runner image's — 27.2.1 against 27.0.1 in 2026-12, the image not
+having moved since October, and macOS 26's image took three months to leave 26.0.1 — so a
+reference recorded on the desk is a reference the gate fails. Recording on the desk and moving the
+runner to match was the first rule, and it holds only while an image as new as the desk exists.
+When a change is intended, run the Release workflow by hand on the branch carrying it with
+`record` set (`gh workflow run release.yml --ref <branch> -f record=true`), download its
+`snapshots` artifact, eyeball the PNGs and commit them. On the desk those suites then fail
+whenever its macOS is ahead; read a failure there against the preview, not as a regression. The
+suites CI skips (below) are still recorded on the desk with `TEST_RUNNER_HUKAN_RECORD=1
+xcodebuild test …`, since CI does not run them. The approval, question and task cards — real AppKit views, which the
 transcript's harness cannot reach — are pinned the same way by `CardSnapshotTests`, and the
 editor pane — highlighted source, gutter, every change-bar state — by `EditorSnapshotTests`
 (`editor.png`; eyeball it with `TEST_RUNNER_HUKAN_PREVIEW=editor`, which writes

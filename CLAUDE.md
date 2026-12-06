@@ -166,8 +166,10 @@ xcrun xcresulttool get test-results summary --path "$R" | jq -r \
     '"\(.result): \(.passedTests) passed, \(.failedTests) failed", (.testFailures[] | "  \(.testIdentifierString)\n    \(.failureText)")'
 ```
 
-Snapshot tests pin the look; re-record with `TEST_RUNNER_HUKAN_RECORD=1` (which exits 65 on
-purpose) and eyeball the PNGs before committing. Iterate on a look offscreen with
+Snapshot tests pin the look, and CI's drawing is the reference: re-record the suites CI compares
+by running the Release workflow with `record` and committing its artifact, the rest with
+`TEST_RUNNER_HUKAN_RECORD=1` (which exits 65 on purpose), and eyeball the PNGs before
+committing. Iterate on a look offscreen with
 `TEST_RUNNER_HUKAN_PREVIEW=<case>`, never through the running app. Verify the GUI through the
 AppleScript dictionary, never with coordinates — extend it when something cannot be read back.
 All three are in `docs/testing.md`.

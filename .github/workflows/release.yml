@@ -9,6 +9,16 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      record:
+        # The snapshot references CI compares are the runner's drawing, not the desk's: the
+        # desk's macOS moves ahead of the image's (27.2 against 27.0 for months), text is set by
+        # the OS, and a reference drawn ahead of the gate fails it. So they are recorded here —
+        # run this on the branch carrying the change, download the `snapshots` artifact, eyeball
+        # it and commit it. The suites skipped below are the screen's and are still the desk's.
+        description: Re-record the snapshot references CI compares, and upload them
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -19,10 +29,9 @@ jobs:
     # the appearance and behaviour the SDK it was linked against knows, so a build against an
     # older SDK wears the old toolbar, sidebar and controls on a newer desk. README's "macOS 15"
     # is the deployment target — the floor the app runs on — not the SDK it is built with;
-    # pinning the runner to that was the mistake. The OS matters as well as the SDK, because the
-    # snapshot references are recorded on the desk and compared here: text is set by the OS, so
-    # a runner one macOS behind failed every reference the desk drew. `xcode-27` is macOS 27
-    # with Xcode 27, still a preview image, and is the one that matches.
+    # pinning the runner to that was the mistake. `xcode-27` is macOS 27 with Xcode 27. The OS
+    # also sets text, which is why the snapshot references CI compares are recorded here (the
+    # `record` input) rather than on the desk, whose macOS runs ahead of the image's.
     runs-on: xcode-27
     steps:
       - name: Checkout
@@ -84,6 +93,7 @@ jobs:
         run: sh GuestAgent/test.sh
 
       - name: Test
+        if: ${{ !inputs.record }}
         # Most of the pixel-pinned tests run here now: they render through `SnapshotSurface`,
         # which pins the backing scale, the colour space and the completion panel's material, so
         # a reference no longer describes the display that recorded it. What is still skipped is
@@ -119,7 +129,51 @@ jobs:
           fi
           exit $status
 
+      - name: Record snapshots
+        if: ${{ inputs.record }}
+        # The same run as Test, skipping the same suites, with every reference it compares
+        # written instead of compared. A recording run fails on purpose — each suite reports that
+        # it recorded — so its exit status says nothing. What does is the result: it must exist
+        # (a build that failed leaves none, and the upload would then carry the checked-in PNGs
+        # as if fresh), and every failure in it must be a recording, since a suite that crashed
+        # or failed otherwise leaves its references stale among the fresh ones.
+        run: |
+          set +e
+          TEST_RUNNER_HUKAN_RECORD=1 xcodebuild test -project hukan.xcodeproj -scheme Hukan \
+            -derivedDataPath .build/DerivedData -skipPackagePluginValidation \
+            -skip-testing:HukanAppTests/CommitSnapshotTests \
+            -skip-testing:HukanAppTests/HistorySnapshotTests \
+            -skip-testing:HukanAppTests/BrowserSnapshotTests \
+            -skip-testing:HukanAppTests/CardSnapshotTests/testExitPlanApprovalCard \
+            -skip-testing:HukanAppTests/CardSnapshotTests/testGrantCard \
+            > xcodebuild-record.log 2>&1
+          R=$(ls -td .build/DerivedData/Logs/Test/*.xcresult 2>/dev/null | head -1)
+          if [ -z "$R" ]; then
+            grep -E "error:|Testing failed" xcodebuild-record.log | sort -u | head -40
+            tail -20 xcodebuild-record.log
+            exit 1
+          fi
+          summary=$(xcrun xcresulttool get test-results summary --path "$R")
+          echo "$summary" | jq -r '"\(.result): \(.passedTests) passed, \(.failedTests) failed"'
+          others=$(echo "$summary" | jq -r \
+            '.testFailures[]? | select(.failureText | test("run again without HUKAN_RECORD") | not)
+              | "  \(.testIdentifierString)\n    \(.failureText)"')
+          if [ -n "$others" ]; then
+            echo "Failures that are not recordings:"
+            echo "$others"
+            exit 1
+          fi
+          git status --short Tests/HukanAppTests/Snapshots
+
+      - name: Upload the recorded snapshots
+        if: ${{ inputs.record }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshots
+          path: Tests/HukanAppTests/Snapshots/*.png
+
       - name: Build .app
+        if: ${{ !inputs.record }}
         # hukan.xcodeproj is the only build system; signing is ad-hoc (`-`). Gatekeeper
         # quarantine is stripped by the cask's postflight steps on the user's machine.
         # -skipPackagePluginValidation pre-trusts SwiftTerm's build-tool plugin (see the Build
@@ -130,13 +184,15 @@ jobs:
             -derivedDataPath .build/DerivedData -skipPackagePluginValidation
 
       - name: Zip the bundle
+        if: ${{ !inputs.record }}
         run: |
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent \
             ".build/DerivedData/Build/Products/Release/Hukan.app" \
             "Hukan.zip"
 
       - name: Publish the tag's Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        # A recording run builds no archive, and a manual run can be aimed at a tag.
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && !inputs.record }}
         uses: softprops/action-gh-release@v3
         with:
           files: Hukan.zip
@@ -148,7 +204,7 @@ jobs:
         # public half is registered read-write on the tap and nowhere else — narrower than a PAT,
         # which would carry an account's whole reach into this runner. A re-run of an already
         # released tag finds the cask saying what it would write and pushes nothing.
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && !inputs.record }}
         env:
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: |
