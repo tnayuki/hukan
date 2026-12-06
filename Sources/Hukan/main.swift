@@ -64,6 +64,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // columns were left.
     WorkspaceWindowController.hasFinishedLaunching = true
     for controller in WorkspaceWindowController.all { controller.arrangeColumnsIfNeeded() }
+    // Every window is back, so a scratch directory none of them holds is one whose window did not
+    // come back — or a session made and never sent, which leaves.
+    WorkspaceWindowController.adoptUnheldScratch()
 
     // Ask once, so an agent that blocks on you while the app sits in the background can pull
     // you back. No-op unless we are running from a real .app bundle.
@@ -267,6 +270,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     fileMenu.addItem(
       withTitle: "New Session", action: #selector(WorkspaceWindowController.newSession(_:)),
       keyEquivalent: "n")
+    // The session with no folder is New Session's sibling, so it takes ⌘N's key one modifier
+    // over: ⌥ rather than ⇧, which New Window already has.
+    let scratch = fileMenu.addItem(
+      withTitle: "New Scratch Session",
+      action: #selector(WorkspaceWindowController.newScratchSession(_:)), keyEquivalent: "n")
+    scratch.keyEquivalentModifierMask = [.command, .option]
     fileMenu.addItem(
       withTitle: "New Window", action: #selector(AppDelegate.newWindow(_:)), keyEquivalent: "N")
     fileMenu.addItem(

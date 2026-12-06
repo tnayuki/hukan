@@ -110,9 +110,18 @@ final class Repository {
   /// there is nothing a second read would find that the window does not already have.
   var isReadingPromptHistory = false
 
-  init(id: String) { self.id = id }
+  init(id: String) {
+    self.id = id
+    isScratch = Scratch.contains(id)
+  }
 
-  var name: String { (id as NSString).lastPathComponent }
+  /// A directory hukan made for a session started with no folder (`Scratch`). Fixed at birth:
+  /// the identity is a path, and whether a path is one of those does not change.
+  let isScratch: Bool
+
+  /// A scratch directory's own name is a date and six hex digits, which says nothing a heading
+  /// or a window title should; what it is, is scratch.
+  var name: String { isScratch ? "Scratch" : (id as NSString).lastPathComponent }
 }
 
 final class Worktree {

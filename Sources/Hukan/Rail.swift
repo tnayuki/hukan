@@ -253,6 +253,13 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   /// arrowing past it. Selection has already moved via `onSelectSession`; the window uses this only
   /// to dive focus into the composer. Surveying the rail with the arrows does not fire it.
   var onActivateSession: (() -> Void)?
+  /// The other windows' scratch sessions the Scratch heading lists beside this window's own, with
+  /// whether each is archived (see `WorkspaceWindowController.scratchElsewhere`). Selecting one
+  /// goes through `onSelectSession`, which takes it over before showing it.
+  var scratchElsewhere: (() -> [(entry: Workspace.RailEntry, archived: Bool)])?
+  /// Whether the last reload drew the Scratch heading — what tells another window that this rail
+  /// still lists scratch sessions it may be about to lose.
+  private(set) var showsScratch = false
 
   private let outlineView = RailOutlineView()
   private let searchField = GestureSearchField()
@@ -948,7 +955,10 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         return RailNode(
           title: group.name.uppercased(), state: state, children: children, groupID: id)
       }
+      // First: it is the same in every window, so it heads what is this window's own.
+      if let scratch = scratchNode(node(for:)) { nodes.insert(scratch, at: 0) }
     }
+    showsScratch = nodes.contains { $0.repositoryID == Scratch.railID }
     // The "nothing matched" note, shown only when a query is live and cleared everything, and
     // "Searching transcripts…" in its place while a scan is out. A scan the note has not fired
     // for yet says nothing at all: the rail emptied when the key landed, and calling that
@@ -1141,6 +1151,57 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     return rows
   }
 
+  /// The Scratch heading, first on the rail: every scratch session of every window, less what the
+  /// other windows are showing (`scratchElsewhere`), arranged as a repository's are — the rail's
+  /// order, side sessions under their starter, an Archived fold at the foot. Nothing when there is
+  /// none: File ▸ New Scratch Session is where the first one comes from.
+  private func scratchNode(_ makeSessionRow: (Workspace.RailEntry) -> RailNode) -> RailNode? {
+    guard let workspace else { return nil }
+    let own = workspace.scratchEntries
+    let elsewhere = scratchElsewhere?() ?? []
+    let plain = workspace.railOrdered(
+      own.filter { !workspace.isArchived($0.session) }
+        + elsewhere.filter { !$0.archived }.map(\.entry))
+    let archived = workspace.railOrdered(
+      own.filter { workspace.isArchived($0.session) } + elsewhere.filter(\.archived).map(\.entry))
+    guard !plain.isEmpty || !archived.isEmpty else { return nil }
+    var children = families(plain, node: makeSessionRow)
+    if !archived.isEmpty {
+      children.append(
+        RailNode(
+          title: "Archived", children: families(archived, node: makeSessionRow),
+          section: .archived, sectionKey: Scratch.railID))
+    }
+    return RailNode(title: "Scratch", children: children, groupRepositoryID: Scratch.railID)
+  }
+
+  /// The Scratch heading's rows as last drawn, a line each: `here` or `elsewhere` (held by another
+  /// window), the session id and its title, indented two spaces a level; `Archived` for the fold's
+  /// heading. Empty when the heading is not drawn. For the `scratch` verb.
+  var scratchRowsForScripting: [String] {
+    guard let heading = nodes.first(where: { $0.repositoryID == Scratch.railID }) else { return [] }
+    func lines(_ node: RailNode, depth: Int) -> [String] {
+      let indent = String(repeating: "  ", count: depth)
+      let line: String
+      if let session = node.session {
+        line =
+          indent + (isElsewhere(session) ? "elsewhere" : "here") + "\t"
+          + session.id.uuidString + "\t" + node.title
+      } else {
+        line = indent + node.title
+      }
+      return [line] + node.children.flatMap { lines($0, depth: depth + 1) }
+    }
+    return heading.children.flatMap { lines($0, depth: 0) }
+  }
+
+  /// Whether a row is another window's scratch session, shown here but held there. What acts on a
+  /// session — the lifecycle items, Archive, Delete, a rename — acts through the window holding
+  /// it, so such a row is selected (and so taken over) first.
+  private func isElsewhere(_ session: AgentSession) -> Bool {
+    workspace?.session(id: session.id) !== session
+  }
+
   private func resultsNodes(_ makeSessionRow: (Workspace.RailEntry) -> RailNode) -> [RailNode] {
     guard let workspace, let matches else { return [] }
     let matched = workspace.sessions
@@ -1209,8 +1270,10 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any)
     -> NSPasteboardWriting?
   {
+    // Not the Scratch heading: it stands first in every window, in no group, and moves nowhere.
     guard !isSearching, let node = item as? RailNode,
-      let repositoryID = node.groupID ?? (node.isRepositoryHeading ? node.repositoryID : nil)
+      let repositoryID = node.groupID ?? (node.isRepositoryHeading ? node.repositoryID : nil),
+      repositoryID != Scratch.railID
     else { return nil }
     let entry = NSPasteboardItem()
     entry.setString(
@@ -1231,8 +1294,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         from: source.workspace, to: workspace)
     else { return [] }
     if draggedRepositoryID(from: info) != nil,
-      case .group(let id, let childIndex) = Self.dropDestination(
-        nodes, item: item, childIndex: index, draggingGroup: false),
+      case .group(let id, let childIndex) = dropDestination(item: item, childIndex: index),
       let group = nodes.first(where: { $0.groupID == id })
     {
       outlineView.setDropItem(group, dropChildIndex: childIndex)
@@ -1247,7 +1309,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     // place among some heading's children — is not a position in the top-level order at all, and
     // refusing those would blink the insertion line out over most of the rail: "not here", when
     // the answer is "here, at this boundary".
-    outlineView.setDropItem(nil, dropChildIndex: boundary)
+    outlineView.setDropItem(nil, dropChildIndex: boundary + scratchOffset)
     return .move
   }
 
@@ -1265,10 +1327,9 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     else { return false }
     let changed: Bool
     if let id = draggedRepositoryID(from: info) {
-      guard
-        let destination = Self.dropDestination(
-          nodes, item: item, childIndex: index, draggingGroup: false)
-      else { return false }
+      guard let destination = dropDestination(item: item, childIndex: index) else {
+        return false
+      }
       switch destination {
       case .group(let groupID, let childIndex):
         guard let node = nodes.first(where: { $0.groupID == groupID }),
@@ -1361,8 +1422,28 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     return nodes.firstIndex(where: holds)
   }
 
+  /// The Scratch heading heads the rail but is no place in its order (`Workspace.topLevelOrder`),
+  /// so the drop rules are worked out over the rows after it: a top-level index the outline
+  /// proposes steps past it, and a drop anywhere on it lands at the head of the order.
+  private var orderNodes: [RailNode] { Array(nodes.dropFirst(scratchOffset)) }
+  private var scratchOffset: Int { nodes.first?.repositoryID == Scratch.railID ? 1 : 0 }
+
+  private func isInScratch(_ item: Any?) -> Bool {
+    guard scratchOffset == 1, let node = item as? RailNode else { return false }
+    return Self.topLevelIndex(nodes, of: node) == 0
+  }
+
+  /// In the order's terms: what `Workspace.moveRailRepository` and `moveRailGroup` take.
   private func dropBoundary(item: Any?, childIndex index: Int) -> Int? {
-    Self.dropBoundary(nodes, item: item, childIndex: index)
+    if isInScratch(item) { return 0 }
+    let index = item == nil && index >= 0 ? max(0, index - scratchOffset) : index
+    return Self.dropBoundary(orderNodes, item: item, childIndex: index)
+  }
+
+  private func dropDestination(item: Any?, childIndex index: Int) -> DropDestination? {
+    if isInScratch(item) { return .topLevel(0) }
+    let index = item == nil && index >= 0 ? max(0, index - scratchOffset) : index
+    return Self.dropDestination(orderNodes, item: item, childIndex: index, draggingGroup: false)
   }
 
   func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
@@ -1373,7 +1454,8 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     // A repository heading is a destination — selecting it selects the main checkout, so its file
     // tree is reachable with no session named. Only the Archived heading is a pure label.
     guard let node = item as? RailNode else { return false }
-    return !node.isSectionHeading
+    // The Scratch heading has no checkout behind it to select: each of its sessions has its own.
+    return !node.isSectionHeading && node.repositoryID != Scratch.railID
   }
 
   /// The same state signal on a session and on a folded group's aggregate. The dot is the rail's
@@ -1981,7 +2063,11 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         menu.addItem(sort)
       }
     }
-    if let node, node.isRepositoryHeading, let id = node.repositoryID, let workspace {
+    // A row under Scratch: the heading, or a session standing in a scratch directory. It has no
+    // worktrees to choose among, no group to join and nothing to close — a scratch directory leaves
+    // with its last session.
+    let isScratch = node?.repositoryID.map { $0 == Scratch.railID || Scratch.contains($0) } == true
+    if let node, node.isRepositoryHeading, !isScratch, let id = node.repositoryID, let workspace {
       // A worktree is no row of its own, so this is where a session is started in one that has
       // none — the heading's `+` is main's. Only when there is more than main to choose from.
       let worktrees = workspace.worktrees.filter { $0.repositoryID == id }
@@ -2020,7 +2106,8 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     // we do not act on what we do not own — so a batch quietly narrows to the ones that are ours
     // rather than refusing outright. The copy items below act on the whole set instead, held rows
     // included: that narrowing is about acting, and naming a session is only reading it.
-    let clicked = sessions.filter { $0.heldByPID == nil }
+    // Nor another window's scratch session: what acts on it acts through the window holding it.
+    let clicked = sessions.filter { $0.heldByPID == nil && !isElsewhere($0) }
     /// `count` suffixes a batch and is left off a single: "Stop Session" reads better than
     /// "Stop 1 Session", and the singular is overwhelmingly the case.
     func label(_ verb: String, _ noun: String = "Session") -> String {
@@ -2064,7 +2151,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       // A third way to name it, and the one written by hand. One session at a time: a batch would
       // have to say whose tags the field opens on, and replacing five lists with one is a different
       // act from labelling a row.
-      if count == 1 {
+      if count == 1, !clicked.isEmpty {
         // The name first: it is what the row is read by, and the tags under it after. Off unless
         // the engine is running: the name is the engine's to write, and starting one only to
         // rename is more than a rename is worth.
@@ -2134,7 +2221,15 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     }
     // Offered on any row of the repository, not just its heading — with a rail this dense
     // the heading is a small target, and every row belongs to exactly one repository.
-    if let repositoryID = node?.repositoryID {
+    if isScratch {
+      let new = NSMenuItem(
+        title: "New Scratch Session",
+        action: #selector(newSessionInClickedRepository(_:)), keyEquivalent: "")
+      new.target = self
+      new.representedObject = Scratch.railID
+      menu.addItem(new)
+      menu.addItem(.separator())
+    } else if let repositoryID = node?.repositoryID {
       let new = NSMenuItem(
         title: "New Session",
         action: #selector(newSessionInClickedRepository(_:)), keyEquivalent: "")
@@ -2151,7 +2246,14 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     }
 
     // nil target: this walks the responder chain up to the window controller, the same way
-    // the empty-state button reaches it.
+    // the empty-state button reaches it. A session with no folder is the other way to start.
+    if !isScratch {
+      menu.addItem(
+        NSMenuItem(
+          title: "New Scratch Session",
+          action: #selector(WorkspaceWindowController.newScratchSession(_:)),
+          keyEquivalent: ""))
+    }
     menu.addItem(
       NSMenuItem(
         title: "Open Repository…",
@@ -2288,8 +2390,14 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   /// only meaningful while the click that raised it is being handled.
   func transcriptPaths(of sessions: [AgentSession]) -> [String] {
     guard let workspace else { return [] }
+    // Another window's scratch session is filed under a directory that window holds; copying is
+    // only reading, so it is read off the row's entry rather than by taking the session over.
+    let elsewhere = sessions.contains(where: isElsewhere) ? (scratchElsewhere?() ?? []) : []
     return sessions.compactMap { session in
-      guard let home = workspace.transcriptHome(of: session) else { return nil }
+      guard
+        let home = workspace.transcriptHome(of: session)
+          ?? elsewhere.first(where: { $0.entry.session === session })?.entry.worktree.url
+      else { return nil }
       return ClaudeSessionStore.transcriptURL(id: session.id, worktree: home).path
     }
   }
@@ -2411,8 +2519,21 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       case (false, 1): "Their conversations and 1 virtual machine"
       case (false, _): "Their conversations and \(machines) virtual machines"
       }
+    // A scratch session's folder was made for it, so it goes with it — files and all, which is
+    // the part a person might not expect from deleting a conversation.
+    let scratch = sessions.filter {
+      workspace?.worktree(id: $0.worktreeID)?.repository.isScratch == true
+    }.count
+    let folders =
+      switch (sessions.count == 1, scratch) {
+      case (_, 0): ""
+      case (true, _): " Its scratch folder goes too, with every file in it."
+      case (false, 1): " One is a scratch session, and its folder goes too, with every file in it."
+      case (false, _):
+        " \(scratch) are scratch sessions, and their folders go too, with every file in them."
+      }
     alert.informativeText =
-      stopped + "\(deleted) will be deleted for good — this cannot be undone."
+      stopped + "\(deleted) will be deleted for good — this cannot be undone." + folders
     alert.addButton(withTitle: "Delete").hasDestructiveAction = true
     alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
     guard alert.runModal() == .alertFirstButtonReturn else { return }

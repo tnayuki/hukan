@@ -358,6 +358,40 @@ final class RecentsCommand: NSScriptCommand {
   }
 }
 
+/// `scratch` reads the front window's Scratch heading as drawn — a row a line, `here` or
+/// `elsewhere`, the id and the title — and drives it: `scratch "new"` starts a scratch session,
+/// `scratch "window"` opens a fresh window to look from, and `scratch "select <id>"` picks a row the
+/// way a click does, taking over a session another window holds; `@n` after any of them names the
+/// n-th window opened instead of the front one. Hidden, like `transfer`: what it
+/// checks spans windows, and the rail has no other way to say which rows it drew.
+@objc(ScratchCommand)
+final class ScratchCommand: NSScriptCommand {
+  override func performDefaultImplementation() -> Any? {
+    var request = (directParameter as? String ?? "").trimmingCharacters(in: .whitespaces)
+    if request == "window" {
+      let fresh = WorkspaceWindowController(workspace: Workspace())
+      fresh.showWindow(nil)
+      fresh.reload()
+      return "@\(WorkspaceWindowController.all.count)"
+    }
+    // `@2` at the end names the second window opened rather than the front one — a window opened
+    // behind the app's back is never key, and activating the app to look would take the focus
+    // from whoever is working.
+    var controller = frontController()
+    if let at = request.lastIndex(of: "@"), let index = Int(request[request.index(after: at)...]) {
+      let all = WorkspaceWindowController.all
+      guard index >= 1, index <= all.count else { return fail("no window @\(index)") }
+      controller = all[index - 1]
+      request = request[..<at].trimmingCharacters(in: .whitespaces)
+    }
+    guard let controller else { return fail("no window") }
+    switch controller.scratchForScripting(request) {
+    case .success(let answer): return answer
+    case .failure(let error): return fail(error.message)
+    }
+  }
+}
+
 /// `transfer "<path>"` moves an open repository from whichever window holds it into the front one,
 /// loose at the end of its rail — the same transfer a drop between two rails makes. When the front
 /// window is the one holding it, a new window is opened to take it, which is the only way a script

@@ -129,6 +129,15 @@ has it. The open panel takes several at once, and *Open Recent* offers the ones 
 open and this window has not — in the File menu, on the rail's right-click, and beside the empty
 window's button. An entry that is no longer a directory drops itself.
 
+A session can also start with no folder: *New Scratch Session* in the File menu or on the rail's
+right-click makes an empty directory of its own for it, and lists it under *Scratch* at the top of
+the rail. Scratch is the same in every window — each lists every window's scratch sessions, except
+the one another window is showing and any sharing its folder, such as a fork of it — and selecting
+one shown from another window brings it over,
+still running, with its tabs. Archiving one keeps its directory; deleting it deletes the directory
+and every file in it. A window closing hands its scratch sessions to another window, and with no
+window left they come back in the next one to open.
+
 **Change review.** Branch and diffstat against `HEAD` in the toolbar, the changed files in the
 panel's ± scope, the changed lines in the open file's gutter. A file git has never seen counts as
 added throughout — a brand-new file is what an agent writes most, and waiting for `git add` would

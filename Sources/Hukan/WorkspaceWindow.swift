@@ -129,6 +129,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// The composer, for the scripting surface — the completion list is rows over a floating
   /// panel, so `completions` is the only way to read one back without clicking at coordinates.
   var composerForScripting: ComposerInput { running.composerForScripting }
+  /// The rail, for tests — what it drew and what its row actions read.
+  var railForTesting: SessionRailViewController { rail }
   /// The panel's own column, owned here because it is a top-level item now.
   private var filesPanelItem: NSSplitViewItem!
   /// The other three columns, held for the same reason: whichever column is being given the
@@ -387,8 +389,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       self.running.highlightTerms = self.rail.searchTerms
       self.running.refreshHighlight()
     }
+    rail.scratchElsewhere = { [weak self] in self?.scratchElsewhere() ?? [] }
     rail.onSelectSession = { [weak self] session in
-      guard let self else { return }
+      // Another window's scratch session is taken over first: it is shown in one window at most.
+      guard let self, self.takeScratchSession(session) else { return }
       self.workspace.selectedWorktreeID = session.worktreeID
       self.workspace.selectedSessionID = session.id
       self.resumeSelectedSessionIfNeeded()
@@ -403,7 +407,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     // The jump is set after reload so it lands on the freshly-attached transcript (and waits for
     // an async history load when the session was detached).
     rail.onSelectMatch = { [weak self] session, offset, length in
-      guard let self else { return }
+      guard let self, self.takeScratchSession(session) else { return }
       self.workspace.selectedWorktreeID = session.worktreeID
       self.workspace.selectedSessionID = session.id
       self.resumeSelectedSessionIfNeeded()
@@ -455,6 +459,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     DispatchQueue.main.async { [weak self] in
       guard WorkspaceWindowController.hasFinishedLaunching else { return }
       self?.arrangeColumnsIfNeeded()
+      // The scratch sessions the last window to close took off every rail come back here.
+      if let self { Self.adoptUnheldScratch(into: self) }
     }
 
     for splitView in [
@@ -1604,7 +1610,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// tens of gigabytes is forgotten. Not part of `confirmClosingWindow`, which a quit asks too —
   /// a quit saves the machines, and a relaunch resumes them.
   private func confirmDeletingMachines() -> Bool {
-    let machines = workspace.sessions.reduce(0) { $0 + MachineStore.sessions(of: $1.id).count }
+    // A scratch session another window takes over keeps its machines (`handOverScratch`).
+    let leaving = workspace.sessions.filter { session in
+      !(handsOverScratch
+        && workspace.worktree(id: session.worktreeID)?.repository.isScratch == true)
+    }
+    let machines = leaving.reduce(0) { $0 + MachineStore.sessions(of: $1.id).count }
     guard machines > 0 else { return true }
     let alert = NSAlert()
     alert.messageText =
@@ -1661,6 +1672,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   }
 
   func windowWillClose(_ notification: Notification) {
+    // While this window is still one of `all`, which the transfer finds its source among.
+    handOverScratch()
     WorkspaceWindowController.all.removeAll { $0 === self }
     // While the tabs that run the machines are still on their desks: the teardown below lets go
     // of the sessions, and a desk with no session forgets its tabs.
@@ -1750,6 +1763,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     sessionBackButton.isEnabled = selectionTarget(-1) != nil
     sessionForwardButton.isEnabled = selectionTarget(1) != nil
     rail.reload()
+    // This window's scratch sessions are on the others' rails too, as is which one it is showing —
+    // and a rail still showing a heading has to hear that the last of them left.
+    if workspace.repositories.contains(where: \.isScratch)
+      || Self.all.contains(where: { $0 !== self && $0.rail.showsScratch })
+    {
+      redrawScratchElsewhere()
+    }
     // Opening a session under an active filter should land on the first match — hand the running
     // column the terms before it attaches so its own highlight pass has them.
     running.highlightTerms = rail.searchTerms
@@ -1762,8 +1782,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     if let worktreeID = workspace.selectedWorktreeID,
       let worktree = workspace.worktree(id: worktreeID)
     {
-      window?.title = "\(worktree.repositoryName)/\(worktree.displayName)"
-      worktreeLabel.stringValue = "\(worktree.repositoryName)/\(worktree.displayName)"
+      // A scratch directory's name is a date and a suffix; the place is just Scratch.
+      let place =
+        worktree.repository.isScratch
+        ? worktree.repositoryName : "\(worktree.repositoryName)/\(worktree.displayName)"
+      window?.title = place
+      worktreeLabel.stringValue = place
       let stat = worktree.diffstat
       setDiffStat(added: stat.added, removed: stat.removed)
       setStatusToolbarItemVisible(true)
@@ -1885,6 +1909,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       openRepository(sender)
       return
     }
+    // Standing in scratch, a new session is a new scratch session: one directory each.
+    if worktree.repository.isScratch { return newScratchSession(sender) }
     createSession(in: worktree)
   }
 
@@ -1892,6 +1918,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// belongs to the repository (land where the work already is), otherwise its first worktree —
   /// the main checkout, which is added before any feature worktree.
   private func newSession(inRepository repositoryID: String) {
+    // The Scratch heading's `+`, or New Session on one of its rows: a scratch session is in a
+    // directory of its own, never in another's.
+    if repositoryID == Scratch.railID
+      || workspace.repositories.contains(where: { $0.id == repositoryID && $0.isScratch })
+    {
+      return newScratchSession(nil)
+    }
     // The repository heading *is* main, so its `+` means main — never "wherever you happen to be
     // standing". It used to prefer the selected worktree, which was right when the heading
     // carried the only `+` in the group; now every linked worktree has one of its own, and
@@ -2907,10 +2940,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// The File menu's close and the rail's, one path: what it stops, what it deletes and what
   /// it leaves unsaved are asked the same way from either.
   private func closeRepository(id repository: String) {
+    // Every route here — the menu, the rail, a script — refuses scratch: closing it would take its
+    // sessions off every window's rail while leaving the directory on disk.
     guard
-      let name = workspace.worktrees.first(where: { $0.repositoryID == repository })?
-        .repositoryName
+      let worktree = workspace.worktrees.first(where: { $0.repositoryID == repository }),
+      !worktree.repository.isScratch
     else { return }
+    let name = worktree.repositoryName
     let sessions = workspace.worktrees
       .filter { $0.repositoryID == repository }
       .flatMap { workspace.sessions(inWorktree: $0.id) }
@@ -3277,9 +3313,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// their engines, terminals on their shells, tabs with their pages and unsaved edits — rather
   /// than closing it there and opening it here, which would stop all of it. The tabs leave the
   /// source desk before the source reloads, since that reload closes what has no worktree.
+  ///
+  /// `selecting` off leaves this window's selection where it is — for a scratch directory handed
+  /// over by a window closing, which nobody here asked for.
+  @discardableResult
   func adoptRepository(
     _ id: String, from sourceWorkspace: Workspace,
-    at destination: SessionRailViewController.DropDestination
+    at destination: SessionRailViewController.DropDestination, selecting: Bool = true
   ) -> Bool {
     guard !workspace.repositories.contains(where: { $0.id == id }),
       let source = Self.all.first(where: {
@@ -3312,11 +3352,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     case .topLevel(let index):
       workspace.moveRailRepository(id, to: nil, at: index)
     }
-    let main = repository.worktrees.first { $0.isMain } ?? repository.worktrees.first
-    workspace.selectedWorktreeID = main?.id
-    workspace.selectedSessionID = main.flatMap { worktree in
-      detached.sessions.filter { $0.worktreeID == worktree.id }
-        .max { $0.lastInstructedAt < $1.lastInstructedAt }?.id
+    if selecting {
+      let main = repository.worktrees.first { $0.isMain } ?? repository.worktrees.first
+      workspace.selectedWorktreeID = main?.id
+      workspace.selectedSessionID = main.flatMap { worktree in
+        detached.sessions.filter { $0.worktreeID == worktree.id }
+          .max { $0.lastInstructedAt < $1.lastInstructedAt }?.id
+      }
     }
     source.reload()
     source.window?.invalidateRestorableState()
@@ -3775,7 +3817,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     case #selector(interruptSession(_:)):
       return workspace.selectedSession?.isRunning == true
     case #selector(closeRepository(_:)):
-      return workspace.selectedWorktreeID != nil
+      // A scratch directory is not closed but deleted, with its last session.
+      return workspace.selectedWorktreeID.flatMap(workspace.worktree(id:))
+        .map { !$0.repository.isScratch } == true
     case #selector(saveFile(_:)):
       return files.hasUnsavedEdit
     case #selector(newTerminal(_:)), #selector(newBrowserTab(_:)),
@@ -3877,5 +3921,204 @@ final class RailSortMenuDelegate: NSObject, NSMenuDelegate {
     }
     controller.fillRailSortMenu(menu)
     if pullDown { menu.insertItem(WorkspaceWindowController.sortFaceItem(), at: 0) }
+  }
+}
+
+// MARK: - Scratch
+
+/// Sessions started with no folder (`Scratch`). Each stands in a directory of its own, held — like
+/// any repository — by one window at a time; what makes them Scratch rather than a repository each
+/// is that every window lists all of them under one heading. A window lists its own, and the other
+/// windows' except the one each of those is showing: a session is on screen in one window at most,
+/// since its desk — a page, a machine, a terminal's size — can be drawn in only one. Selecting a
+/// row of another window's takes it over, by the transfer a repository dragged between windows
+/// takes, so its engine and its tabs come along running.
+extension WorkspaceWindowController {
+  /// The other windows' scratch sessions for this window's Scratch heading, less what taking one
+  /// would pull out from under the window showing it, and whether each is archived — a fact its
+  /// own window's notes hold.
+  ///
+  /// What goes with the session on screen there: every session in its directory — a fork, a side
+  /// session started in the starter's checkout — since a directory changes windows whole, and the
+  /// side sessions under it, which the rail draws under it. Both, until neither adds any.
+  func scratchElsewhere() -> [(entry: Workspace.RailEntry, archived: Bool)] {
+    Self.all.filter { $0 !== self }.flatMap { other -> [(Workspace.RailEntry, Bool)] in
+      let workspace = other.workspace
+      let entries = workspace.scratchEntries
+      // What the window shows, not only what was picked: with no session picked in the selected
+      // checkout it shows the newest there (`Workspace.selectedSession`).
+      let selected = workspace.selectedSession.flatMap { session in
+        entries.first { $0.session === session }
+      }
+      var shown = Set(selected.map { [$0.session.id] } ?? [])
+      var directories = Set(selected.map { [$0.worktree.id] } ?? [])
+      var grew = !shown.isEmpty
+      while grew {
+        grew = false
+        for entry in entries where !shown.contains(entry.session.id) {
+          let sharesDirectory = directories.contains(entry.worktree.id)
+          let isUnder =
+            entry.session.origin.map { !$0.detached && shown.contains($0.parentID) } == true
+          guard sharesDirectory || isUnder else { continue }
+          shown.insert(entry.session.id)
+          directories.insert(entry.worktree.id)
+          grew = true
+        }
+      }
+      return entries.filter { !shown.contains($0.session.id) }
+        .map { ($0, workspace.isArchived($0.session)) }
+    }
+  }
+
+  /// The window holding a session, when it is not this one.
+  private func windowHolding(_ session: AgentSession) -> WorkspaceWindowController? {
+    Self.all.first { $0 !== self && $0.workspace.session(id: session.id) === session }
+  }
+
+  /// Bring another window's scratch session here, with its engine, its terminals and its tabs, and
+  /// say whether it is here now.
+  @discardableResult
+  func takeScratchSession(_ session: AgentSession) -> Bool {
+    guard workspace.session(id: session.id) == nil else { return true }
+    guard let holder = windowHolding(session),
+      let repository = holder.workspace.worktree(id: session.worktreeID)?.repository,
+      repository.isScratch
+    else { return false }
+    return adoptRepository(
+      repository.id, from: holder.workspace, at: .topLevel(0), selecting: false)
+  }
+
+  /// File ▸ New Scratch Session, and the Scratch heading's `+`: a session in a new, empty
+  /// directory of its own.
+  @objc func newScratchSession(_ sender: Any?) {
+    let worktree: Worktree
+    do {
+      worktree = try workspace.makeScratch()
+    } catch {
+      let alert = NSAlert()
+      alert.messageText = "A scratch session could not be started"
+      alert.informativeText = error.localizedDescription
+      alert.runModal()
+      return
+    }
+    // Made from the menu, it must not land under a folded heading.
+    workspace.collapsedRepositories.remove(Scratch.railID)
+    createSession(in: worktree)
+  }
+
+  /// Every window's rail lists every window's scratch sessions, so a change in one window's — a
+  /// row's state, which one it is showing, one leaving it — is redrawn in the others. Only their
+  /// rails: nothing else of theirs moved.
+  func redrawScratchElsewhere() {
+    for other in Self.all where other !== self { other.rail.reload() }
+  }
+
+  /// A window closing hands its scratch sessions to another window still open, running, rather
+  /// than stopping them: they were on every window's rail, not this one's alone. With no window
+  /// left they stop with it, and the next window to open picks them up (`adoptUnheldScratch`).
+  fileprivate func handOverScratch() {
+    guard let heir = Self.all.first(where: { $0 !== self }) else { return }
+    var handed = false
+    for repository in workspace.repositories where repository.isScratch {
+      handed =
+        heir.adoptRepository(repository.id, from: workspace, at: .topLevel(0), selecting: false)
+        || handed
+    }
+    // The transfer redraws only the window it left. One this window was showing was not on the
+    // heir's rail, and with nothing else there under Scratch, nothing else would draw it.
+    if handed { heir.reload() }
+  }
+
+  /// Whether another window will take this one's scratch sessions when it closes.
+  fileprivate var handsOverScratch: Bool { Self.all.contains { $0 !== self } }
+
+  /// Put every scratch directory with a conversation in it on some window, and remove the ones left
+  /// with nothing in them at all. Run at launch, once restoration is over, and when a window opens
+  /// later: a window that closed last, or failed to come back, took its scratch sessions off every
+  /// rail with it, and they are still on disk. A directory a window holds with nothing in it — a
+  /// session made and never sent, restored without one — leaves that window too.
+  static func adoptUnheldScratch(into window: WorkspaceWindowController? = nil) {
+    guard let target = window ?? (NSApp.keyWindow?.windowController as? Self) ?? all.first else {
+      return
+    }
+    for controller in all {
+      let empty = controller.workspace.repositories.filter { repository in
+        repository.isScratch
+          && !controller.workspace.sessions.contains { session in
+            repository.worktrees.contains { $0.id == session.worktreeID }
+          }
+      }
+      for repository in empty {
+        // Removed only when there is nothing in it; files made before a first message stay on
+        // disk, out of the window — the rule for a directory nobody holds, below.
+        if repository.worktrees.allSatisfy({ Scratch.isEmpty($0.url) }) {
+          controller.workspace.retireScratch(repository)
+        } else if !repository.worktrees.contains(where: { Scratch.hasTranscripts($0.url) }) {
+          controller.workspace.dropRepository(repository)
+        } else {
+          continue
+        }
+        controller.reload()
+      }
+    }
+    var adopted = false
+    // Not one a deleted session's engine is still leaving: that transcript is on its way out, and
+    // the directory with it (`Workspace.finishScratchDeletion`).
+    for url in Scratch.directories()
+    where !Scratch.isBeingDeleted(url)
+      && !all.contains(where: { controller in
+        controller.workspace.repositories.contains { $0.id == url.standardizedFileURL.path }
+      })
+    {
+      if Scratch.hasTranscripts(url) {
+        target.workspace.addWorktree(url)
+        adopted = true
+      } else if Scratch.isEmpty(url) {
+        Scratch.remove(url)
+      }
+    }
+    guard adopted else { return }
+    target.workspace.discoverSessions()
+    target.reload()
+  }
+
+  /// The `scratch` verb's reading and driving, for automated checks: nothing reports the Scratch
+  /// heading as drawn (`SessionRailViewController.scratchRowsForScripting`); `new` starts a scratch
+  /// session here and answers its id; `select <id>` picks a row as a click on it does, taking it
+  /// over when another window holds it.
+  func scratchForScripting(_ request: String) -> Result<String, ScratchScriptingError> {
+    let words = request.split(separator: " ", maxSplits: 1).map(String.init)
+    switch words.first {
+    case nil:
+      return .success(rail.scratchRowsForScripting.joined(separator: "\n"))
+    case "new":
+      newScratchSession(nil)
+      guard let session = workspace.selectedSession,
+        workspace.worktree(id: session.worktreeID)?.repository.isScratch == true
+      else { return .failure(.init("no scratch session was made")) }
+      return .success(session.id.uuidString)
+    case "select":
+      guard words.count == 2, let id = UUID(uuidString: words[1]) else {
+        return .failure(.init("select takes a session id"))
+      }
+      let session =
+        workspace.session(id: id)
+        ?? scratchElsewhere().map(\.entry.session).first { $0.id == id }
+      guard let session else { return .failure(.init("no scratch row for \(id)")) }
+      guard takeScratchSession(session) else { return .failure(.init("could not take it")) }
+      // What the rail's click does next (`onSelectSession`), resuming a detached one included.
+      workspace.selectedWorktreeID = session.worktreeID
+      workspace.selectedSessionID = session.id
+      resumeSelectedSessionIfNeeded()
+      reload()
+      return .success(session.id.uuidString)
+    default:
+      return .failure(.init("unknown request \(request)"))
+    }
+  }
+
+  struct ScratchScriptingError: Error {
+    let message: String
+    init(_ message: String) { self.message = message }
   }
 }

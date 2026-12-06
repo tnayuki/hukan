@@ -177,7 +177,10 @@ it — and that `⏎` took the row the arrows had reached — is otherwise a cli
 `typing` goes through the text view's own edit path rather than a shortcut only a script can
 take, so what it exercises is the list a person would get. `transfer "<path>"` is the drop between two rails — a repository moved, live, from the window
 holding it into the front one, or into a new window when the front one is holding it, which is
-the only way a script can have a second window to move into. `recents` is one of the same kind: Open Recent hangs in three places, two of them
+the only way a script can have a second window to move into. `scratch` is the Scratch heading's
+reading, and what it checks spans windows: which rows the front window drew and whether each is
+held here or elsewhere, with `new`, `window` and `select <id>` to make a scratch session, a window
+to look from, and the click that takes a row over. `recents` is one of the same kind: Open Recent hangs in three places, two of them
 context menus that cannot be opened without a right-click at coordinates, so the verb reports what
 a row would say and what it would open, and `opening` takes one the way clicking it would.
 `selected sessions` is the last of them, and

@@ -35,6 +35,9 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
   enumerated from git, never opened or closed individually. A worktree leaving does not take
   its sessions: they move to the main checkout and keep the branch, struck through. A
   repository is open in one window at most; opening it elsewhere brings that window forward.
+- **A session with no folder works in a scratch directory hukan makes**, one per session, opened
+  as a non-git repository. Scratch is the same in every window, less what another window is
+  showing; deleting the last conversation in a directory deletes it, archiving keeps it.
 - **Open Recent and the session notes are hukan's two stores outside a window.** Open Recent is
   a list of repository paths, not a dimmed row on the rail, since a closed repository has nothing
   to say. The notes are what a row says that nothing else records — tags, archive, order — one

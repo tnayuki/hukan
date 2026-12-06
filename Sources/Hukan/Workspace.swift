@@ -191,8 +191,11 @@ final class Workspace {
   /// hand and only by hand, like every fold on the rail. View state, saved with the window.
   var collapsedFamilies: Set<String> = []
 
+  /// A scratch directory is no heading of its own — its sessions are listed under the one Scratch
+  /// heading (`scratchRail`) — so it has no place in this order and joins no group.
   var topLevelOrder: [String] {
-    let loose = repositories.filter { groupID(for: $0.id) == nil }.map { "r:" + $0.id }
+    let loose = repositories.filter { !$0.isScratch && groupID(for: $0.id) == nil }
+      .map { "r:" + $0.id }
     let valid = Set(groups.map { "g:" + $0.id } + loose)
     var seen = Set<String>()
     return (railOrder + loose + groups.map { "g:" + $0.id }).filter {
@@ -241,7 +244,7 @@ final class Workspace {
 
   @discardableResult
   func moveRailRepository(_ id: String, to groupID: String?, at index: Int) -> Bool {
-    guard repositories.contains(where: { $0.id == id }),
+    guard repositories.contains(where: { $0.id == id && !$0.isScratch }),
       groupID == nil || groups.contains(where: { $0.id == groupID })
     else { return false }
     let oldGroups = groups
@@ -736,6 +739,40 @@ final class Workspace {
     }
   }
 
+  /// This window's scratch sessions, the ones the rail's Scratch heading lists as its own: every
+  /// session standing in a scratch directory this window holds. The heading adds the other
+  /// windows' (see `WorkspaceWindowController.scratchElsewhere`).
+  var scratchEntries: [RailEntry] {
+    worktrees.filter { $0.repository.isScratch }.flatMap { worktree in
+      sessions(inWorktree: worktree.id).map { RailEntry(session: $0, worktree: worktree) }
+    }
+  }
+
+  /// Make a new scratch directory and register it here, ready for a session to start in. Not
+  /// `openRepository`: nothing is noted in Open Recent, and there is nothing on disk to discover.
+  func makeScratch() throws -> Worktree {
+    addWorktree(try Scratch.make())
+  }
+
+  /// A scratch directory leaves once nothing is left in it to come back to: no session of this
+  /// window stands in it and no conversation is filed under it. It goes from the window and from
+  /// the disk, whatever files it holds — it was made for the session, and deleting the session is
+  /// what the person agreed to (the rail's Delete says the files go with it).
+  @discardableResult
+  func retireScratch(_ repository: Repository) -> Bool {
+    guard repository.isScratch, repositories.contains(where: { $0 === repository }) else {
+      return false
+    }
+    let worktreeIDs = Set(repository.worktrees.map(\.id))
+    guard !sessions.contains(where: { worktreeIDs.contains($0.worktreeID) }),
+      !repository.worktrees.contains(where: { Scratch.hasTranscripts($0.url) })
+    else { return false }
+    let urls = repository.worktrees.map(\.url)
+    dropRepository(repository)
+    for url in urls { Scratch.remove(url) }
+    return true
+  }
+
   /// The live contents of a repository, carried between workspaces without closing anything.
   struct DetachedRepository {
     let repository: Repository
@@ -908,7 +945,8 @@ final class Workspace {
   func deleteSession(_ session: AgentSession) -> Bool {
     guard session.heldByPID == nil else { return false }
     guard let home = transcriptHome(of: session) else { return false }
-    let repository = worktree(id: session.worktreeID)?.repositoryID
+    let owner = worktree(id: session.worktreeID)?.repository
+    let repository = owner?.id
     sessions.removeAll { $0 === session }
     // A terminal is a tab on its session's desk, so it leaves with the session — as it does in
     // `dropWorktrees`. Left in the store, its shell ran on with no tab to reach it until the app
@@ -920,6 +958,17 @@ final class Workspace {
     // Leave the worktree selected — only the session goes. The rail lands on the worktree
     // heading, which is where a deleted session's row was hanging.
     if selectedSessionID == session.id { selectedSessionID = nil }
+    // The scratch directory was the session's, so it goes with the last one in it: out of the
+    // window now, with the row — so a window closing before the engine is gone has nothing to hand
+    // over — and off the disk below, once the transcript is.
+    let scratchHome = owner?.isScratch == true ? home : nil
+    if let owner, let scratchHome {
+      Scratch.beginDeletion(in: scratchHome)
+      let worktreeIDs = Set(owner.worktrees.map(\.id))
+      if !sessions.contains(where: { worktreeIDs.contains($0.worktreeID) }) {
+        dropRepository(owner)
+      }
+    }
     // Held off `sessions` but held: the wait below is the app-quit teardown's business too.
     closingSessions.append(session)
     session.stop { [weak self] in
@@ -929,9 +978,26 @@ final class Workspace {
         self?.notes.remove(session.id, inRepository: repository)
       }
       self?.closingSessions.removeAll { $0 === session }
+      // Even with the window closed and its workspace gone by now: the directory is still marked
+      // as being deleted, and nothing else would remove it.
+      if let scratchHome { Self.finishScratchDeletion(in: scratchHome, heldBy: self) }
     }
     onSessionsChanged?()
     return true
+  }
+
+  /// One deleted session's engine is gone from a scratch directory. The last one out removes the
+  /// directory, whichever row was deleted last, once the window no longer holds it. A directory
+  /// another conversation is still filed under stays, and the next window to open picks it up
+  /// (`adoptUnheldScratch`). `workspace` is the one the session was deleted from, nil once its
+  /// window has closed.
+  static func finishScratchDeletion(in url: URL, heldBy workspace: Workspace?) {
+    guard Scratch.endDeletion(in: url) else { return }
+    let path = url.standardizedFileURL.path
+    let held = (workspace?.repositories ?? []).contains { repository in
+      repository.worktrees.contains { $0.url.standardizedFileURL.path == path }
+    }
+    if !held, !Scratch.hasTranscripts(url) { Scratch.remove(url) }
   }
 
   /// Sessions that have been deleted and whose engines are still on their way out. Off

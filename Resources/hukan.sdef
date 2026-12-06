@@ -408,6 +408,12 @@
             <result type="text"/>
         </command>
 
+        <command name="scratch" code="HuknScrt" hidden="yes" description="Report the front window's Scratch heading, or drive it — new, window, select &lt;id&gt; — for automated checks">
+            <cocoa class="ScratchCommand"/>
+            <direct-parameter type="text" optional="yes" description="omit to report the heading's rows"/>
+            <result type="text"/>
+        </command>
+
         <command name="fold" code="HuknFold" hidden="yes" description="Inspect or drive the tool-call fold in the selected transcript, for automated checks">
             <cocoa class="FoldCommand"/>
             <direct-parameter type="text" optional="yes" description="status (default), expand, or collapse"/>

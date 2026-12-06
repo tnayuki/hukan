@@ -133,6 +133,19 @@ and the reasoning behind it; read the file before changing the area it covers.
   repository crosses — a group is a window's own arrangement, and the other side cannot already
   hold it (`docs/model.md`). It is not a close, so Open Recent does not hear of it, and the source forgets
   its membership there, the move having been the decision.
+  **Scratch is one heading, first, in every window** (`docs/model.md` says why it is shared). It
+  heads the rail because it is the same in every window, over what is each window's own — the
+  place a sidebar gives what is common to all of it — and because what starts there is the quick
+  thing, which should not need a scroll past every repository to reach. It is
+  laid out as a repository's — the rail's order, side sessions under their starter, an Archived
+  fold, a `+` — but it stands for no checkout, so selecting it selects nothing, and it moves
+  nowhere and joins no group. It is drawn only while there is a scratch session to list: the empty
+  heading on every rail would be furniture, and New Scratch Session sits in the File menu and on
+  the rail's right-click instead. Its name is *Scratch*, not *No folder* — what a heading names is
+  a place that is there, which the directory is. A row held by another window acts through that
+  window: its right-click offers only what reads it (the copy items), and selecting it is what
+  brings it here, where the rest applies. Every rail redraws when a window's scratch sessions or
+  its selection change, and only then.
 - **A session leaves the rail by being archived, not by getting old.** The rail carried time
   buckets — Today, Yesterday, Last 7 days, Older, the last folded — and the proxy was wrong in
   both directions: a one-shot finished twenty minutes ago sat in Today all day, while a session

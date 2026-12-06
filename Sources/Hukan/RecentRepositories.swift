@@ -68,6 +68,8 @@ final class RecentRepositories {
   /// is what usually puts a repository in this menu, but one that was opened and then carried
   /// across restarts until a quit would otherwise never have been noted at all.
   func note(_ path: String) {
+    // A scratch directory is never reopened by hand: it is listed under Scratch in every window.
+    guard !Scratch.contains(path) else { return }
     var list = paths
     list.removeAll { $0 == path }
     list.insert(path, at: 0)

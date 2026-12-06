@@ -274,6 +274,13 @@ final class SDRepository: NSObject {
   /// removes the repository and its worktrees from the rail; nothing on disk is touched.
   @objc(handleCloseScriptCommand:)
   func handleClose(_ command: NSScriptCommand) -> Any? {
+    // Refused as the menu and the rail refuse it: closing a scratch directory would take its
+    // sessions off every window's rail and leave the directory on disk.
+    if workspace.repositories.contains(where: { $0.id == repositoryID && $0.isScratch }) {
+      command.scriptErrorNumber = errAEEventNotHandled
+      command.scriptErrorString = "A scratch directory is not closed; delete its sessions instead."
+      return nil
+    }
     workspace.closeRepository(repositoryID)
     controller?.reload()
     return nil

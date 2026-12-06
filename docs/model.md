@@ -30,6 +30,37 @@ and the reasoning behind it; read the file before changing the area it covers.
   and two writers of its session notes, each with its own copy of every tag. A second window on
   the same work is what moving the repository is for. A state saved before this, holding a
   repository in two windows, keeps it in the window restored first.
+- **A session with no folder works in a scratch directory hukan makes for it** — one per session,
+  `scratch-<date>-<6 hex>` under hukan's Application Support. The engine has to be given a
+  directory: a Claude Code session is filed under its cwd, so a session with none cannot exist.
+  The Claude desktop app answers the same way (measured in 18.19841.1: a fresh empty folder per
+  session under its `scratch-workspaces`, deleted with the session, kept by archiving). `/tmp`
+  was the other candidate and was refused: one shared directory files every unrelated session
+  under one repository and lists all of `/tmp` in the files panel, and macOS clears it, after
+  which `--resume` has no directory to start in.
+  Each directory opens as a repository of its own — the non-git degenerate case — so a scratch
+  session is an ordinary session: its transcript is found by the same listing, its notes go to the
+  same per-repository file, and it changes windows by the same transfer a dragged repository
+  takes. What is its own is where it is listed and who removes it. **Scratch is the same in every
+  window**: one heading at the head of each rail lists every window's scratch sessions, less the
+  one each other window is showing and what would go with it — the side sessions under it, and
+  every session in its directory (a fork stands in its source's), since a directory changes
+  windows whole. A session is on screen in one window at most — a web tab, a machine and a
+  terminal's size can each be drawn in only one — so the row of a session another window shows is
+  hidden rather than shared, and selecting a row held by another window takes the session over,
+  engine and tabs running. Per-window Scratch was
+  weighed first and refused: it needed the window to remember its directories, which is window
+  state a failed restoration loses, and Open Recent to get them back, where a directory nobody
+  opened by hand does not belong. So nothing new is remembered: a window holds its scratch
+  directories as it holds any repository, a closing window hands them to another still open, and
+  at launch — and when a window opens later — a directory no window holds is picked up if a
+  conversation is filed under it, removed if it is empty, and left alone if it holds files but no
+  conversation, since hukan only deletes what nothing is left to come back to; one a window holds
+  with no conversation in it (a session restored that was never sent) leaves the window by the
+  same rule. **Archiving keeps the directory; deleting the last conversation in it deletes it,
+  files and all**, and the delete's confirmation says so. It leaves the window with the row and
+  the disk once the engine has exited, so a window closed in between has nothing to hand on. A scratch directory is never closed (closing would take it off
+  every rail and leave it on disk), never grouped, and never noted in Open Recent.
 - **What was open and is not is a list, not a row.** Open Recent — in the File menu, on the rail's
   right-click and beside the empty window's button, the three places Open Repository… is already
   reached from — offers the repositories this app has had open that the window it would add to has
