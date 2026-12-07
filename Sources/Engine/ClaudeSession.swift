@@ -1715,7 +1715,17 @@ enum ClaudeSessionStore {
   private static func liveBranch(
     inTranscript data: Data, sidechain: Bool = false, through anchor: String? = nil
   ) -> [[String: Any]] {
+    walk(data, sidechain: sidechain, through: anchor).branch
+  }
+
+  /// `liveBranch`, and beside it every assistant record of the file in the order written, on the
+  /// branch or off it, cut down to what `estimate` prices (`priceable`) — so a load reads the
+  /// file's usage from the same parse instead of decoding tens of megabytes twice.
+  private static func walk(
+    _ data: Data, sidechain: Bool = false, through anchor: String? = nil
+  ) -> (branch: [[String: Any]], assistants: [[String: Any]]) {
     var byUUID: [String: [String: Any]] = [:]
+    var assistants: [[String: Any]] = []
     var tip: String?
     for line in data.split(separator: 0x0a) {
       guard let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
@@ -1725,9 +1735,10 @@ enum ClaudeSessionStore {
         let uuid = record["uuid"] as? String
       else { continue }
       byUUID[uuid] = record
+      if let priceable = priceable(record) { assistants.append(priceable) }
       tip = uuid
     }
-    guard var cursor = anchor ?? tip else { return [] }
+    guard var cursor = anchor ?? tip else { return ([], assistants) }
 
     var chain: [[String: Any]] = []
     var seen = Set<String>()
@@ -1738,7 +1749,7 @@ enum ClaudeSessionStore {
       guard let parent = record["parentUuid"] as? String else { break }
       cursor = parent
     }
-    return chain.reversed()
+    return (chain.reversed(), assistants)
   }
 
   /// Read a past conversation back out of its jsonl.
@@ -1780,7 +1791,9 @@ enum ClaudeSessionStore {
     title = namedTitle(inTranscript: data)
 
     var outcomes: [String: ToolOutcome] = [:]
-    let branch = liveBranch(inTranscript: data, sidechain: sidechain)
+    // The cost is every assistant record's, not the branch's (see `cost(id:worktree:)`): a
+    // compaction starts the branch over at its boundary, and a rollback leaves the abandoned one.
+    let (branch, assistants) = walk(data, sidechain: sidechain)
     for record in branch {
       let read = parsed(record)
       records.append(contentsOf: read.records)
@@ -1799,7 +1812,7 @@ enum ClaudeSessionStore {
     }
     return History(
       title: title, records: records, lastStamp: lastStamp,
-      cost: estimate(branch),
+      cost: estimate(assistants),
       cursor: HistoryCursor(
         offset: consumedBytes(of: data), lastUUID: branch.last?["uuid"] as? String),
       planEvents: sidechain ? [] : branch.flatMap(TurnPlan.events(inRecord:)))
@@ -2105,9 +2118,9 @@ enum ClaudeSessionStore {
   /// `usd` is nil when the transcript is missing or has no priceable usage. Sums each assistant
   /// message's `usage` via `Pricing` (see `estimate`), sidechain records skipped.
   ///
-  /// Unlike `history`, this reads every line rather than the live branch: a rollback un-says a
-  /// message but does not un-spend it, and the figure is what the conversation cost, not what is
-  /// left of it.
+  /// Unlike the conversation `history` draws, this reads every line rather than the live branch:
+  /// a rollback un-says a message and a compaction drops it from the agent's memory, but neither
+  /// un-spends it, and the figure is what the conversation cost, not what is left of it.
   static func cost(id: UUID, worktree: URL) -> CostEstimate {
     let url = transcriptURL(id: id, worktree: worktree)
     guard let data = try? Data(contentsOf: url) else {
@@ -2118,16 +2131,24 @@ enum ClaudeSessionStore {
     // tens of megabytes long is not held whole, tool results and all, until it is summed.
     let records = data.split(separator: 0x0a).compactMap { line -> [String: Any]? in
       guard let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-        record["isSidechain"] as? Bool != true,
-        record["type"] as? String == "assistant",
-        let message = record["message"] as? [String: Any]
+        record["isSidechain"] as? Bool != true
       else { return nil }
-      return [
-        "type": "assistant",
-        "message": message.filter { ["id", "model", "usage"].contains($0.key) },
-      ]
+      return priceable(record)
     }
     return estimate(records)
+  }
+
+  /// An assistant record cut down to what `estimate` reads — the message's id, model and usage —
+  /// or nil for any other record. What it was cut from — thinking, text, tool inputs — is not
+  /// held until the file is summed.
+  private static func priceable(_ record: [String: Any]) -> [String: Any]? {
+    guard record["type"] as? String == "assistant",
+      let message = record["message"] as? [String: Any]
+    else { return nil }
+    return [
+      "type": "assistant",
+      "message": message.filter { ["id", "model", "usage"].contains($0.key) },
+    ]
   }
 
   /// Sum the usage of `records`, counting each API message once.

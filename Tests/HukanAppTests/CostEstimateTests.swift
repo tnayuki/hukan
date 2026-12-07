@@ -54,6 +54,29 @@ final class CostEstimateTests: XCTestCase {
     XCTAssertTrue(estimate.approximate)
     XCTAssertEqual(estimate.tokens.output, 200)
   }
+
+  /// A compaction starts the live branch over at its boundary (`parentUuid: null`), so pricing
+  /// the branch on load dropped everything before it — the figure fell on reopen and came back
+  /// only when the next turn's end re-read the whole file.
+  func testALoadedTranscriptCountsWhatCameBeforeACompaction() throws {
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("hukan-cost-\(UUID().uuidString).jsonl")
+    addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+    let lines = [
+      #"{"parentUuid":null,"type":"user","message":{"role":"user","content":"go"},"uuid":"u1"}"#,
+      #"{"parentUuid":"u1","type":"assistant","message":{"id":"msg_a","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"a"}],"usage":{"output_tokens":100}},"uuid":"a1"}"#,
+      #"{"parentUuid":null,"logicalParentUuid":"a1","type":"system","subtype":"compact_boundary","content":"Conversation compacted","uuid":"b1"}"#,
+      #"{"parentUuid":"b1","type":"user","isCompactSummary":true,"message":{"role":"user","content":"summary"},"uuid":"u2"}"#,
+      #"{"parentUuid":"u2","type":"assistant","message":{"id":"msg_b","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"b"}],"usage":{"output_tokens":200}},"uuid":"a2"}"#,
+      #"{"parentUuid":"a2","isSidechain":true,"type":"assistant","message":{"id":"msg_c","model":"claude-opus-5-5","role":"assistant","content":[],"usage":{"output_tokens":400}},"uuid":"s1"}"#,
+    ]
+    try lines.joined(separator: "\n").appending("\n").write(
+      to: url, atomically: true, encoding: .utf8)
+
+    let history = try XCTUnwrap(ClaudeSessionStore.history(at: url))
+    // Both sides of the boundary, and not the subagent's record.
+    XCTAssertEqual(history.cost.tokens.output, 300)
+  }
 }
 
 /// Prices differ between point releases now, and so does the cache-hit multiplier — a family
