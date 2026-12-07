@@ -527,7 +527,7 @@ final class AgentSession {
 
   /// Read the subagents' records again, off the main thread.
   func refreshSubagents() {
-    guard let home = lastKnownWorktree else { return }
+    guard !isSideChat, let home = lastKnownWorktree else { return }
     let id = self.id
     DispatchQueue.global(qos: .utility).async { [weak self] in
       let worktrees = ClaudeSessionStore.subagents(of: id, worktree: home).compactMap(\.worktree)
@@ -1030,6 +1030,7 @@ final class AgentSession {
   /// makes it safe to call from the same paths `onStateChange` drives: the change would
   /// otherwise reload the column, which reads the session again, which reads the store again.
   func refreshTasks() {
+    guard !isSideChat else { return }
     let latest = ClaudeSessionStore.tasks(id: id)
     guard latest != tasks else { return }
     tasks = latest
@@ -1152,10 +1153,70 @@ final class AgentSession {
   var enginePID: pid_t? { runner?.processID }
   var isRunning: Bool { runner?.isRunning ?? false }
 
-  init(id: UUID = UUID(), worktreeID: UUID, isDetached: Bool = false) {
+  init(id: UUID = UUID(), worktreeID: UUID, isDetached: Bool = false, sideChatOf: UUID? = nil) {
     self.id = id
     self.worktreeID = worktreeID
     self.isDetached = isDetached
+    self.sideChatOf = sideChatOf
+  }
+
+  /// The session this one is a side chat of, or nil for a session of its own.
+  ///
+  /// A side chat is the parent's conversation branched off into an engine that writes nothing
+  /// down and can only read (`ClaudeSession.sideChatArguments`): a question asked beside the work,
+  /// answered with the whole conversation in mind, that leaves no trace in it. With no transcript
+  /// it is in none of the window's lists — the rail, the notes, the restored state are all read
+  /// off a file or written for a row — and lives on its parent's desk as a tab until closed. What
+  /// is read off disk for a session is skipped for one, since there is nothing there to read.
+  let sideChatOf: UUID?
+  var isSideChat: Bool { sideChatOf != nil }
+
+  /// `/btw` in this session's composer: open a side chat on its desk, asking `question` there if
+  /// one came with it. The window owns desks, so the session only says it was asked.
+  var onSideChatRequested: ((_ question: String, _ attachments: [Attachment]) -> Void)?
+
+  /// `/btw` typed into this session's composer — and only there, which is why the composer calls
+  /// this rather than `send` reading the command: a line that arrives any other way (a script, an
+  /// outside client, another session's brief) is a message to the conversation, and opening a tab
+  /// on the window is not its to do. In a side chat there is nowhere further aside to go, so the
+  /// question is asked where it was typed.
+  func askAside(_ question: String, attachments: [Attachment] = []) {
+    guard isSideChat else { return onSideChatRequested?(question, attachments) ?? () }
+    guard !question.isEmpty || !attachments.isEmpty else { return }
+    send(question, attachments: attachments)
+  }
+
+  /// A side chat's engine went. What was said in it was never written down, so another engine
+  /// would be a fresh branch of the parent that has not heard any of it, under a transcript that
+  /// says otherwise — the side chat ends instead, and a new one is the way to ask again.
+  private(set) var hasSideChatEnded = false
+
+  /// The words `/btw` was followed by, or nil when `text` is not the command. The CLI's own name
+  /// for its side question, kept for the side chat the desktop app grew out of it; `-p` does not
+  /// run it (measured on 2.1.330: sent as a message it comes back as a synthetic reply), so it is
+  /// read here and never reaches the engine.
+  /// What a side chat opened on a selection starts with in its composer: the text as a Markdown
+  /// quote, and room under it for the question, which is the person's to write. Cut at
+  /// `sideChatQuoteLimit`, the desktop app's own cap on what Ask in Side Chat carries (read off its
+  /// bundle, 18.35363.2): a selection is something to point at, and the whole of it is in the
+  /// conversation the side chat already holds.
+  static func sideChatDraft(quoting text: String) -> String {
+    var quoted = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if quoted.count > sideChatQuoteLimit {
+      quoted = String(quoted.prefix(sideChatQuoteLimit)) + "…"
+    }
+    let lines = quoted.split(separator: "\n", omittingEmptySubsequences: false)
+    return lines.map { $0.isEmpty ? ">" : "> \($0)" }.joined(separator: "\n") + "\n\n"
+  }
+
+  static let sideChatQuoteLimit = 1500
+
+  static func sideChatQuestion(in text: String) -> String? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.hasPrefix("/btw") else { return nil }
+    let rest = trimmed.dropFirst(4)
+    guard rest.isEmpty || rest.first?.isWhitespace == true else { return nil }
+    return rest.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private var hasLoadedHistory = false
@@ -1202,6 +1263,7 @@ final class AgentSession {
   /// keeps opening a year-long conversation from freezing the window.
   func loadHistoryIfNeeded(at worktreeURL: URL) {
     lastKnownWorktree = worktreeURL
+    guard !isSideChat else { return }
     // Every open, like the task list: a subagent may have reported while nobody was looking.
     refreshSubagents()
     guard !hasLoadedHistory else { return }
@@ -1553,7 +1615,7 @@ final class AgentSession {
   /// scan), and only fires `onStateChange` when the figure actually moved, so a no-op turn does
   /// not churn the UI. The engine has flushed this turn's assistant usage to disk by `result`.
   private func refreshCostEstimate() {
-    guard let worktree = lastKnownWorktree else { return }
+    guard !isSideChat, let worktree = lastKnownWorktree else { return }
     let id = self.id
     DispatchQueue.global(qos: .utility).async { [weak self] in
       let estimate = ClaudeSessionStore.cost(id: id, worktree: worktree)
@@ -1580,7 +1642,7 @@ final class AgentSession {
   /// the conversation's opening message, which for a new one is the message being sent and for
   /// a resumed one has to be read back off the transcript.
   private func askForTitle(opening: String?) {
-    guard let runner, !titleAsked else { return }
+    guard let runner, !titleAsked, !isSideChat else { return }
     titleAsked = true
     let ask = { [weak self, weak runner] (description: String?) in
       guard let description, let runner else { return }
@@ -1681,7 +1743,8 @@ final class AgentSession {
     }
     session.onCommands = { [weak self] commands in self?.takeCommands(commands) }
     session.onRemoteControl = { [weak self] availability in
-      guard let self else { return }
+      // A side chat is not a conversation to put on a phone: nothing of it is kept to come back to.
+      guard let self, !self.isSideChat else { return }
       // This engine's own answer wins over anything the window seeded in.
       self.remoteControl = availability
       self.onRemoteControl?(availability)
@@ -1699,7 +1762,8 @@ final class AgentSession {
     }
     session.onInitializeFailed = { [weak self] _ in self?.handleSignedOut() }
     session.onCapabilities = { [weak self] capabilities in
-      guard let self else { return }
+      // A side chat draws no mod surface: what its mods would draw is its parent's to show.
+      guard let self, !self.isSideChat else { return }
       guard capabilities.contains(ModSurface.capability) else {
         // An engine that takes no surface will never draw what is remembered again.
         self.forgetModMemory()
@@ -1712,6 +1776,15 @@ final class AgentSession {
       // Read before the runner goes: the tail lives on it.
       let stderr = self.runner?.lastError
       self.runner = nil
+      if self.isSideChat {
+        self.hasSideChatEnded = true
+        if !self.deliberateStop {
+          self.append(
+            Transcript.note(
+              "This side chat's engine stopped, and what was said here went with it. Open a new "
+                + "side chat to ask again."))
+        }
+      }
       // The panes were that engine's, drawn by mods it was running: nothing is left to draw them.
       // What they last showed stays up, marked as old, until an engine draws them again.
       if !self.modMemory.isEmpty {
@@ -1831,7 +1904,8 @@ final class AgentSession {
         model: model, permissionMode: permissionMode.rawValue, effort: effort,
         tools: tools, resume: isDetached, fork: forkOrigin, rollbackTo: rollbackAnchor,
         sideSession: origin.map { !$0.detached } ?? false,
-        notesFolder: notesFolder?.path)
+        notesFolder: notesFolder?.path,
+        sideChatOf: sideChatOf)
       // Only a resume needs it said again; every other launch was given `--model`. It queues
       // behind the initialize handshake, so it lands before the first turn opens.
       if let picked = modelPickedWhileDown, isDetached {
@@ -2300,6 +2374,8 @@ final class AgentSession {
     // A signed-out session cannot take a turn — the engine is gone. Drop the line rather than
     // opening a turn that would never be answered; the note already says to run /login.
     if state == .signedOut { return }
+    // A side chat whose engine went has nothing left to say this to (see `hasSideChatEnded`).
+    if hasSideChatEnded { return }
     // The send is the instruction that orders the rail. Stamp it here — for the immediate
     // deliver, a queued type-ahead line, and a redirect alike — so ordering tracks when you
     // last engaged this session, not the agent's own chatter. `/login` and the signed-out drop
@@ -3527,6 +3603,18 @@ final class AgentSession {
       }
       let toolName = request["tool_name"] as? String ?? "tool"
       let input = request["input"] as? [String: Any] ?? [:]
+      // A side chat has no card to put a question on — it reads, and what it may read without
+      // asking is the checkout. Anything past that is refused, and the model is told why rather
+      // than left to try again.
+      if isSideChat {
+        runner?.respondDeny(
+          requestID: requestID,
+          message:
+            "\(toolName) needs the user's approval, which a side chat cannot ask for. Side chats "
+            + "can only read inside the session's working folder; ask in the main conversation "
+            + "for anything else.")
+        return
+      }
       // hukan's own tools answer their own permission: the consent that matters is the tab's
       // grant, asked for by the tool itself when it runs, and a generic Allow in front of that
       // would be the same question twice — the first of them saying nothing about which tab.
@@ -3632,6 +3720,8 @@ final class AgentSession {
       flushQueue()
       onStateChange?()
       refreshCostEstimate()
+      // A side chat has no transcript to price, but its engine keeps the running total itself.
+      if isSideChat, let total = event.payload["total_cost_usd"] as? Double { costUSD = total }
       refreshContextUsage()
       hasEndedTurn = true
       onTurnEnded?(event.payload["result"] as? String, failed)

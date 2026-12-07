@@ -329,6 +329,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
     running.onOpenURL = { [weak self] url in self?.openFromTranscript(url) ?? false }
     running.onOpenFile = { [weak self] url in self?.openPath(url) }
+    running.onAskInSideChat = { [weak self] session, text in
+      guard let self else { return }
+      let draft = AgentSession.sideChatDraft(quoting: text)
+      guard self.files.desk.askInSideChat(of: session, quoting: draft) else {
+        return session.note(Self.noSideChatYet)
+      }
+    }
     // A link in a mod pane opens on its session's desk, by the transcript's rule.
     files.desk.onModPaneReleasesKeyboard = { [weak self] in self?.focusComposer() }
     files.desk.onStartModSession = { [weak self] deskID in
@@ -344,6 +351,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       guard let self, let session = self.workspace.session(id: deskID) else { return }
       self.openTag(url, of: session)
     }
+    files.desk.onSideChatOpenURL = { [weak self] url in self?.openFromTranscript(url) ?? false }
+    files.desk.onSideChatOpenFile = { [weak self] url in self?.openPath(url) }
     workspace.onSessionsChanged = { [weak self] in self?.reload() }
     rail.onSelectWorktree = { [weak self] worktreeID in
       guard let self else { return }
@@ -1708,6 +1717,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     // It is the teardown closing a repository does, run over the lot; nothing on disk is touched,
     // so every one of these sessions resumes where it stopped.
     workspace.dropWorktrees(workspace.worktrees)
+    // The side chats are engines too, and on no list the teardown above walks: they are the desk's.
+    files.desk.retireSideChats()
     // Nothing left to march off — start the next window centred, not partway down a staircase.
     if WorkspaceWindowController.all.isEmpty { WorkspaceWindowController.cascadePoint = nil }
   }
@@ -2140,6 +2151,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       self.tagsChanged(session)
     }
     session.onLoginRequested = { [weak self] verb in self?.runLogin(verb, for: session) }
+    session.onSideChatRequested = { [weak self, weak session] question, attachments in
+      guard let self, let session else { return }
+      self.openSideChat(of: session, asking: question, attachments: attachments)
+    }
     // The tools hukan hosts for the engine act on the desk, which holds every worktree's tabs;
     // the session says which worktree.
     session.onBrowserTool = { [weak self, weak session] call, done in
@@ -3078,6 +3093,21 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// It is `claude auth <verb>`, not `claude <verb>`: current Claude Code keeps auth under the
   /// `auth` subcommand, and a bare `claude login` treats "login" as a *prompt* — it opens an
   /// ordinary chat instead of signing in, so the sign-in silently never happens.
+  /// Open a side chat of `session` on its desk (`WorktreeDeskViewController.openSideChat`), or say
+  /// in its conversation why not.
+  func openSideChat(
+    of session: AgentSession, asking question: String, attachments: [Attachment] = [],
+    draft: String = ""
+  ) {
+    guard
+      files.desk.openSideChat(
+        of: session, asking: question, attachments: attachments, draft: draft)
+    else { return session.note(Self.noSideChatYet) }
+  }
+
+  private static let noSideChatYet =
+    "A side chat branches this conversation, and there is none yet: send a message first."
+
   private func runLogin(_ verb: String, for session: AgentSession) {
     // The verb is a fixed literal, never user input. Handed over by `ExternalTerminal`, which is
     // the one way out to a real shell — the upgrade takes the same road for the opposite reason.

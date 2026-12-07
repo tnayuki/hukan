@@ -8,9 +8,14 @@ import AppKit
 enum CommandCompletion {
   /// hukan runs `/login` and `/logout` itself — they need a real TTY for their browser flow and
   /// cannot go over stream-json (see `AgentSession.onLoginRequested`) — so the engine, which is
-  /// only asked about commands it would run, never lists them. They are the one place a command
-  /// is named in hukan's own source, and that is the reason.
+  /// only asked about commands it would run, never lists them. `/btw` is the same case the other
+  /// way round: `-p` does not run it, and what it opens is the window's (a side chat, see
+  /// `AgentSession.sideChatOf`). They are the only commands named in hukan's own source, and
+  /// that is the reason.
   static let intercepted = [
+    ClaudeCommand(
+      name: "btw", description: "Ask aside in a side chat that only reads and is not kept",
+      argumentHint: "[question]", aliases: []),
     ClaudeCommand(
       name: "login", description: "Sign in to Claude, in a terminal", argumentHint: "",
       aliases: []),

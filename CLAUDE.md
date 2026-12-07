@@ -79,7 +79,7 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
 | File | Covers |
 | --- | --- |
 | `docs/model.md` | Most of the principles above, in full |
-| `docs/desk.md` | Maximize and double-click, ⌘T allocation, tab restoration, unsaved edits on close, terminal tab names, outside paths and `$EDITOR`, column minimum widths |
+| `docs/desk.md` | Maximize and double-click, ⌘T allocation, tab restoration, unsaved edits on close, terminal tab names, outside paths and `$EDITOR`, column minimum widths, side chats |
 | `docs/rail.md` | Rail history, the session list and its order, groups, archiving, sessions started elsewhere, names, tags, copying a session's path and id, id spelling |
 | `docs/transcript.md` | The document view, links, tables, code blocks, token double-click, find, fork and roll back, the task card, following another process's transcript |
 | `docs/composer.md` | Slash completion and completion from past prompts |

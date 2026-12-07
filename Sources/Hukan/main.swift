@@ -125,8 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // The sessions being deleted are in it too: their engines are mid-exit, and one nobody
     // closes is orphaned exactly like any other — while the unlink each is waiting for has to
     // land before we go, or the conversation is back on the rail next launch.
+    // And the side chats, which are on the desks rather than in the workspace.
     let sessions = WorkspaceWindowController.all.flatMap {
-      $0.workspace.sessions + $0.workspace.closingSessions
+      $0.workspace.sessions + $0.workspace.closingSessions + $0.deskForScripting.sideChatSessions
     }
     func waitWhileRunning(upTo seconds: TimeInterval) {
       let deadline = Date().addingTimeInterval(seconds)

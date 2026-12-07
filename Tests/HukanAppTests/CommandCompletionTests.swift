@@ -112,9 +112,9 @@ final class CommandCompletionTests: XCTestCase {
 
   /// hukan runs these two itself, so the engine never lists them — and without them the one
   /// command a signed-out session needs would be the one the list could not offer.
-  func testLoginAndLogoutAreAddedByHukan() {
+  func testLoginLogoutAndBtwAreAddedByHukan() {
     let names = CommandCompletion.intercepted.map(\.name)
-    XCTAssertEqual(names, ["login", "logout"])
+    XCTAssertEqual(names, ["btw", "login", "logout"])
     XCTAssertEqual(
       CommandCompletion.matches("log", in: roster + CommandCompletion.intercepted).map(\.name),
       ["login", "logout"])

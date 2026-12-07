@@ -96,6 +96,13 @@ it; *Roll Back to Before This Message* cuts this conversation to the same point 
 first. Neither deletes anything, and neither touches the worktree's files. A session another
 process holds can be forked, but not rolled back.
 
+**Side chats.** `/btw` in the composer — with a question or without — or Ask in Side Chat on a
+selection in the conversation opens a side chat on the session's desk: a tab holding everything
+the session has said, where you can ask about it without the session hearing. Ask in Side Chat
+quotes the selection in the side chat already open, if there is one, and leaves the question to
+you. A side chat reads files in the checkout and does nothing else, writes no transcript, and is
+gone once its tab is closed.
+
 **Worktrees.** Repositories are opened and closed; their worktrees are enumerated from git, never
 stored. The rail lists a repository's sessions under its heading, whichever worktree each is in:
 the line under a session's title names the branch it stands on, then its tags, and the

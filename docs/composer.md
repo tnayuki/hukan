@@ -25,7 +25,12 @@ and the reasoning behind it; read the file before changing the area it covers.
   only the first, while a session whose own engine has answered keeps that answer.
   `/login` and `/logout` are the exception hukan supplies itself: the engine lists only
   commands it would run, and those two it hands back to be run in a terminal, so the one command
-  a signed-out session needs is the one its engine could never have named.
+  a signed-out session needs is the one its engine could never have named. `/btw` is the third,
+  for the opposite reason: `-p` does not run it (sent as a message it comes back as a synthetic
+  reply), and what it opens is the window's — a side chat (`docs/desk.md`). Unlike those two it
+  is read by the composer and not by the session's `send`: a line that reaches a session any
+  other way — a script, an outside client, another session's brief — is a message to the
+  conversation, and an outside client decides nothing about the window.
 - **What has already been asked completes too, and the bridge is the reading.** The composer is
   ASCII when the input method is off and the prompts typed here are Japanese — 97% of 13,000
   sends — so the two are joined by how a prompt *reads* rather than by its characters: `kentou`

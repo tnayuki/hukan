@@ -158,3 +158,46 @@ and the reasoning behind it; read the file before changing the area it covers.
   arrangement belonging to a mode that will not be there next time, and the widths from before
   it are the ones that still mean something. `ToolbarRowFitsTests` measures both modes, and that
   the columns widen and hand the width back while the window stays open.
+- **A side chat is the conversation branched off into an engine that reads and keeps nothing,
+  on its session's desk as a tab.** `/btw` in the composer, or Ask in Side Chat on a selection
+  in the transcript, opens one: `claude -p --resume <session> --fork-session
+  --no-session-persistence`, so it starts holding everything the session has said and writes
+  no transcript (measured on 2.1.330: the parent's jsonl byte-identical after a three-message
+  side chat, and no file for the branch). **Ask in Side Chat asks nothing by itself**: it quotes
+  the selection, cut at 1500 characters, under what is being typed in the side chat already open
+  on the desk — the one showing, else the newest — and opens a new one only when there is none.
+  That is the app's own behaviour (18.35363.2: its selection is staged as context, never sent,
+  and handed to an open side chat first), and the reason is the same: what to ask about a passage
+  is the person's to say, and an aside is usually one line of thought, which a tab per selection
+  would scatter. The quote is text in the composer rather than the app's separate context, so it
+  can be edited or cut like anything typed. It is the desktop app's side chat (read off its bundle,
+  18.19841.1), not the CLI's `/btw`: that one is the stream's `side_question` control request,
+  which answers in one call with no tools at all, and the app keeps it for its own summaries while
+  its `/btw` opens the fork. A question asked aside is mostly *where is this* or *what did that
+  mean*, so the answer that matters is the one that can open the file; one process more per open
+  side chat is what that costs. **Reading only, by flags and a refusal**: `--tools
+  Read,Grep,Glob` cuts the built-in tools but leaves every MCP server in — the account's
+  connectors, Gmail's send and Drive's trash among them (measured) — so `--strict-mcp-config` with
+  no `--mcp-config` loads none, and none of hukan's own servers is hosted for it; no settings
+  file is read (`--setting-sources ""`, the app's `settingSources: []`) and `disableAllHooks` is
+  passed besides, so a hook someone configured does not run for an aside; a read that
+  would need approval (outside the checkout) is refused with the reason, since a side chat has
+  nowhere to put a card. **No transcript means no row**, by construction rather than by
+  filtering: the rail, the notes and the restored state are all read off a file or written for
+  a row, and a side chat is in none of them. The one thing that did list it was Claude Code's
+  process registry, which put up a held "New session" for as long as the side chat was open — so
+  the pid of every side chat engine is remembered while it runs and a registry record carrying
+  one is never adopted. The pid names exactly the records that are side chats'; skipping every
+  process hukan is the parent of was tried first and is only a proxy for it. The tab is not
+  saved, since there is nothing on disk to come back to, and closing it stops the engine, as
+  closing the window or quitting does — both walk the desks' side chats beside the sessions, and
+  a tab just closed stays on that list until its engine has actually exited, since a stop only
+  asks and a quit right after it would cut the escalation short. **An engine that goes ends the
+  side chat**: the composer is disabled and a note says so, rather than the next send branching
+  the parent afresh — an engine that has heard none of the side chat, under a transcript that
+  shows it all. A new side chat is the way to ask again. It
+  opens only on a session that has a transcript, since a branch of nothing would be an empty
+  conversation with the wrong name. No
+  permission mode, effort or Remote Control in its header: it asks nobody anything, an effort
+  change would relaunch and branch the parent afresh, and a conversation that keeps nothing is
+  not one to put on a phone.

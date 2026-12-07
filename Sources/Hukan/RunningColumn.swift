@@ -275,6 +275,19 @@ final class RunningColumnViewController: NSViewController {
   /// A file named in the transcript, opened from the right-click menu. Where it opens is the
   /// window's, by the one resolution every outside path takes.
   var onOpenFile: ((URL) -> Void)?
+  /// A selection in the conversation was asked about aside: the window opens a side chat of the
+  /// session on screen with the text quoted in its composer.
+  var onAskInSideChat: ((AgentSession, String) -> Void)? {
+    didSet {
+      textView.onAskAboutSelection =
+        onAskInSideChat == nil
+        ? nil
+        : { [weak self] text in
+          guard let self, let session = self.attached else { return }
+          self.onAskInSideChat?(session, text)
+        }
+    }
+  }
   /// Ask the window for the whole width, or to put the other columns back — the desk's
   /// `onSetMaximized` for the column beside it. The columns are the window's, so maximizing is
   /// asked for here, never done here.
@@ -322,11 +335,42 @@ final class RunningColumnViewController: NSViewController {
 
   required init?(coder: NSCoder) { fatalError() }
 
+  /// The side chat this column draws, when it draws one rather than the rail's selection — the
+  /// column on a side chat's desk tab. The same transcript, composer and header, less what does
+  /// not apply to a conversation nobody can resume: no fork or roll back (they cut a transcript),
+  /// no permission mode (a side chat only reads), no effort (a launch setting, and relaunching
+  /// would branch the parent afresh) and no Remote Control.
+  private(set) var sideChat: AgentSession?
+
+  convenience init(sideChat session: AgentSession) {
+    self.init()
+    sideChat = session
+    textView.messageActions = []
+  }
+
+  /// Add `text` after what the composer already holds — a selection asked about in a side chat that
+  /// is already open, under whatever was being typed there.
+  func appendToDraft(_ text: String) {
+    guard let session = sideChat ?? attached else { return }
+    let held = isViewLoaded ? input.stringValue : session.draft
+    let gap = held.isEmpty || held.hasSuffix("\n\n") ? "" : held.hasSuffix("\n") ? "\n" : "\n\n"
+    session.draft = held + gap + text
+    if isViewLoaded { input.stringValue = session.draft }
+  }
+
   override func loadView() {
     input.translatesAutoresizingMaskIntoConstraints = false
     input.onSend = { [weak self] text, attachments in
       guard let self else { return }
+      // `/btw` is the composer's to read, never `send`'s (see `AgentSession.askAside`) — and an
+      // aside is not a prompt to offer again in the worktree's list.
+      if let question = AgentSession.sideChatQuestion(in: text) {
+        self.attached?.askAside(question, attachments: attachments)
+        return
+      }
       self.attached?.send(text, attachments: attachments)
+      // Nor is a question typed in a side chat.
+      if self.sideChat != nil { return }
       // What was just sent is a past prompt from here on. The history is read once when the
       // repository is first asked for it, so without this the one prompt the list could never
       // offer is the one typed a minute ago.
@@ -357,6 +401,8 @@ final class RunningColumnViewController: NSViewController {
     // on screen is escaped first and only then the turn is interrupted.
     input.onStop = { [weak self] in
       guard let self else { return }
+      // The window's interrupt is aimed at the rail's selection, which a side chat is not.
+      if let sideChat = self.sideChat { return sideChat.interrupt() }
       NSApp.sendAction(
         #selector(WorkspaceWindowController.interruptSession(_:)), to: nil, from: self)
     }
@@ -1207,6 +1253,20 @@ final class RunningColumnViewController: NSViewController {
     emptyState = nil
     inputTopConstraint.isActive = true
 
+    if let sideChat {
+      // Nothing to choose and no card to show: a side chat asks no one anything (its approvals
+      // are refused, `AgentSession`), so the conversation and the composer are the whole of it.
+      attach(sideChat)
+      input.isEnabled = !sideChat.hasSideChatEnded
+      input.commands = []
+      titleLabel.stringValue = sideChat.title.map { "Side chat — \($0)" } ?? "Side chat"
+      costLabel.stringValue = Self.formatCost(sideChat.costUSD, approximate: false)
+      costLabel.toolTip = nil
+      applyContextUsage(sideChat.contextUsage)
+      refreshComposerAccessories()
+      return
+    }
+
     guard let workspace, let worktreeID = workspace.selectedWorktreeID,
       workspace.worktree(id: worktreeID) != nil
     else {
@@ -1436,8 +1496,10 @@ final class RunningColumnViewController: NSViewController {
 
   /// Mirror the session's bridge into the header's antenna.
   private func refreshRemoteControl(_ session: AgentSession?) {
+    modePicker.isHidden = sideChat != nil
+    effortPicker.isHidden = sideChat != nil
     let display = RemoteControlDisplay(session: session)
-    remoteToggle.isHidden = !display.isShown
+    remoteToggle.isHidden = !display.isShown || sideChat != nil
     remoteToggle.isEnabled = display.isEnabled
     remoteToggle.setOn(display.isOn)
     remoteToggle.toolTip = display.toolTip

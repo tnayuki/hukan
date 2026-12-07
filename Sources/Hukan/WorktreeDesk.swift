@@ -330,6 +330,19 @@ final class WorktreeDeskViewController: NSViewController {
     init(pane: ModPaneViewController) { self.pane = pane }
   }
 
+  /// A side chat on the session's desk (`AgentSession.sideChatOf`): its own engine, drawn by the
+  /// column the session's conversation is. Never saved, since it writes nothing down to come back
+  /// to, and closing the tab stops its engine — the conversation goes with it.
+  private final class SideChatTab {
+    let id = UUID()
+    let session: AgentSession
+    let pane: RunningColumnViewController
+    init(session: AgentSession) {
+      self.session = session
+      pane = RunningColumnViewController(sideChat: session)
+    }
+  }
+
   /// One open commit: its own read-only pane, kept per session like the rest of the desk. The
   /// oid is the identity — a commit is an object of the repository, not of the worktree, so the
   /// same one opened from two worktrees is the same text; what is per-session is which commits
@@ -372,11 +385,13 @@ final class WorktreeDeskViewController: NSViewController {
       let commits = commitTabsByDesk.removeValue(forKey: id) ?? []
       let machines = machineTabsByDesk.removeValue(forKey: id) ?? []
       let mods = modTabsByDesk.removeValue(forKey: id) ?? []
+      let sideChats = sideChatTabsByDesk.removeValue(forKey: id) ?? []
       let order = tabOrderByDesk.removeValue(forKey: id)
       let selected = surfaceByDesk.removeValue(forKey: id)
       let panes: [NSViewController] =
         files.map { $0.content } + browsers.map { $0.pane }
         + commits.map { $0.content } + machines.map { $0.pane } + mods.map { $0.pane }
+        + sideChats.map { $0.pane }
       for pane in panes {
         if pane.isViewLoaded { pane.view.removeFromSuperview() }
         pane.removeFromParent()
@@ -392,6 +407,8 @@ final class WorktreeDeskViewController: NSViewController {
         desk.machineTabsByDesk[id] = machines
         desk.modTabsByDesk[id] = mods
         for tab in mods { desk.wire(tab, in: id) }
+        desk.sideChatTabsByDesk[id] = sideChats
+        for tab in sideChats { desk.wire(tab, in: id) }
         desk.tabOrderByDesk[id] = order
         desk.surfaceByDesk[id] = selected
         for tab in files { desk.wire(tab, in: id) }
@@ -441,6 +458,7 @@ final class WorktreeDeskViewController: NSViewController {
   private var commitTabsByDesk: [UUID: [CommitTab]] = [:]
   private var machineTabsByDesk: [UUID: [MachineTab]] = [:]
   private var modTabsByDesk: [UUID: [ModTab]] = [:]
+  private var sideChatTabsByDesk: [UUID: [SideChatTab]] = [:]
   private var terminals: [TerminalSession] = []
   /// The worktree the desk's session is in now — what a file tab follows to.
   private var deskWorktreeID: UUID? {
@@ -461,6 +479,7 @@ final class WorktreeDeskViewController: NSViewController {
     case commit(UUID)
     case machine(UUID)
     case mod(UUID)
+    case sideChat(UUID)
   }
   /// Which tab is showing, per desk — so the rail's selection moving away and coming back lands on
   /// the tab that was being read. The view holds every session's tabs at once and only shows one
@@ -490,6 +509,7 @@ final class WorktreeDeskViewController: NSViewController {
   private var commitTabs: [CommitTab] { deskID.flatMap { commitTabsByDesk[$0] } ?? [] }
   private var machineTabs: [MachineTab] { deskID.flatMap { machineTabsByDesk[$0] } ?? [] }
   private var modTabs: [ModTab] { deskID.flatMap { modTabsByDesk[$0] } ?? [] }
+  private var sideChatTabs: [SideChatTab] { deskID.flatMap { sideChatTabsByDesk[$0] } ?? [] }
 
   /// The commit tab showing right now, when the desk is on one. The scripting surface's handle on
   /// it: a commit tab has no specifier of its own, and checking one by clicking at coordinates is
@@ -589,6 +609,8 @@ final class WorktreeDeskViewController: NSViewController {
       commitTabs.first { $0.id == id }?.content.performFind(sender)
     case .browser(let id):
       browserTabs.first { $0.id == id }?.pane.performFind(sender)
+    case .sideChat(let id):
+      sideChatTabs.first { $0.id == id }?.pane.performFind(sender)
     case .machine, .mod, .none:
       break
     }
@@ -597,7 +619,7 @@ final class WorktreeDeskViewController: NSViewController {
   /// How many tabs the desk holds — ⌃⇥ tab-cycling validates on more than one.
   var tabCount: Int {
     fileTabs.count + browserTabs.count + commitTabs.count + terminals.count + machineTabs.count
-      + modTabs.count
+      + modTabs.count + sideChatTabs.count
   }
 
   /// The tabs in strip order, so ⌃⇥ / ⌃⇧⇥ walk them the way they read: the order kept in
@@ -616,6 +638,7 @@ final class WorktreeDeskViewController: NSViewController {
       + terminals.map { .terminal($0.id) }
       + (machineTabsByDesk[deskID] ?? []).map { .machine($0.id) }
       + (modTabsByDesk[deskID] ?? []).map { .mod($0.id) }
+      + (sideChatTabsByDesk[deskID] ?? []).map { .sideChat($0.id) }
     let known = (tabOrderByDesk[deskID] ?? []).filter(present.contains)
     return known + present.filter { !known.contains($0) }
   }
@@ -643,7 +666,7 @@ final class WorktreeDeskViewController: NSViewController {
                 != nil
             else { return nil }
             return .init(deskID: session.id, kind: .machine)
-          case .mod, .none: return nil
+          case .mod, .sideChat, .none: return nil
           }
         }
     }
@@ -666,6 +689,7 @@ final class WorktreeDeskViewController: NSViewController {
         in: session.id, terminals: workspace.terminals(inDesk: session.id)
       ).filter { surface in
         if case .mod = surface { return false }
+        if case .sideChat = surface { return false }
         guard case .machine(let id) = surface else { return true }
         return machineTabsByDesk[session.id]?.first(where: { $0.id == id })?.pane.machineID != nil
       }
@@ -990,6 +1014,10 @@ final class WorktreeDeskViewController: NSViewController {
       if let key = machineTabs.first(where: { $0.id == id })?.pane.keyView {
         view.window?.makeFirstResponder(key)
       }
+    case .sideChat(let id):
+      if let pane = sideChatTabs.first(where: { $0.id == id })?.pane {
+        view.window?.makeFirstResponder(pane.inputField)
+      }
     case .file, .commit, .mod, .none:
       break
     }
@@ -1207,6 +1235,125 @@ final class WorktreeDeskViewController: NSViewController {
     tab.pane.onStartSession = { [weak self] in self?.onStartModSession?(deskID) }
   }
 
+  /// Hang a side chat's column on this desk, its links opening the way the conversation's do.
+  private func wire(_ tab: SideChatTab, in deskID: UUID) {
+    addChild(tab.pane)
+    tab.pane.workspace = workspace
+    tab.pane.onOpenURL = { [weak self] url in self?.onSideChatOpenURL?(url) ?? false }
+    tab.pane.onOpenFile = { [weak self] url in self?.onSideChatOpenFile?(url) }
+    tab.session.onStateChange = { [weak self, weak tab] in
+      guard let self, let tab else { return }
+      if tab.pane.isViewLoaded { tab.pane.reload() }
+      // The label follows the first question, the way a session's row follows its first message.
+      self.tabButtons[.sideChat(tab.id)]?.title = Self.sideChatLabel(tab.session)
+    }
+  }
+
+  /// Stop a side chat's engine and take its column down. Nothing is asked: it holds nothing that
+  /// would be lost but the conversation itself, which is what closing it means.
+  private func retire(_ tab: SideChatTab) {
+    let session = tab.session
+    session.onStateChange = nil
+    // On the quit list until the engine is actually gone: a stop only asks, and escalates after a
+    // grace period that a quit right after the close would otherwise cut short.
+    retiringSideChats.append(session)
+    session.stop { [weak self] in self?.retiringSideChats.removeAll { $0 === session } }
+    tab.pane.removeFromParent()
+  }
+
+  /// Side chats whose tab is gone and whose engine is still on its way out (`retire`).
+  private var retiringSideChats: [AgentSession] = []
+
+  private static func sideChatLabel(_ session: AgentSession) -> String {
+    session.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Side chat"
+  }
+
+  /// A side chat's transcript asked to open a link or a file — the window's, as the conversation's.
+  var onSideChatOpenURL: ((URL) -> Bool)?
+  var onSideChatOpenFile: ((URL) -> Void)?
+
+  /// Open a side chat of `parent` on its desk and show it: the parent's conversation as it stands,
+  /// branched into an engine that only reads and writes nothing down (`AgentSession.sideChatOf`).
+  /// `question` is asked at once when there is one; otherwise `draft` waits in its composer.
+  ///
+  /// Refused — false, nothing opened — while the parent has no transcript: a session that has not
+  /// been spoken to has no conversation to branch, and the engine would start an empty one.
+  ///
+  /// The transcript is looked for where it was filed and the engine runs in the checkout the
+  /// session stands in now — the two differ for a session whose worktree git stopped listing, the
+  /// way a session's own resume does (`Workspace.transcriptHome`).
+  @discardableResult
+  func openSideChat(
+    of parent: AgentSession, asking question: String, attachments: [Attachment] = [],
+    draft: String = ""
+  ) -> Bool {
+    loadViewIfNeeded()
+    guard let workspace, let home = workspace.transcriptHome(of: parent),
+      let checkout = workspace.worktree(id: parent.worktreeID)?.url,
+      ClaudeSessionStore.isResumable(id: parent.id, worktree: home)
+    else { return false }
+    let session = AgentSession(worktreeID: parent.worktreeID, sideChatOf: parent.id)
+    session.model = parent.model
+    session.effort = parent.effort
+    session.draft = draft
+    session.onNeedsStart = { [weak session] in session?.start(at: checkout, holdIdle: true) }
+    let tab = SideChatTab(session: session)
+    wire(tab, in: parent.id)
+    sideChatTabsByDesk[parent.id, default: []].append(tab)
+    // Up at once rather than at the first send: the branch reads the whole conversation in, and
+    // that is better spent while the question is being typed.
+    session.start(at: checkout, holdIdle: true)
+    if !question.isEmpty || !attachments.isEmpty {
+      session.send(question, attachments: attachments)
+    }
+    guard parent.id == deskID else { return true }
+    let previous = orderedSurfaces
+    surface = .sideChat(tab.id)
+    reconcileSurface(previous: previous)
+    rebuildTabBar()
+    applySurface()
+    view.window?.makeFirstResponder(tab.pane.inputField)
+    return true
+  }
+
+  /// Ask in Side Chat on a selection in `parent`'s conversation: the quote goes to a side chat
+  /// already open on its desk — the one showing, else the newest — and only when there is none does
+  /// a new one open, as the desktop app does (18.35363.2). An aside is usually one line of thought,
+  /// and a tab per selection would scatter it. False only where `openSideChat` refuses.
+  @discardableResult
+  func askInSideChat(of parent: AgentSession, quoting draft: String) -> Bool {
+    loadViewIfNeeded()
+    let tabs = sideChatTabsByDesk[parent.id] ?? []
+    var showing: SideChatTab?
+    if parent.id == deskID, case .sideChat(let id) = surface {
+      showing = tabs.first { $0.id == id }
+    }
+    guard let tab = showing ?? tabs.last else {
+      return openSideChat(of: parent, asking: "", draft: draft)
+    }
+    tab.pane.appendToDraft(draft)
+    guard parent.id == deskID else { return true }
+    let previous = orderedSurfaces
+    surface = .sideChat(tab.id)
+    reconcileSurface(previous: previous)
+    rebuildTabBar()
+    applySurface()
+    view.window?.makeFirstResponder(tab.pane.inputField)
+    return true
+  }
+
+  /// Every side chat on every desk — what quitting stops along with the sessions.
+  var sideChatSessions: [AgentSession] {
+    sideChatTabsByDesk.values.flatMap { $0.map(\.session) } + retiringSideChats
+  }
+
+  /// Stop every side chat and take its tab: the window is closing, and with it the only way to
+  /// reach them.
+  func retireSideChats() {
+    for tabs in sideChatTabsByDesk.values { tabs.forEach(retire) }
+    sideChatTabsByDesk = [:]
+  }
+
   /// The notice over a remembered pane asked for its session (the desk) to be started.
   var onStartModSession: ((UUID) -> Void)?
 
@@ -1387,7 +1534,7 @@ final class WorktreeDeskViewController: NSViewController {
       guard let tab = commitTabs.first(where: { $0.id == id }), tab.isPreview else { return false }
       tab.isPreview = false
       return true
-    case .browser, .terminal, .machine, .mod, .none:
+    case .browser, .terminal, .machine, .mod, .sideChat, .none:
       return false
     }
   }
@@ -1572,6 +1719,13 @@ final class WorktreeDeskViewController: NSViewController {
       return
         "mod       \(tab.pane.pane.title)  (\(tab.pane.pane.plugin))  (\(tab.pane.stateDescription))"
         + outline
+    case .sideChat(let id):
+      guard let tab = sideChatTabs.first(where: { $0.id == id }) else { return "side chat" }
+      // Its state, then what it said last — the transcript's tail, which is what a script reads
+      // to see that a question was answered.
+      let said = tab.session.transcript.string.trimmingCharacters(in: .whitespacesAndNewlines)
+      let tail = said.split(separator: "\n").suffix(3).map { "\n          \($0)" }.joined()
+      return "side chat \(tab.session.title ?? "")  (\(tab.session.state))" + tail
     case .machine(let id):
       guard let tab = machineTabs.first(where: { $0.id == id }) else { return "machine" }
       let pending = tab.pane.isPending ? "  (unread)" : ""
@@ -2473,6 +2627,14 @@ final class WorktreeDeskViewController: NSViewController {
       }
       removeMachineTab(id, in: deskID)
       return true
+    case .sideChat(let id):
+      guard let deskID, var tabs = sideChatTabsByDesk[deskID],
+        let index = tabs.firstIndex(where: { $0.id == id })
+      else { return true }
+      retire(tabs[index])
+      tabs.remove(at: index)
+      sideChatTabsByDesk[deskID] = tabs
+      return true
     case .mod(let id):
       // The pane is the engine's: closing the tab asks it to close the pane, and the tab goes now
       // rather than when the roster comes back. A mod that refuses has its pane put back by the
@@ -2648,6 +2810,10 @@ final class WorktreeDeskViewController: NSViewController {
       for tab in modTabsByDesk[key] ?? [] { tab.pane.removeFromParent() }
       modTabsByDesk[key] = nil
     }
+    for key in sideChatTabsByDesk.keys where !live.contains(key) {
+      for tab in sideChatTabsByDesk[key] ?? [] { retire(tab) }
+      sideChatTabsByDesk[key] = nil
+    }
     for key in machineTabsByDesk.keys where !live.contains(key) {
       for tab in machineTabsByDesk[key] ?? [] {
         tab.pane.retire(deleting: false)
@@ -2680,6 +2846,7 @@ final class WorktreeDeskViewController: NSViewController {
     // collapses it.
     let machines = machineTabs
     let mods = modTabs
+    let sideChats = sideChatTabs
     let total = tabCount
     defer { onTabsChanged?() }
     guard total > 0 else {
@@ -2769,6 +2936,15 @@ final class WorktreeDeskViewController: NSViewController {
           image: NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: nil),
           selected: surface == item)
         tab.toolTip = "\(mod.pane.pane.title) — \(mod.pane.pane.plugin)"
+        tabs.append(tab)
+      case .sideChat(let id):
+        guard let chat = sideChats.first(where: { $0.id == id }) else { continue }
+        let tab = makeTab(
+          index: index, title: Self.sideChatLabel(chat.session),
+          image: NSImage(
+            systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: nil),
+          selected: surface == item, surface: item)
+        tab.toolTip = "Side chat — reads only, and is gone once closed"
         tabs.append(tab)
       case .machine(let id):
         guard let machine = machines.first(where: { $0.id == id }) else { continue }
@@ -3207,6 +3383,13 @@ final class WorktreeDeskViewController: NSViewController {
     switch surface {
     case .none:
       setSurfaceView(placeholder)
+    case .sideChat(let id):
+      if let tab = sideChatTabs.first(where: { $0.id == id }) {
+        tab.pane.reload()
+        setSurfaceView(tab.pane.view)
+      } else {
+        setSurfaceView(placeholder)
+      }
     case .mod(let id):
       if let tab = modTabs.first(where: { $0.id == id }) {
         setSurfaceView(tab.pane.view)

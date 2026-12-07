@@ -452,6 +452,54 @@ final class ClaudeSession {
   ]
   .joined(separator: "\n")
 
+  /// What a side chat may use: reading, and nothing else. The desktop app's side chat gets the
+  /// same three (read off its bundle, 18.19841.1), for the same reason — it is a question asked
+  /// beside the work, and anything that changes the checkout is the main conversation's to do.
+  static let sideChatTools = ["Read", "Grep", "Glob"]
+
+  /// The launch of a side chat: the session `parent`'s conversation as it stands, branched off
+  /// into a process that writes nothing down.
+  ///
+  /// `--fork-session` copies the conversation rather than continuing it, so the parent's file is
+  /// only read, and `--no-session-persistence` keeps the copy off disk — no transcript, so no row
+  /// on the rail and nothing to resume (measured on 2.1.330: the parent's jsonl byte-identical
+  /// after a three-message side chat, and no file for the branch). `--tools` cuts the built-in
+  /// tools down, but not an MCP server's — the account's connectors, a plugin's — which is what
+  /// `--strict-mcp-config` with no `--mcp-config` is for: it loads none of them. Nor are any
+  /// settings files read (`--setting-sources ""`, as the app's `settingSources: []`), so no hook
+  /// a user or a project configured runs for an aside — and `disableAllHooks` says so again in
+  /// case a source is read anyway (measured on 2.1.330: a `UserPromptSubmit` hook passed in
+  /// `--settings` ran without it and not with it). Nothing else of
+  /// hukan's launch rides along: the permission mode is the engine's default, so a read outside
+  /// the checkout asks, and the asking is refused (`AgentSession`); and no system prompt is
+  /// appended, since a resumed conversation runs on the one it was begun with.
+  static func sideChatArguments(id: UUID, parent: UUID, effort: String = "default") -> [String] {
+    var arguments = [
+      "-p",
+      "--verbose",
+      "--input-format", "stream-json",
+      "--output-format", "stream-json",
+      "--include-partial-messages",
+      "--replay-user-messages",
+      "--permission-prompt-tool", "stdio",
+      "--permission-mode", "default",
+    ]
+    if effort != "default" && !effort.isEmpty {
+      arguments += ["--effort", effort]
+    }
+    arguments += [
+      "--resume", ClaudeSessionStore.name(parent),
+      "--fork-session",
+      "--session-id", ClaudeSessionStore.name(id),
+      "--no-session-persistence",
+      "--tools", sideChatTools.joined(separator: ","),
+      "--strict-mcp-config",
+      "--setting-sources", "",
+      "--settings", #"{"disableAllHooks":true}"#,
+    ]
+    return arguments
+  }
+
   /// The engine's argv after the binary, in one place so a test can read it without launching
   /// anything. `conversationArguments` is the resume/fork/rollback slice of the same list.
   static func launchArguments(
@@ -519,12 +567,15 @@ final class ClaudeSession {
   func start(
     model: String = "default", permissionMode: String = "default", effort: String = "default",
     tools: [String]? = nil, resume: Bool = false, fork: ForkPoint? = nil,
-    rollbackTo: String? = nil, sideSession: Bool = false, notesFolder: String? = nil
+    rollbackTo: String? = nil, sideSession: Bool = false, notesFolder: String? = nil,
+    sideChatOf parent: UUID? = nil
   ) throws {
-    let arguments = Self.launchArguments(
-      id: id, model: model, permissionMode: permissionMode, effort: effort, tools: tools,
-      resume: resume, fork: fork, rollbackTo: rollbackTo, sideSession: sideSession,
-      notesFolder: notesFolder)
+    let arguments =
+      parent.map { Self.sideChatArguments(id: id, parent: $0, effort: effort) }
+      ?? Self.launchArguments(
+        id: id, model: model, permissionMode: permissionMode, effort: effort, tools: tools,
+        resume: resume, fork: fork, rollbackTo: rollbackTo, sideSession: sideSession,
+        notesFolder: notesFolder)
 
     process.executableURL = URL(fileURLWithPath: Self.shell)
     process.arguments = ["-ilc", Self.launchScript, "hukan"] + arguments
@@ -552,6 +603,7 @@ final class ClaudeSession {
       self?.consume(data)
     }
     process.terminationHandler = { [weak self] process in
+      Self.noteSideChatEngine(process.processIdentifier, running: false)
       self?.stdoutPipe.fileHandleForReading.readabilityHandler = nil
       self?.stderrPipe.fileHandleForReading.readabilityHandler = nil
       let status = process.terminationStatus
@@ -560,6 +612,7 @@ final class ClaudeSession {
     }
 
     try process.run()
+    if parent != nil { Self.noteSideChatEngine(process.processIdentifier, running: true) }
 
     // The engine expects to be initialized before it takes any input, so this goes out
     // first and everything else queues behind its reply.
@@ -567,7 +620,8 @@ final class ClaudeSession {
       [
         "type": "control_request",
         "request_id": Self.initializeRequestID,
-        "request": Self.initializeRequest,
+        // A side chat hosts none of hukan's servers: it is to read, and the window's tools act.
+        "request": parent == nil ? Self.initializeRequest : Self.sideChatInitializeRequest,
       ],
       waitForInitialize: false)
   }
@@ -590,6 +644,30 @@ final class ClaudeSession {
       HukanMCP.serverName: ["timeout": HukanMCP.toolTimeoutMilliseconds],
       SessionManagementMCP.serverName: ["timeout": HukanMCP.toolTimeoutMilliseconds],
     ],
+  ]
+
+  /// The pids of the side chat engines this process has running. Claude Code lists every engine
+  /// in its process registry, and a side chat's is the one hukan starts that has no row and must
+  /// not be given one (`Workspace.adoptRegisteredSessions`) — its id is the branch's, which the
+  /// window never lists, so the pid is what tells it apart.
+  private static var sideChatEngines = Set<pid_t>()
+  private static let sideChatEnginesLock = NSLock()
+
+  static func isSideChatEngine(_ pid: pid_t) -> Bool {
+    sideChatEnginesLock.withLock { sideChatEngines.contains(pid) }
+  }
+
+  private static func noteSideChatEngine(_ pid: pid_t, running: Bool) {
+    sideChatEnginesLock.withLock {
+      if running { sideChatEngines.insert(pid) } else { sideChatEngines.remove(pid) }
+    }
+  }
+
+  /// A side chat's `initialize`: no servers of hukan's, so its tools are the three it was launched
+  /// with and nothing the window would carry out for it.
+  static let sideChatInitializeRequest: [String: Any] = [
+    "subtype": "initialize",
+    "hooks": [String: Any](),
   ]
 
   func send(_ text: String, attachments: [Attachment] = []) {

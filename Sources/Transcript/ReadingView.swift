@@ -155,6 +155,11 @@ public final class ReadingView: NSView {
   }
   public var messageActions: [MessageAction] = []
 
+  /// What a selection may be asked about, aside: the owner opens somewhere to ask it (a side chat)
+  /// with the text quoted. Nil offers nothing — a view already showing that aside has nowhere
+  /// further to send it.
+  public var onAskAboutSelection: ((String) -> Void)?
+
   public override init(frame: NSRect) {
     super.init(frame: frame)
     autoresizingMask = [.width]
@@ -921,8 +926,20 @@ public final class ReadingView: NSView {
     if selected {
       if pressed != nil || file != nil { menu.addItem(.separator()) }
       menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
+      if onAskAboutSelection != nil {
+        let ask = NSMenuItem(
+          title: "Ask in Side Chat", action: #selector(askAboutSelection(_:)), keyEquivalent: "")
+        ask.target = self
+        menu.addItem(ask)
+      }
     }
     return menu
+  }
+
+  @objc func askAboutSelection(_ sender: Any?) {
+    guard let text = selectedTable?.table.selectedText() ?? selectedText(), !text.isEmpty
+    else { return }
+    onAskAboutSelection?(text)
   }
 
   /// The click's own road, so the owner decides where a link opens here as it does for a click.
