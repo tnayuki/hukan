@@ -763,11 +763,12 @@ final class AgentSession {
     heldPlanCalls.removeValue(forKey: id)?(.subagent)
   }
 
-  /// A turn ended normally: the step left in progress is checked off, and the turn's last
-  /// accepted `wrap_up` becomes the box and the status.
+  /// A turn ended normally: the step left in progress is checked off — every step, when the
+  /// turn holds an accepted `wrap_up` — and that call becomes the box and the status.
   private func endPlanTurn() {
     livePlanEvents.append(.turnEnded)
-    setTurnPlan(turnPlan?.endingTurn())
+    setTurnPlan(
+      wrapUpReplay.closesTurn ? turnPlan?.closingTurn() : turnPlan?.endingTurn())
     moveWrapUp(.turnEnded)
   }
 
@@ -820,8 +821,7 @@ final class AgentSession {
 
   /// A `wrap_up` call of this conversation's, as the stream delivered its block — never a
   /// subagent's (`notePlanCallOfSubagent`). The box waits for the turn to end, and the plan's
-  /// check-off with it: a turn the agent closed checks off its step in progress either way
-  /// (`endPlanTurn`), which is all "it also checks off the task list" asks.
+  /// check-off with it: the turn it closes checks off the whole list (`endPlanTurn`).
   private func applyWrapUpCall(id: String?, input: [String: Any]) {
     livePlanEvents.append(.wrapUp(id: id, input: input))
     moveWrapUp(.wrapUp(id: id, input: input))
@@ -1290,7 +1290,8 @@ final class AgentSession {
           if !records.isEmpty { self.appendFollowed(records) }
           // The holder's calls, which reach this window only through the file.
           if !planEvents.isEmpty {
-            self.setTurnPlan(TurnPlan.replay(planEvents, from: self.turnPlan))
+            self.setTurnPlan(
+              TurnPlan.replay(planEvents, from: self.turnPlan, wrapUps: self.wrapUpReplay))
             self.adoptWrapUp(TurnWrapUp.replay(planEvents, from: self.wrapUpReplay))
           }
           for (id, outcome) in outcomes {

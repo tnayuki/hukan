@@ -349,8 +349,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   normally (an assistant message stopped on `end_turn`) and every message that opened one, so the
   plan and the last turn's wrap-up are those replayed — live off the stream, from the file when a
   conversation is opened again — and a conversation a reset replaced, or one gone back to, has its
-  own. `wrap_up` "also checks off the task list" as the end of the turn it closes does: the step
-  left in progress, in a turn the agent closed itself, and never a step not yet started. **Of
+  own. `wrap_up` "also checks off the task list": the turn it closes, once it ends normally,
+  checks off every step, the ones never started too (`docs/transcript.md`). **Of
   `wrap_up`'s app actions, what hukan can honestly offer**: `commit` while the checkout has
   changes and `create_pr` while the branch has commits its upstream (or the base branch) lacks,
   both read off git at the call, and `verify` and `archive` always. A click on the first three

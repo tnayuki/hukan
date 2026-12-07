@@ -209,9 +209,15 @@ and the reasoning behind it; read the file before changing the area it covers.
   for `TaskUpdate`'s reason: `{"advance": true}` says nothing without the list. A step left in
   progress is checked off when the agent closes its turn — the turn's last message stopped on
   `end_turn`, read on the stream at the turn's successful `result` and in the file from the
-  message itself, since the `result` is never written there. An interrupted or failed turn leaves
-  the step where it was, and so does a local slash command, whose successful `result` follows no
-  message of the agent's. A rollback replays the plan up to the cut, and a branch inherits its
+  message itself, since the `result` is never written there. **A turn that also holds a `wrap_up`
+  checks off the whole list**, steps never started included: the app's wording is that `wrap_up`
+  "also checks off the task list", and agents routinely finish the work without advancing
+  through it, so checking off only the step in progress left the card standing at 6 of 7 over
+  finished work — which broke the signal above, a card outliving its turn meaning the work
+  stopped. What was left undone is the recap's to say. A refused `wrap_up` closes nothing, the
+  same test as its box. An interrupted or failed turn leaves the step where it was, and so does a
+  local slash command, whose successful `result` follows no message of the agent's. A rollback
+  replays the plan up to the cut, and a branch inherits its
   source's plan up to the fork point before its own transcript exists. A step handed to a side
   session names it, and when a session this one started answers to that name, what it is doing —
   working, waiting, failed or idle — as its row would. **A call a subagent makes moves nothing and

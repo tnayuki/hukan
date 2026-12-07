@@ -503,11 +503,44 @@ final class WrapUpTests: XCTestCase {
     XCTAssertEqual(pressed, [.app("verify"), .reply("Not yet")])
   }
 
-  /// The plan: a wrap-up's turn checks off the step in progress — not the one never started.
-  func testTheTurnItClosesChecksOffTheStepInProgress() {
+  /// The plan: a wrap-up's turn checks off the whole list, the step never started too — live
+  /// and when the transcript is read back.
+  func testTheTurnItClosesChecksOffEveryStep() {
     let session = AgentSession(worktreeID: UUID())
     playLive(into: session)
+    XCTAssertEqual(session.turnPlan?.steps.map(\.status), [.completed, .completed, .completed])
+    XCTAssertFalse(session.hasOpenTasks, "the card leaves")
+    let events = conversation.flatMap(TurnPlan.events(inRecord:))
+    XCTAssertEqual(TurnPlan.replay(events), session.turnPlan)
+  }
+
+  /// A followed transcript read in two pieces — the wrap-up in one, the turn's end in the next —
+  /// checks off what one read of the whole does.
+  func testATailReadCarriesTheWrapUpIntoTheTurnsEnd() {
+    let events = conversation.flatMap(TurnPlan.events(inRecord:))
+    let cut = events.lastIndex { if case .turnEnded = $0 { true } else { false } }!
+    let first = Array(events[..<cut])
+    let rest = Array(events[cut...])
+    let split = TurnPlan.replay(
+      rest, from: TurnPlan.replay(first), wrapUps: TurnWrapUp.replay(first))
+    XCTAssertEqual(split, TurnPlan.replay(events))
+    XCTAssertEqual(split?.isFinished, true)
+  }
+
+  /// A turn whose only wrap-up was refused was not closed by it: only the step in progress is
+  /// checked off, live and on replay.
+  func testARefusedWrapUpChecksOffOnlyTheStepInProgress() {
+    let records = conversation.filter { !["a3", "r3"].contains($0["uuid"] as? String) }
+    let session = AgentSession(worktreeID: UUID())
+    for record in records {
+      session.apply(event(record))
+      if record["uuid"] as? String == "a2" {
+        _ = ask(session, call(["recap": "x", "actions": [["action": "merge"]]], id: "w0"))
+      }
+    }
+    session.apply(success)
     XCTAssertEqual(session.turnPlan?.steps.map(\.status), [.completed, .completed, .pending])
+    XCTAssertEqual(TurnPlan.replay(records.flatMap(TurnPlan.events(inRecord:))), session.turnPlan)
   }
 
   /// A subagent's call is refused and changes nothing, whichever of call and block came first.

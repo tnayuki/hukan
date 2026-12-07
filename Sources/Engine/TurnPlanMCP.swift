@@ -334,7 +334,7 @@ struct TurnPlan: Equatable {
   }
 
   /// The plan once a turn has ended normally: the step left in progress is checked off — the
-  /// app's rule for a turn no `wrap_up` closes, and what a `wrap_up` does in hukan too.
+  /// app's rule for a turn no `wrap_up` closes.
   func endingTurn() -> TurnPlan {
     var next = self
     for index in next.steps.indices where next.steps[index].status == .inProgress {
@@ -343,18 +343,36 @@ struct TurnPlan: Equatable {
     return next
   }
 
-  /// The plan a conversation's events leave, oldest first. Nil when no call ever set one.
-  static func replay(_ events: [Event], from start: TurnPlan? = nil) -> TurnPlan? {
-    events.reduce(start) { plan, event in
+  /// The plan once a turn the agent closed with `wrap_up` has ended: every step is checked off,
+  /// the ones never started too. `wrap_up` "also checks off the task list", and an agent that
+  /// finished without advancing through its steps closes with the rest still pending — which
+  /// left the card standing at 6 of 7 over work that was done. What is left undone is the
+  /// recap's to say.
+  func closingTurn() -> TurnPlan {
+    var next = self
+    for index in next.steps.indices { next.steps[index].status = .completed }
+    return next
+  }
+
+  /// The plan a conversation's events leave, oldest first. Nil when no call ever set one. A turn
+  /// ends by `closingTurn` when it holds a `wrap_up` that was not refused — the same test that
+  /// makes its box (`TurnWrapUp.Replay`), so the card and the box agree on which turns were
+  /// closed — and by `endingTurn` otherwise. A read that continues an earlier one passes that
+  /// read's wrap-up state, since a turn's `wrap_up` and its end can land in different reads.
+  static func replay(
+    _ events: [Event], from start: TurnPlan? = nil, wrapUps: TurnWrapUp.Replay = .init()
+  ) -> TurnPlan? {
+    var plan = start
+    var wrapUps = wrapUps
+    for event in events {
       switch event {
-      case .call(_, let input): apply(input, to: plan).plan
-      case .turnEnded: plan?.endingTurn()
-      // `wrap_up` "also checks off the task list": the turn it closes does, at its end — the
-      // step left in progress, and only in a turn the agent closed itself. A step never started
-      // is not claimed as finished; the recap is where the agent says what is left.
-      case .wrapUp, .refused, .prompted: plan
+      case .call(_, let input): plan = apply(input, to: plan).plan
+      case .turnEnded: plan = wrapUps.closesTurn ? plan?.closingTurn() : plan?.endingTurn()
+      case .wrapUp, .refused, .prompted: break
       }
+      wrapUps.apply(event)
     }
+    return plan
   }
 
   /// Whether every step is done — the point the card leaves, as a finished task list does.

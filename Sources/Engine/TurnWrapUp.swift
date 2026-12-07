@@ -255,6 +255,9 @@ struct TurnWrapUp: Equatable {
     var pending: [TurnWrapUp] = []
     var refused: Set<String> = []
 
+    /// Whether the turn under way holds a call that was not refused — one that closes it.
+    var closesTurn: Bool { !pending.isEmpty }
+
     mutating func apply(_ event: TurnPlan.Event) {
       switch event {
       case .call:

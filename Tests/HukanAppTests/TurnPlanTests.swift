@@ -207,6 +207,12 @@ final class TurnPlanTests: XCTestCase {
     XCTAssertTrue(plan([.completed, .inProgress]).endingTurn().isFinished)
   }
 
+  func testClosingATurnChecksOffEveryStep() {
+    XCTAssertEqual(
+      plan([.completed, .inProgress, .pending]).closingTurn().steps.map(\.status),
+      [.completed, .completed, .completed])
+  }
+
   // MARK: The transcript and the stream
 
   /// One record per content block, as the engine writes an assistant message.
