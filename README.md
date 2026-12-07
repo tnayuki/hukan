@@ -98,7 +98,8 @@ process holds can be forked, but not rolled back.
 **Worktrees.** Repositories are opened and closed; their worktrees are enumerated from git, never
 stored. The rail lists a repository's sessions under its heading, whichever worktree each is in:
 the line under a session's title names the branch it stands on, then its tags, and the
-worktree's path is the branch's tooltip. What has changed in the worktree is the toolbar's, for the
+worktree's path is the branch's tooltip. A scratch session stands on no branch, so its line
+starts at the tags. What has changed in the worktree is the toolbar's, for the
 selected session's; on the row it would read the same down every session sharing a checkout.
 The sessions are in the order you last instructed them unless you sort them otherwise — by
 branch, or by the value of one kind of tag (`JIRA`, `PR`), a session without one coming after —

@@ -29,7 +29,9 @@ and the reasoning behind it; read the file before changing the area it covers.
   under the title names the branch, then the tags** — the branch rather than the worktree's
   directory, since git never checks one branch out twice, so the branch names the worktree, and
   it is what the pull request and the agent call it too; the path is the branch's tooltip. Every session row has that line, so the
-  rows are one height again apart from tags that wrap. **The line ends in the session's status**:
+  rows are one height again apart from tags that wrap — save a scratch session's, which stands on
+  no branch: its directory's name is a date and six hex digits, no stand-in for one, so the line
+  starts at the tags, and a scratch row with neither tags nor a status has no line at all. **The line ends in the session's status**:
   the first sentence of the recap its last turn closed with (`wrap_up`, `docs/model.md`), standing
   until a message opens the next turn — the desktop app's sidebar status, in the room the branch
   and tags leave, or on a line of its own under them when too little is left, cut to one line

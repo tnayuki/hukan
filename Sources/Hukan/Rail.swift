@@ -2010,7 +2010,9 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
 
   /// What a session row draws under its title.
   struct RowDetail {
-    var branch: BranchMark.Content
+    /// nil on a scratch session's row: a scratch directory is not a git repository, and its name —
+    /// a date and six hex digits — is no branch, so the line starts at the tags.
+    var branch: BranchMark.Content?
     var tags: [String]
     /// A line per subagent at work — what it was sent to do and the last tool it used — with what
     /// does not fit folded into a last `+2 more`; empty when none runs.
@@ -2026,8 +2028,8 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     var extraLines: Int { agents.count + childWorktrees.count }
   }
 
-  /// The line under a session row's title, or nil on a row that has none — a hit, or a heading.
-  /// Every session row has one, since every session stands on some branch.
+  /// The line under a session row's title, or nil on a row that has none — a hit, a heading, or a
+  /// scratch session's row with nothing to say, since scratch stands on no branch.
   func detail(of node: RailNode) -> RowDetail? {
     guard node.matchOffset == nil, let session = node.session else { return nil }
     var detail: RowDetail
@@ -2041,7 +2043,8 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         return nil
       }
       detail = RowDetail(
-        branch: .init(name: worktree.displayName, path: worktree.url.path),
+        branch: worktree.repository.isScratch && worktree.branch == nil
+          ? nil : .init(name: worktree.displayName, path: worktree.url.path),
         tags: SessionTags.chips(tags: session.tags, pullRequests: session.pullRequests))
     }
     detail.status = session.wrapUpStatus
@@ -2052,6 +2055,9 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         else { return nil }
         return BranchMark.Content(name: worktree.displayName, path: worktree.url.path)
       }
+    }
+    if detail.branch == nil, detail.tags.isEmpty, detail.status == nil, detail.extraLines == 0 {
+      return nil
     }
     return detail
   }

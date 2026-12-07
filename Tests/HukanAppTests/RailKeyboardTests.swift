@@ -221,7 +221,30 @@ final class RailKeyboardTests: XCTestCase {
     let row = outline.item(atRow: 1) as? RailNode
     XCTAssertEqual(row?.session?.id, there.id, "newest instruction first, at the heading's level")
     XCTAssertEqual(outline.level(forRow: 1), outline.level(forRow: 2))
-    XCTAssertEqual(rail.detail(of: row!)?.branch.name, "feature", "and it says where it stands")
+    XCTAssertEqual(rail.detail(of: row!)?.branch?.name, "feature", "and it says where it stands")
+  }
+
+  /// A scratch directory is no git repository, and its name is no branch: the row says none.
+  func testAScratchSessionsRowNamesNoBranch() {
+    let (rail, workspace, _) = rail(sessionCount: 0)
+    let path = Scratch.root.appendingPathComponent(Scratch.name(on: Date())).path
+    let repo = Repository(id: path)
+    let scratch = Worktree(url: URL(fileURLWithPath: path), repository: repo)
+    repo.worktrees = [scratch]
+    workspace.repositories.append(repo)
+    let session = AgentSession(worktreeID: scratch.id)
+    session.lastInstructedAt = Date()
+    workspace.sessions.append(session)
+    rail.reload()
+    let outline = rail.outlineViewForTesting
+    let row = (0..<outline.numberOfRows).lazy.compactMap { outline.item(atRow: $0) as? RailNode }
+      .first { $0.session?.id == session.id }
+    XCTAssertNotNil(row)
+    XCTAssertNil(rail.detail(of: row!), "no branch and no tags leave no line under the title")
+
+    _ = session.setTags(["Issue: #1"])
+    XCTAssertNil(rail.detail(of: row!)?.branch, "a tag draws, still with no branch before it")
+    XCTAssertEqual(rail.detail(of: row!)?.tags.isEmpty, false)
   }
 
   func testAnInPlaceReloadStillRedrawsWhatARowShows() {
