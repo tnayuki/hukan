@@ -107,7 +107,11 @@ and the reasoning behind it; read the file before changing the area it covers.
   worktrees, the note to the new repository's file. **Only into a checkout already open**, in any
   window: opening a repository is Open's act, and a move that also opened one would be two acts
   in one; work begun in scratch goes into a project by opening the project and then moving the
-  session. A repository another window holds takes the session over, one window per repository,
+  session. *Move to Scratch* is the way back out, into a new scratch directory made for the move
+  (`docs/rail.md`), and is not two acts: making the directory is what New Scratch Session does
+  behind its one act too, and the window holds a scratch directory without anyone opening it. A
+  scratch directory made for a move that does not happen — refused, untrusted, failed — goes
+  again. A repository another window holds takes the session over, one window per repository,
   and a desk with an unsaved edit does not go, since the buffer is this window's; nor does a
   session nested under another or with sessions under it, since a family reports and wakes within
   the window it is in — detached, it goes. Whatever was checked when the move was chosen is

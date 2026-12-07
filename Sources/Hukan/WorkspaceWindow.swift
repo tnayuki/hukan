@@ -372,6 +372,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     rail.moveRefusal = { [weak self] session in self?.moveRefusal(session) }
     rail.moveDestinations = { [weak self] session in self?.moveDestinations(for: session) ?? [] }
     rail.onMoveSession = { [weak self] session, url in self?.moveFolder(session, to: url) }
+    rail.scratchMoveRefusal = { [weak self] session in self?.scratchMoveRefusal(session) }
+    rail.onMoveToScratch = { [weak self] session in self?.moveToScratch(session) }
     rail.onResumePreviousConversation = { [weak self] session in
       self?.resumePreviousConversation(of: session)
     }
@@ -3109,11 +3111,59 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
   }
 
+  /// Why `session` may not go to a new scratch directory now, or nil — said on its greyed Move to
+  /// Scratch item. Move To's refusals, and the two that keep a session in one window: scratch is on
+  /// every window's rail, and another window showing a scratch session takes it over with its desk.
+  func scratchMoveRefusal(_ session: AgentSession) -> String? {
+    if let refusal = moveRefusal(session) { return refusal }
+    if files.desk.hasUnsavedEdit(inDesk: session.id) {
+      return "Save or discard the unsaved edit on its desk to move it to scratch."
+    }
+    if parent(of: session) != nil || !descendants(of: session).isEmpty {
+      return "A session nested under another, or with sessions under it, does not move to scratch."
+    }
+    return nil
+  }
+
+  /// Move `session` out of its repository into a new, empty scratch directory — Move To's move
+  /// (`moveFolder`), to a directory made for it as New Scratch Session makes one. Always a new one:
+  /// a scratch directory a session left is gone once nothing was left in it, and one still standing
+  /// is another conversation's. The repository's files stay where they are.
+  func moveToScratch(_ session: AgentSession) {
+    guard workspace.worktree(id: session.worktreeID)?.repository.isScratch == false,
+      scratchMoveRefusal(session) == nil
+    else { return NSSound.beep() }
+    let worktree: Worktree
+    do {
+      worktree = try workspace.makeScratch()
+    } catch {
+      return session.note(
+        "The session was not moved: a scratch directory could not be made. "
+          + error.localizedDescription)
+    }
+    // Moved from the menu, it must not land under a folded heading.
+    workspace.collapsedRepositories.remove(Scratch.railID)
+    moveFolder(session, to: worktree.url)
+  }
+
+  /// A scratch directory made for a move that did not happen leaves again, empty as it was made.
+  private func discardUnusedScratch(_ target: URL) {
+    guard let worktree = workspace.worktree(atPath: target.standardizedFileURL.path),
+      worktree.repository.isScratch
+    else { return }
+    retireScratch(worktree.repository)
+  }
+
   /// Whether `session` may go to `target` now — what the menu offered, asked again where time has
   /// passed since: the trust card may have stood while the repository closed or the desk changed.
+  /// A scratch target is one `moveToScratch` made for it, still empty of sessions.
   private func mayMove(_ session: AgentSession, to target: URL) -> Bool {
     guard moveRefusal(session) == nil else { return false }
     let url = target.standardizedFileURL
+    if let scratch = workspace.worktree(atPath: url.path), scratch.repository.isScratch {
+      return scratchMoveRefusal(session) == nil
+        && workspace.sessions(inWorktree: scratch.id).isEmpty
+    }
     return moveDestinations(for: session).contains { destination in
       destination.refusal == nil
         && destination.checkouts.contains { $0.url.standardizedFileURL == url }
@@ -3125,10 +3175,18 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// (`relocate`). A folder Claude Code has not been told to trust is asked about on a card above
   /// the composer, as a decision put to the person, and the move asked again with the answer.
   func moveFolder(_ session: AgentSession, to target: URL, trustedDirectory: String? = nil) {
-    guard mayMove(session, to: target) else { return NSSound.beep() }
+    guard mayMove(session, to: target) else {
+      discardUnusedScratch(target)
+      return NSSound.beep()
+    }
     session.moveFolder(to: target.path, trustedDirectory: trustedDirectory) {
       [weak self, weak session] change in
       guard let self, let session else { return }
+      // A scratch directory made for this move is kept only by the move, or by the card asking.
+      switch change {
+      case .moved(_, true, _), .needsTrust: break
+      default: self.discardUnusedScratch(target)
+      }
       switch change {
       case nil:
         session.note(
@@ -3169,9 +3227,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
         session.onStateChange?()
       }
       guard level != nil else {
+        self.discardUnusedScratch(target)
         return session.note("The session was not moved: the folder was not trusted.")
       }
       guard self.mayMove(session, to: target) else {
+        self.discardUnusedScratch(target)
         return session.note(
           "The session was not moved: \(target.path) can no longer take it — its repository "
             + "closed, or the session changed while the card stood.")

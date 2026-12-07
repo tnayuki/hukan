@@ -171,7 +171,10 @@ row, its tags and its desk's file tabs follow, to the window that has the reposi
 Claude Code has not been told to trust is asked about on a card first. Move To is greyed, with the
 reason, for a session that is stopped (start it first), working, waiting on you, archived, or open
 in another process. A scratch folder its last session left is removed when nothing is left in
-it, and kept when files were made there.
+it, and kept when files were made there. *Move to Scratch*, beside Move To, goes the other way:
+the conversation moves to a new, empty scratch folder and the repository's files stay where they
+are. It is greyed for the same reasons, and also while the session's desk holds an unsaved edit or
+the session is nested under another or has sessions under it.
 
 **Change review.** Branch and diffstat against `HEAD` in the toolbar, the changed files in the
 panel's ± scope, the changed lines in the open file's gutter. A file git has never seen counts as

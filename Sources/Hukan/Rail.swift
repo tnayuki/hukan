@@ -245,6 +245,11 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   var moveDestinations: ((AgentSession) -> [WorkspaceWindowController.MoveDestination])?
   /// Move a session to a checkout, chosen from Move To.
   var onMoveSession: ((AgentSession, URL) -> Void)?
+  /// Why a session may not go to a new scratch directory now
+  /// (`WorkspaceWindowController.scratchMoveRefusal`), said on its greyed Move to Scratch item.
+  var scratchMoveRefusal: ((AgentSession) -> String?)?
+  /// Move a session into a new scratch directory, chosen from Move to Scratch.
+  var onMoveToScratch: ((AgentSession) -> Void)?
   /// Delete a session for good — the rail has already confirmed, so the window just does it.
   var onDeleteSession: ((AgentSession) -> Void)?
   /// Replace a session's tags with what was typed into the rail's editor.
@@ -2306,6 +2311,25 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
           move.submenu = submenu
         }
         menu.addItem(move)
+        // Out of its repository into a new scratch directory, by the same move. An item of its
+        // own, not a Move To destination: there is no scratch directory to choose, one is made.
+        // Not on a scratch session, which is in one already.
+        if workspace?.worktree(id: session.worktreeID)?.repository.isScratch == false {
+          let scratch = NSMenuItem(
+            title: "Move to Scratch", action: #selector(moveClickedSessionToScratch(_:)),
+            keyEquivalent: "")
+          scratch.target = self
+          scratch.representedObject = session
+          if let refusal = scratchMoveRefusal?(session) {
+            scratch.action = nil
+            scratch.toolTip = refusal
+          } else {
+            scratch.toolTip =
+              "Moves the conversation to a new, empty scratch directory. The repository's files "
+              + "stay where they are."
+          }
+          menu.addItem(scratch)
+        }
       }
       menu.addItem(.separator())
     }
@@ -2628,6 +2652,11 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       let session = pair[0] as? AgentSession, let url = pair[1] as? URL
     else { return }
     onMoveSession?(session, url)
+  }
+
+  @objc private func moveClickedSessionToScratch(_ sender: NSMenuItem) {
+    guard let session = sender.representedObject as? AgentSession else { return }
+    onMoveToScratch?(session)
   }
 
   @objc private func detachClickedSession(_ sender: NSMenuItem) {

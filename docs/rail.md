@@ -208,6 +208,15 @@ and the reasoning behind it; read the file before changing the area it covers.
   cannot move is not picked up. It never drops between rows, since the order is the rail's own,
   and a linked checkout is the menu's to choose, the rail having no row for one. What the move is
   and is not is in `docs/model.md`.
+- **Move to Scratch is an item of its own, under Move To.** The way back out of a project, the
+  same move into a new scratch directory made for it. Not a Move To destination, which stays
+  never scratch: there is no scratch directory to choose, since one is made each time — the one a
+  session came from was removed when it left empty, and one still standing is another
+  conversation's. It is greyed with the reason where Move To is, and also for an unsaved edit on
+  the desk and for a session nested under another or with sessions under it, since scratch is on
+  every window's rail and another window showing a scratch session takes it over. That the
+  repository's files stay behind is said in its tooltip, not on a confirmation: nothing is lost,
+  and the move back is Move To. Not on a scratch session's row, which is in scratch already.
 - **A cleared conversation is a step back away, not a row.** A reset gives the row a new
   conversation and keeps the old one as a previous conversation (`docs/model.md`), and the row's
   right-click carries *Resume Previous Conversation* — the desktop app's "Resume previous

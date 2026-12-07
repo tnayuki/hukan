@@ -184,6 +184,57 @@ final class MoveSessionTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: scratch.url.path))
   }
 
+  /// Into scratch: the session stands in the new directory, and the repository it left stays open.
+  func testMovingIntoScratchLeavesTheRepositoryOpen() throws {
+    let (controller, controllerWindow) = try window()
+    defer { controllerWindow.close() }
+    let workspace = controller.workspace
+    let project = try folder("project")
+    let session = AgentSession(worktreeID: workspace.addWorktree(project).id)
+    workspace.sessions.append(session)
+    let scratch = try workspace.makeScratch()
+    made.append(scratch.url)
+
+    controller.relocate(session, to: scratch.url)
+
+    XCTAssertEqual(workspace.worktree(id: session.worktreeID)?.id, scratch.id)
+    XCTAssertTrue(workspace.repositories.contains { $0.id == project.path })
+    XCTAssertTrue(session.transcript.string.contains("Moved to \(scratch.url.path)."))
+  }
+
+  /// Move to Scratch refuses what Move To does, and makes no directory for a move it refuses.
+  func testMoveToScratchRefusesWhatMoveToDoes() throws {
+    let (controller, controllerWindow) = try window()
+    defer { controllerWindow.close() }
+    let workspace = controller.workspace
+    let session = AgentSession(worktreeID: workspace.addWorktree(try folder("from")).id)
+    workspace.sessions.append(session)
+
+    XCTAssertEqual(controller.scratchMoveRefusal(session), "Start the session to move it.")
+    controller.moveToScratch(session)
+    XCTAssertFalse(workspace.repositories.contains { $0.isScratch })
+    session.markHeldElsewhere(by: getpid())
+    XCTAssertEqual(
+      controller.scratchMoveRefusal(session), "Another process has this session open.")
+  }
+
+  /// A scratch directory made for a move that does not happen leaves the window and the disk.
+  func testAScratchMadeForARefusedMoveIsDiscarded() throws {
+    let (controller, controllerWindow) = try window()
+    defer { controllerWindow.close() }
+    let workspace = controller.workspace
+    let session = AgentSession(worktreeID: workspace.addWorktree(try folder("from")).id)
+    workspace.sessions.append(session)
+    let scratch = try workspace.makeScratch()
+    made.append(scratch.url)
+
+    controller.moveFolder(session, to: scratch.url)
+
+    XCTAssertFalse(workspace.repositories.contains { $0.isScratch })
+    XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.url.path))
+    XCTAssertEqual(workspace.worktree(id: session.worktreeID)?.url.lastPathComponent, "from")
+  }
+
   /// The move is the engine's, and nothing but a send and Start brings one up: a session whose
   /// engine is down says to start it, as Rename does; one another process has says so first.
   func testWhatMayNotMove() throws {
