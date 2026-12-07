@@ -113,7 +113,10 @@ enum TurnPlanMCP {
 
   /// The app's description in its variant where the closing message follows the call — the
   /// answer in full, which the recap never replaces — with the app actions limited to the ones
-  /// this host offers (`TurnWrapUp.offeredActions`).
+  /// this host offers (`TurnWrapUp.offeredActions`). One departure: the app names no language,
+  /// and its "the project's own words" and English examples, read right after a run of English
+  /// tool output, had the box answer a Japanese conversation in English — so the fields the
+  /// person reads say they are in the language the user writes in.
   static let wrapUpDescription =
     "Fill the \"next step\" box the app shows at the end of your turn: a two-or-three-sentence "
     + "recap and, when this turn leaves the user a decision to make or a step to take, one "
@@ -130,7 +133,9 @@ enum TurnPlanMCP {
     + "whether the box shows your question: ask in the message only a question it does not "
     + "show.\n\n"
     + "Fields (write recap last) — ask and recap are said to the user, in the second person; a "
-    + "reply button's label is the user's words back to you:\n"
+    + "reply button's label is the user's words back to you. All three are in the language the "
+    + "user writes to you in, whatever the language of the code, the tools or these "
+    + "instructions:\n"
     + "- ask (with actions, only when the next move is the user's call — a choice of approach, a "
     + "go-ahead to fix, commit, push, post or send, an approval): just that ONE decision in one "
     + "short sentence, never two joined by \"and\" (\"Which fix first?\"), with no reason or "
@@ -138,8 +143,8 @@ enum TurnPlanMCP {
     + "is drawn as the primary button. At most \(TurnWrapUp.askAdvice) characters.\n"
     + "- recap: what is now true or changed, then where it stands, including what is not done or "
     + "not verified (for example: nothing committed, or not checked in the app). Two or three "
-    + "short sentences, about 40 words / \(TurnWrapUp.recapAdvice) characters, in the project's "
-    + "own words. No recommendation here.\n"
+    + "short sentences, about 40 words / \(TurnWrapUp.recapAdvice) characters, in the user's "
+    + "language and the project's own terms. No recommendation here.\n"
     + "Every field is a top-level parameter holding plain prose (actions: a JSON array); none "
     + "contains markup or another field."
 
@@ -149,8 +154,8 @@ enum TurnPlanMCP {
       "ask": [
         "type": "string",
         "description":
-          "The one question (≤\(TurnWrapUp.askAdvice) chars) when the next move is the user's "
-          + "call — a choice, a go-ahead (to act here on what this turn found, say), an approval: "
+          "The one question (≤\(TurnWrapUp.askAdvice) chars), in the user's language, when the "
+          + "next move is the user's call — a choice, a go-ahead (to act here on what this turn found, say), an approval: "
           + "the decision alone, with no reason or recommendation and without listing the "
           + "options the buttons give (actions[0] is your pick). Like the recap, never point at "
           + "anything else in the conversation. Omit it, and actions, when nothing waits on the "
@@ -181,8 +186,8 @@ enum TurnPlanMCP {
             "label": [
               "type": "string",
               "description":
-                "For a reply: the button text, 1–3 words (4 only when three cannot say it) / "
-                + "\(TurnWrapUp.labelLimit) characters — \"Yes, fix 1\", \"Not now\": a button, "
+                "For a reply: the button text in the user's language, 1–3 words (4 only when "
+                + "three cannot say it) / \(TurnWrapUp.labelLimit) characters — \"Yes, fix 1\", \"Not now\": a button, "
                 + "not a sentence. A click sends it to you as the user's answer. Never a "
                 + "go-ahead to commit: that is the commit app action. No leading / or !. "
                 + "Ignored for an app action.",
@@ -200,7 +205,8 @@ enum TurnPlanMCP {
       "recap": [
         "type": "string",
         "description":
-          "Two or three short sentences to the user (≤\(TurnWrapUp.recapAdvice) chars): what is "
+          "Two or three short sentences to the user, in their language "
+          + "(≤\(TurnWrapUp.recapAdvice) chars): what is "
           + "now true or changed, then where it stands, including what is not done or not "
           + "verified. Its first sentence is the sidebar status. It must stand on its own, since "
           + "it is also read away from the transcript and the box draws under anything you "

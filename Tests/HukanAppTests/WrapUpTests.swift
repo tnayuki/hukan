@@ -25,6 +25,16 @@ final class WrapUpTests: XCTestCase {
       ["commit", "create_pr", "verify", "archive"])
     XCTAssertFalse(TurnPlanMCP.wrapUpDescription.lowercased().contains("hukan"))
     XCTAssertTrue(TurnPlanMCP.wrapUpDescription.contains("it also checks off the task list"))
+    // The fields the person reads name their language, which the app's wording does not.
+    XCTAssertTrue(
+      TurnPlanMCP.wrapUpDescription.contains("in the language the user writes to you in"))
+    for field in ["ask", "recap"] {
+      let text = (properties[field] as? [String: Any])?["description"] as? String ?? ""
+      XCTAssertTrue(text.contains("language"), field)
+    }
+    XCTAssertTrue(
+      ((item["label"] as? [String: Any])?["description"] as? String ?? "").contains(
+        "user's language"))
   }
 
   /// The box is the call's card; the call draws no transcript line.
