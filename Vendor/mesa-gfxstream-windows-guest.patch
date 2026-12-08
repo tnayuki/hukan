@@ -1,0 +1,753 @@
+# Mesa's gfxstream Vulkan driver for a Windows on Arm guest, hukan's own, applied by
+# Vendor/build-guest-gpu-windows.sh over the pinned Mesa commit. Upstream builds the driver for
+# Windows with an empty platform; this fills it in for hukan's transport. A Windows machine runs in
+# QEMU from Homebrew, which can host no device of hukan's and has no 3D virtio-gpu, and Windows has
+# no 3D driver for one, so the driver speaks to hukan through the guest agent's named pipe, the
+# agent holding hukan's one virtio-serial port for every process (the protocol is in
+# platform/windows/HukanGpuProtocol.h: a request the agent asks again under its sequence when no
+# answer comes, which a machine saved in between leaves it waiting for) and its blobs are the guest's own
+# 2MB large pages, from the NUMA node QEMU shares with hukan, which gfxstream imports as host
+# pointers. Beside the platform: a CPU present for WSI (GDI, as on Metal) onto linear swapchain
+# images in that memory — a blit's command buffer is recorded once and a restored snapshot replays
+# it empty — only BGRA surface formats on that path, since WSI copies an image's bytes as they are
+# into a DIB whose pixels are BGR and an RGBA one came out with red and blue swapped (Mesa's own
+# bug, for any driver presenting through GDI), VK_KHR_win32_surface, the dummy fences WSI's acquire
+# leaves skipped in vkWaitForFences as the Linux path skips them, and three portability fixes the
+# Windows build stops on (<vector>, _mm_pause on arm64, SPIR-V stubs).
+# docs/virtual-machines.md says why each piece is there.
+diff --git a/src/gfxstream/aemu/ring_buffer.cpp b/src/gfxstream/aemu/ring_buffer.cpp
+index 576bc5a..e9acca7 100644
+--- a/src/gfxstream/aemu/ring_buffer.cpp
++++ b/src/gfxstream/aemu/ring_buffer.cpp
+@@ -12,7 +12,9 @@
+ #include <sys/time.h>
+ #endif
+ 
+-#ifdef __x86_64__
++// clang defines __x86_64__ for arm64ec too, whose code is arm64.
++#if (defined(__x86_64__) || defined(__x86_64)) && !defined(__arm64ec__)
++#define RING_BUFFER_X86_64 1
+ #include <emmintrin.h>
+ #endif
+ 
+@@ -320,8 +322,10 @@ long ring_buffer_view_read(struct ring_buffer* r, struct ring_buffer_view* v, vo
+ }
+ 
+ void ring_buffer_yield() {
+-#ifdef _WIN32
++#if defined(_WIN32) && defined(RING_BUFFER_X86_64)
+     _mm_pause();
++#elif defined(_WIN32)
++    __asm__ volatile("yield");
+ #else
+     sched_yield();
+ #endif
+@@ -354,7 +358,7 @@ bool ring_buffer_wait_write(const struct ring_buffer* r, const struct ring_buffe
+     bool can_write = v ? ring_buffer_view_can_write(r, v, bytes) : ring_buffer_can_write(r, bytes);
+ 
+     while (!can_write) {
+-#ifdef __x86_64
++#ifdef RING_BUFFER_X86_64
+         _mm_pause();
+ #endif
+         curr_wait_us = ring_buffer_curr_us() - start_us;
+@@ -386,7 +390,7 @@ bool ring_buffer_wait_read(const struct ring_buffer* r, const struct ring_buffer
+ 
+     while (!can_read) {
+         // TODO(bohu): find aarch64 equivalent
+-#ifdef __x86_64
++#ifdef RING_BUFFER_X86_64
+         _mm_pause();
+ #endif
+         curr_wait_us = ring_buffer_curr_us() - start_us;
+@@ -470,7 +474,7 @@ uint32_t ring_buffer_read_fully_with_abort(struct ring_buffer* r, struct ring_bu
+     uint8_t* dst = (uint8_t*)data;
+ 
+     while (processed < bytes) {
+-#ifdef __x86_64
++#ifdef RING_BUFFER_X86_64
+         _mm_pause();
+ #endif
+         if (bytes - processed < candidate_step) {
+diff --git a/src/gfxstream/guest/platform/windows/HukanGpuProtocol.h b/src/gfxstream/guest/platform/windows/HukanGpuProtocol.h
+new file mode 100644
+index 0000000..a768e81
+--- /dev/null
++++ b/src/gfxstream/guest/platform/windows/HukanGpuProtocol.h
+@@ -0,0 +1,43 @@
++// Wire format between a Windows guest's gfxstream Vulkan driver and hukan. Little-endian. A process
++// speaks to the guest agent over its named pipe; the agent holds hukan's one `dev.hukan.gpu` port
++// for every process and passes each request on with the process's number. Every request is
++// answered, in order:
++//   request: u32 op, u32 length, u32 sequence, length bytes
++//   reply:   i32 status, u32 length, u32 sequence, length bytes
++// The agent asks again what it hears no answer to, under the same sequence, and the host answers one
++// it has already carried out with the answer it gave: a machine saved between the two loses what
++// was on the port, and the driver would wait for that answer for ever.
++// Memory never crosses the port: a blob lives in guest large pages, each 2MB page named by a
++// 32-byte nonce written at its start, which hukan finds in guest RAM.
++#pragma once
++#include <stdint.h>
++
++enum HukanGpuOp : uint32_t {
++    kHukanGpuCaps = 1,        // u32 capset -> u64 params[10], capset bytes
++    kHukanGpuContext = 2,     // u32 capset, name bytes -> (empty)
++    kHukanGpuCreateBlob = 3,  // HukanGpuCreateBlob, nonces[chunks][32], cmd -> u32 resource
++    kHukanGpuExec = 4,        // HukanGpuExec, cmd -> (empty)
++    kHukanGpuWait = 5,        // u32 resource -> (empty), once the host has caught up
++    kHukanGpuUnref = 6,       // u32 resource -> (empty)
++};
++
++// The guest agent's pipe.
++#define HUKAN_GPU_PIPE "\\\\.\\pipe\\hukan-gpu"
++#define HUKAN_GPU_CHUNK (2u << 20)
++#define HUKAN_GPU_NONCE 32u
++
++struct HukanGpuCreateBlob {
++    uint32_t mem;
++    uint32_t flags;
++    uint64_t blobId;
++    uint64_t size;
++    uint32_t chunks;
++    uint32_t cmdSize;
++};
++
++struct HukanGpuExec {
++    uint32_t flags;
++    uint32_t ringIdx;
++    uint32_t resource;
++    uint32_t reserved;
++};
+diff --git a/src/gfxstream/guest/platform/windows/WindowsSync.cpp b/src/gfxstream/guest/platform/windows/WindowsSync.cpp
+index dd98ef4..c352c90 100644
+--- a/src/gfxstream/guest/platform/windows/WindowsSync.cpp
++++ b/src/gfxstream/guest/platform/windows/WindowsSync.cpp
+@@ -23,8 +23,6 @@ int WindowsSyncHelper::close(int syncFd) {
+     return -1;  // stub constant
+ }
+ 
+-SyncHelper* osCreateSyncHelper() {
+-    return nullptr;  // stub constant
+-}
++SyncHelper* osCreateSyncHelper() { return new WindowsSyncHelper(); }
+ 
+ }  // namespace gfxstream
+diff --git a/src/gfxstream/guest/platform/windows/WindowsTransport.cpp b/src/gfxstream/guest/platform/windows/WindowsTransport.cpp
+new file mode 100644
+index 0000000..99731a1
+--- /dev/null
++++ b/src/gfxstream/guest/platform/windows/WindowsTransport.cpp
+@@ -0,0 +1,131 @@
++#include "WindowsTransport.h"
++
++#include <windows.h>
++
++#include <atomic>
++#include <cstring>
++
++#include "util/log.h"
++
++WindowsTransport* WindowsTransport::get() {
++    // Kept once connected. A process that asked before the agent had made its pipe — one started at
++    // logon, say — asks again the next time rather than go without a GPU for good.
++    static std::atomic<WindowsTransport*> connected{nullptr};
++    static std::mutex connecting;
++    if (auto* transport = connected.load(std::memory_order_acquire)) return transport;
++    std::lock_guard<std::mutex> hold(connecting);
++    if (auto* transport = connected.load(std::memory_order_relaxed)) return transport;
++    auto* transport = new WindowsTransport();
++    if (transport->mPipe == INVALID_HANDLE_VALUE) {
++        delete transport;
++        return nullptr;
++    }
++    connected.store(transport, std::memory_order_release);
++    return transport;
++}
++
++WindowsTransport::WindowsTransport() {
++    // The agent's pipe, a context of this process's own on the host for as long as it is open. An
++    // instance busy being taken by another process is waited for; no pipe is no GPU. The agent is
++    // allowed to know who connects and nothing more.
++    for (int attempt = 0; attempt < 10; attempt++) {
++        // FILE_WRITE_DATA rather than GENERIC_WRITE, which asks for the right to make instances
++        // of the pipe too, and the agent gives users no such right.
++        mPipe = CreateFileA(HUKAN_GPU_PIPE, GENERIC_READ | FILE_WRITE_DATA, 0, nullptr, OPEN_EXISTING,
++                            SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
++        if (mPipe != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY) break;
++        WaitNamedPipeA(HUKAN_GPU_PIPE, 1000);
++    }
++    if (mPipe == INVALID_HANDLE_VALUE) {
++        mesa_loge("hukan: no GPU pipe: %lu", GetLastError());
++        return;
++    }
++    // The host keeps one answer a process, by sequence: a process starts where a number it might
++    // have been given before is unlikely to be.
++    LARGE_INTEGER now;
++    QueryPerformanceCounter(&now);
++    mSequence = (uint32_t)now.QuadPart ^ (GetCurrentProcessId() << 16);
++    // Blob memory is large pages, which need the privilege enabled in this process's token.
++    HANDLE token;
++    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
++        TOKEN_PRIVILEGES privileges = {};
++        privileges.PrivilegeCount = 1;
++        LookupPrivilegeValueA(nullptr, "SeLockMemoryPrivilege", &privileges.Privileges[0].Luid);
++        privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
++        AdjustTokenPrivileges(token, FALSE, &privileges, 0, nullptr, nullptr);
++        CloseHandle(token);
++    }
++}
++
++bool WindowsTransport::readAll(void* data, uint32_t size) {
++    auto* bytes = static_cast<uint8_t*>(data);
++    while (size) {
++        DWORD done = 0;
++        if (!ReadFile(mPipe, bytes, size, &done, nullptr) || !done) return false;
++        bytes += done;
++        size -= done;
++    }
++    return true;
++}
++
++bool WindowsTransport::writeAll(const void* data, uint32_t size) {
++    auto* bytes = static_cast<const uint8_t*>(data);
++    while (size) {
++        DWORD done = 0;
++        if (!WriteFile(mPipe, bytes, size, &done, nullptr) || !done) return false;
++        bytes += done;
++        size -= done;
++    }
++    return true;
++}
++
++int WindowsTransport::call(uint32_t op, const std::vector<uint8_t>& payload,
++                           std::vector<uint8_t>* reply) {
++    std::lock_guard<std::mutex> hold(mLock);
++    uint32_t sequence = ++mSequence;
++    std::vector<uint8_t> message(12 + payload.size());
++    uint32_t header[3] = {op, (uint32_t)payload.size(), sequence};
++    memcpy(message.data(), header, 12);
++    if (!payload.empty()) memcpy(message.data() + 12, payload.data(), payload.size());
++    if (!writeAll(message.data(), (uint32_t)message.size())) return -EIO;
++    // The agent sees the request through, asking the host again when it has to.
++    uint32_t answer[3];
++    if (!readAll(answer, 12)) return -EIO;
++    std::vector<uint8_t> body(answer[1]);
++    if (answer[1] && !readAll(body.data(), answer[1])) return -EIO;
++    if (answer[2] != sequence) return -EIO;
++    if (reply) *reply = std::move(body);
++    return (int32_t)answer[0];
++}
++
++uint8_t* WindowsTransport::allocateBlobMemory(uint64_t size, std::vector<uint8_t>* nonces,
++                                              uint64_t* allocated) {
++    uint64_t total = (size + HUKAN_GPU_CHUNK - 1) & ~uint64_t(HUKAN_GPU_CHUNK - 1);
++    // The host shares only the guest's last NUMA node with its renderer, when it gives the guest
++    // more than one: the pages a blob is made of have to be there.
++    ULONG node = 0;
++    GetNumaHighestNodeNumber(&node);
++    auto* memory = static_cast<uint8_t*>(
++        VirtualAllocExNuma(GetCurrentProcess(), nullptr, total,
++                           MEM_COMMIT | MEM_RESERVE | MEM_LARGE_PAGES, PAGE_READWRITE, node));
++    if (!memory) {
++        mesa_loge("hukan: no large pages for a blob of %llu: %lu", (unsigned long long)size,
++                  GetLastError());
++        return nullptr;
++    }
++    static std::atomic<uint64_t> counter{0};
++    LARGE_INTEGER now;
++    QueryPerformanceCounter(&now);
++    for (uint64_t offset = 0; offset < total; offset += HUKAN_GPU_CHUNK) {
++        uint8_t nonce[HUKAN_GPU_NONCE];
++        uint64_t words[4] = {0x5550474e414b5548ull /* HUKANGPU */, (uint64_t)now.QuadPart,
++                             GetCurrentProcessId() ^ (++counter << 32), (uint64_t)(memory + offset)};
++        memcpy(nonce, words, sizeof nonce);
++        memcpy(memory + offset, nonce, sizeof nonce);
++        nonces->insert(nonces->end(), nonce, nonce + sizeof nonce);
++    }
++    *allocated = total;
++    return memory;
++}
++
++void WindowsTransport::freeBlobMemory(uint8_t* memory) { VirtualFree(memory, 0, MEM_RELEASE); }
+diff --git a/src/gfxstream/guest/platform/windows/WindowsTransport.h b/src/gfxstream/guest/platform/windows/WindowsTransport.h
+new file mode 100644
+index 0000000..bb71799
+--- /dev/null
++++ b/src/gfxstream/guest/platform/windows/WindowsTransport.h
+@@ -0,0 +1,25 @@
++// The guest end of hukan's GPU: the guest agent's pipe, one request at a time, answered in order.
++#pragma once
++#include <cstdint>
++#include <mutex>
++#include <vector>
++
++#include "HukanGpuProtocol.h"
++
++class WindowsTransport {
++   public:
++    static WindowsTransport* get();
++    // Sends `op` with `payload`; fills `reply` and returns the host's status (negative on failure).
++    int call(uint32_t op, const std::vector<uint8_t>& payload, std::vector<uint8_t>* reply);
++    // Large pages for a blob of `size`, registered with the host. Null on failure.
++    uint8_t* allocateBlobMemory(uint64_t size, std::vector<uint8_t>* nonces, uint64_t* allocated);
++    void freeBlobMemory(uint8_t* memory);
++
++   private:
++    WindowsTransport();
++    bool readAll(void* data, uint32_t size);
++    bool writeAll(const void* data, uint32_t size);
++    void* mPipe;
++    uint32_t mSequence;
++    std::mutex mLock;
++};
+diff --git a/src/gfxstream/guest/platform/windows/WindowsVirtGpu.h b/src/gfxstream/guest/platform/windows/WindowsVirtGpu.h
+index 476a2cd..d01cac6 100644
+--- a/src/gfxstream/guest/platform/windows/WindowsVirtGpu.h
++++ b/src/gfxstream/guest/platform/windows/WindowsVirtGpu.h
+@@ -11,7 +11,7 @@ class WindowsVirtGpuResource : public std::enable_shared_from_this<WindowsVirtGp
+                                public VirtGpuResource {
+    public:
+     WindowsVirtGpuResource(int64_t deviceHandle, uint32_t blobHandle, uint32_t resourceHandle,
+-                           uint64_t size);
++                           uint64_t size, uint8_t* memory = nullptr);
+     ~WindowsVirtGpuResource();
+ 
+     void intoRaw() override;
+@@ -34,6 +34,8 @@ class WindowsVirtGpuResource : public std::enable_shared_from_this<WindowsVirtGp
+     uint32_t mBlobHandle;
+     uint32_t mResourceHandle;
+     uint64_t mSize;
++    // The guest's large pages the host has mapped this blob onto; null for a blob without memory.
++    uint8_t* mMemory;
+ };
+ 
+ class WindowsVirtGpuResourceMapping : public VirtGpuResourceMapping {
+@@ -65,6 +67,7 @@ class WindowsVirtGpuDevice : public VirtGpuDevice {
+ 
+     virtual VirtGpuResourcePtr importBlob(const struct VirtGpuExternalHandle& handle);
+     virtual int execBuffer(struct VirtGpuExecBuffer& execbuffer, const VirtGpuResource* blob);
++    void setCaps(const struct VirtGpuCaps& caps) { mCaps = caps; }
+ 
+    private:
+     int64_t mDeviceHandle;
+diff --git a/src/gfxstream/guest/platform/windows/WindowsVirtGpuBlob.cpp b/src/gfxstream/guest/platform/windows/WindowsVirtGpuBlob.cpp
+index 9113d96..779b2e6 100644
+--- a/src/gfxstream/guest/platform/windows/WindowsVirtGpuBlob.cpp
++++ b/src/gfxstream/guest/platform/windows/WindowsVirtGpuBlob.cpp
+@@ -3,16 +3,29 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "WindowsTransport.h"
+ #include "WindowsVirtGpu.h"
+ 
++#include <cstring>
++
+ WindowsVirtGpuResource::WindowsVirtGpuResource(int64_t deviceHandle, uint32_t blobHandle,
+-                                               uint32_t resourceHandle, uint64_t size)
++                                               uint32_t resourceHandle, uint64_t size,
++                                               uint8_t* memory)
+     : mDeviceHandle(deviceHandle),
+       mBlobHandle(blobHandle),
+       mResourceHandle(resourceHandle),
+-      mSize(size) {}
+-
+-WindowsVirtGpuResource::~WindowsVirtGpuResource() {}
++      mSize(size),
++      mMemory(memory) {}
++
++WindowsVirtGpuResource::~WindowsVirtGpuResource() {
++    auto* transport = WindowsTransport::get();
++    if (transport && mResourceHandle != (uint32_t)INVALID_DESCRIPTOR) {
++        std::vector<uint8_t> payload(4);
++        memcpy(payload.data(), &mResourceHandle, 4);
++        transport->call(kHukanGpuUnref, payload, nullptr);
++    }
++    if (mMemory && transport) transport->freeBlobMemory(mMemory);
++}
+ 
+ void WindowsVirtGpuResource::intoRaw() {
+     mBlobHandle = INVALID_DESCRIPTOR;
+@@ -26,21 +39,24 @@ uint32_t WindowsVirtGpuResource::getResourceHandle() const { return mResourceHan
+ uint64_t WindowsVirtGpuResource::getSize() const { return mSize; }
+ 
+ VirtGpuResourceMappingPtr WindowsVirtGpuResource::createMapping() {
+-    return nullptr;  // stub constant
++    if (!mMemory) return nullptr;
++    return std::make_shared<WindowsVirtGpuResourceMapping>(shared_from_this(), mMemory, mSize);
+ }
+ 
+-int WindowsVirtGpuResource::exportBlob(struct VirtGpuExternalHandle& handle) {
+-    return 0;  // stub constant
+-}
++int WindowsVirtGpuResource::exportBlob(struct VirtGpuExternalHandle& handle) { return -EINVAL; }
+ 
+ int WindowsVirtGpuResource::wait() {
+-    return 0;  // stub constant
++    auto* transport = WindowsTransport::get();
++    if (!transport) return -EIO;
++    std::vector<uint8_t> payload(4);
++    memcpy(payload.data(), &mResourceHandle, 4);
++    return transport->call(kHukanGpuWait, payload, nullptr);
+ }
+ 
+ int WindowsVirtGpuResource::transferToHost(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+-    return 0;  // stub constant
++    return -EINVAL;
+ }
+ 
+ int WindowsVirtGpuResource::transferFromHost(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+-    return 0;  // stub constant
++    return -EINVAL;
+ }
+diff --git a/src/gfxstream/guest/platform/windows/WindowsVirtGpuDevice.cpp b/src/gfxstream/guest/platform/windows/WindowsVirtGpuDevice.cpp
+index 9d8b83b..7e4e251 100644
+--- a/src/gfxstream/guest/platform/windows/WindowsVirtGpuDevice.cpp
++++ b/src/gfxstream/guest/platform/windows/WindowsVirtGpuDevice.cpp
+@@ -3,10 +3,16 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <windows.h>
++
++#include <cstring>
++
++#include "WindowsTransport.h"
+ #include "WindowsVirtGpu.h"
++#include "util/log.h"
+ 
+ WindowsVirtGpuDevice::WindowsVirtGpuDevice(enum VirtGpuCapset capset, int32_t descriptor)
+-    : VirtGpuDevice(capset) {}
++    : VirtGpuDevice(capset), mDeviceHandle(0), mCaps{} {}
+ 
+ WindowsVirtGpuDevice::~WindowsVirtGpuDevice() {}
+ 
+@@ -14,26 +20,112 @@ struct VirtGpuCaps WindowsVirtGpuDevice::getCaps(void) { return mCaps; }
+ 
+ int64_t WindowsVirtGpuDevice::getDeviceHandle(void) { return mDeviceHandle; }
+ 
++static bool init(WindowsVirtGpuDevice* device, enum VirtGpuCapset capset, VirtGpuCaps* caps) {
++    auto* transport = WindowsTransport::get();
++    if (!transport) return false;
++    std::vector<uint8_t> payload(4), reply;
++    uint32_t id = capset;
++    memcpy(payload.data(), &id, 4);
++    if (transport->call(kHukanGpuCaps, payload, &reply) != 0 ||
++        reply.size() < sizeof(caps->params)) {
++        mesa_loge("hukan: no capabilities from the host");
++        return false;
++    }
++    memcpy(caps->params, reply.data(), sizeof(caps->params));
++    size_t capsetSize = reply.size() - sizeof(caps->params);
++    if (capset == kCapsetGfxStreamVulkan) {
++        memcpy(&caps->vulkanCapset, reply.data() + sizeof(caps->params),
++               capsetSize < sizeof(caps->vulkanCapset) ? capsetSize : sizeof(caps->vulkanCapset));
++    }
++    // Blobs are cut from 2MB large pages and mapped by the host in its own 16K pages.
++    if (caps->vulkanCapset.blobAlignment < 16384) caps->vulkanCapset.blobAlignment = 16384;
++
++    char name[MAX_PATH] = {};
++    GetModuleFileNameA(nullptr, name, sizeof name);
++    const char* base = strrchr(name, '\\');
++    base = base ? base + 1 : name;
++    payload.resize(4 + strlen(base));
++    memcpy(payload.data() + 4, base, strlen(base));
++    if (transport->call(kHukanGpuContext, payload, nullptr) != 0) {
++        mesa_loge("hukan: the host made no context");
++        return false;
++    }
++    return true;
++}
++
+ VirtGpuResourcePtr WindowsVirtGpuDevice::createResource(uint32_t width, uint32_t height,
+                                                         uint32_t stride, uint32_t size,
+                                                         uint32_t virglFormat, uint32_t target,
+                                                         uint32_t bind) {
+-    return nullptr;  // stub constant
++    mesa_loge("hukan: createResource is not implemented yet");
++    return nullptr;
+ }
+ 
+ VirtGpuResourcePtr WindowsVirtGpuDevice::createBlob(const struct VirtGpuCreateBlob& blobCreate) {
+-    return nullptr;  // stub constant
++    auto* transport = WindowsTransport::get();
++    if (!transport) return nullptr;
++    std::vector<uint8_t> nonces;
++    uint8_t* memory = nullptr;
++    uint64_t allocated = 0;
++    // Host-visible memory is the guest's own (kParamCreateGuestHandle): its pages are the blob.
++    if ((blobCreate.flags & kBlobFlagMappable) || blobCreate.blobMem == kBlobMemGuest) {
++        memory = transport->allocateBlobMemory(blobCreate.size, &nonces, &allocated);
++        if (!memory) return nullptr;
++    }
++    HukanGpuCreateBlob request = {};
++    request.mem = blobCreate.blobMem;
++    request.flags = blobCreate.flags;
++    request.blobId = blobCreate.blobId;
++    request.size = blobCreate.size;
++    request.chunks = (uint32_t)(nonces.size() / HUKAN_GPU_NONCE);
++    request.cmdSize = blobCreate.blobCmdSize;
++    std::vector<uint8_t> payload(sizeof request + nonces.size() + blobCreate.blobCmdSize);
++    memcpy(payload.data(), &request, sizeof request);
++    if (!nonces.empty()) memcpy(payload.data() + sizeof request, nonces.data(), nonces.size());
++    if (blobCreate.blobCmdSize) {
++        memcpy(payload.data() + sizeof request + nonces.size(), blobCreate.blobCmd,
++               blobCreate.blobCmdSize);
++    }
++    std::vector<uint8_t> reply;
++    if (transport->call(kHukanGpuCreateBlob, payload, &reply) != 0 || reply.size() < 4) {
++        mesa_loge("hukan: the host made no blob of %llu", (unsigned long long)blobCreate.size);
++        if (memory) transport->freeBlobMemory(memory);
++        return nullptr;
++    }
++    uint32_t resource;
++    memcpy(&resource, reply.data(), 4);
++    return std::make_shared<WindowsVirtGpuResource>(mDeviceHandle, resource, resource,
++                                                    blobCreate.size, memory);
+ }
+ 
+ VirtGpuResourcePtr WindowsVirtGpuDevice::importBlob(const struct VirtGpuExternalHandle& handle) {
+-    return nullptr;  // stub constant
++    return nullptr;
+ }
+ 
+ int WindowsVirtGpuDevice::execBuffer(struct VirtGpuExecBuffer& execbuffer,
+                                      const VirtGpuResource* blob) {
+-    return 0;  // stub constant
++    auto* transport = WindowsTransport::get();
++    if (!transport) return -EIO;
++    if (execbuffer.flags & kFenceOut) {
++        mesa_loge("hukan: fences out of a submission are not implemented yet");
++    }
++    HukanGpuExec request = {};
++    request.flags = execbuffer.flags;
++    request.ringIdx = execbuffer.ring_idx;
++    request.resource = blob ? blob->getResourceHandle() : 0;
++    std::vector<uint8_t> payload(sizeof request + execbuffer.command_size);
++    memcpy(payload.data(), &request, sizeof request);
++    memcpy(payload.data() + sizeof request, execbuffer.command, execbuffer.command_size);
++    return transport->call(kHukanGpuExec, payload, nullptr);
+ }
+ 
+ VirtGpuDevice* osCreateVirtGpuDevice(enum VirtGpuCapset capset, int32_t descriptor) {
+-    return nullptr;  // stub constant
++    auto* device = new WindowsVirtGpuDevice(capset, descriptor);
++    VirtGpuCaps caps = {};
++    if (!init(device, capset, &caps)) {
++        delete device;
++        return nullptr;
++    }
++    device->setCaps(caps);
++    return device;
+ }
+diff --git a/src/gfxstream/guest/platform/windows/meson.build b/src/gfxstream/guest/platform/windows/meson.build
+index 1f83396..65df25c 100644
+--- a/src/gfxstream/guest/platform/windows/meson.build
++++ b/src/gfxstream/guest/platform/windows/meson.build
+@@ -6,6 +6,7 @@ files_libplatform_virtgpu_windows = files(
+     'WindowsVirtGpuBlob.cpp',
+     'WindowsVirtGpuBlobMapping.cpp',
+     'WindowsVirtGpuDevice.cpp',
++    'WindowsTransport.cpp',
+ )
+ 
+ libplatform_virtgpu_windows = static_library(
+@@ -13,4 +14,5 @@ libplatform_virtgpu_windows = static_library(
+     files_libplatform_virtgpu_windows,
+     cpp_args: gfxstream_guest_args,
+     include_directories: [inc_platform_virtgpu, inc_src, inc_include],
++    dependencies: [idep_mesautil],
+ )
+diff --git a/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp b/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
+index 3af3c3e..10df39f 100644
+--- a/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
++++ b/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
+@@ -83,6 +83,9 @@ static const char* const kGuestEmulatedInstanceExtensions[] = {
+ #endif
+ #if defined(GFXSTREAM_VK_METAL)
+     VK_EXT_METAL_SURFACE_EXTENSION_NAME,
++#endif
++#if defined(_WIN32)
++    VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
+ #endif
+     VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
+ };
+diff --git a/src/gfxstream/guest/vulkan/gfxstream_vk_wsi.cpp b/src/gfxstream/guest/vulkan/gfxstream_vk_wsi.cpp
+index f45a199..9693b6f 100644
+--- a/src/gfxstream/guest/vulkan/gfxstream_vk_wsi.cpp
++++ b/src/gfxstream/guest/vulkan/gfxstream_vk_wsi.cpp
+@@ -17,7 +17,7 @@ VkResult gfxstream_vk_wsi_init(struct gfxstream_vk_physical_device* physical_dev
+     VkResult result = (VkResult)0;
+ 
+     const struct wsi_device_options options = {
+-#if defined(GFXSTREAM_VK_METAL)
++#if defined(GFXSTREAM_VK_METAL) || defined(_WIN32)
+         // A host image cannot be bound to a Metal drawable; copy instead.
+         .sw_device = true,
+ #else
+@@ -33,6 +33,12 @@ VkResult gfxstream_vk_wsi_init(struct gfxstream_vk_physical_device* physical_dev
+     physical_device->wsi_device.supports_modifiers = true;
+     // Support wsi_image_create_info::scanout
+     physical_device->wsi_device.supports_scanout = true;
++#if defined(_WIN32)
++    // A swapchain image is drawn where the guest reads it, host-visible memory the guest's own
++    // pages back, with no blit: a blit's command buffer is recorded once, when the swapchain is
++    // made, and a machine resumed from a snapshot replays it empty.
++    physical_device->wsi_device.wants_linear = true;
++#endif
+ 
+     physical_device->base.wsi_device = &physical_device->wsi_device;
+ 
+diff --git a/src/gfxstream/guest/vulkan/stubs/VtnStubs.cpp b/src/gfxstream/guest/vulkan/stubs/VtnStubs.cpp
+new file mode 100644
+index 0000000..a1e9157
+--- /dev/null
++++ b/src/gfxstream/guest/vulkan/stubs/VtnStubs.cpp
+@@ -0,0 +1,16 @@
++// gfxstream sends SPIR-V to the host untouched; vk_util's specialization helper links against
++// these but is never called on this path.
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++extern "C" {
++struct nir_spirv_specialization;
++struct nir_spirv_specialization* vtn_alloc_specialization(uint32_t);
++bool vtn_add_specialization_entry(struct nir_spirv_specialization*, uint32_t, uint32_t, uint32_t,
++                                  const void*, bool);
++void vtn_free_specialization(struct nir_spirv_specialization*);
++struct nir_spirv_specialization* vtn_alloc_specialization(uint32_t) { abort(); }
++bool vtn_add_specialization_entry(struct nir_spirv_specialization*, uint32_t, uint32_t, uint32_t,
++                                  const void*, bool) { abort(); }
++void vtn_free_specialization(struct nir_spirv_specialization*) { abort(); }
++}
+diff --git a/src/gfxstream/guest/vulkan/stubs/meson.build b/src/gfxstream/guest/vulkan/stubs/meson.build
+index 85cc1a2..e223a13 100644
+--- a/src/gfxstream/guest/vulkan/stubs/meson.build
++++ b/src/gfxstream/guest/vulkan/stubs/meson.build
+@@ -2,7 +2,7 @@
+ # SPDX-License-Identifier: MIT
+ 
+ inc_gfxstream_vk_stubs = include_directories('.')
+-files_libgfxstream_vk_stubs = files('GfxStreamRenderControl.cpp')
++files_libgfxstream_vk_stubs = files('GfxStreamRenderControl.cpp', 'VtnStubs.cpp')
+ 
+ libgfxstream_vk_stubs = static_library(
+     'gfxstream_vk_stubs',
+diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
+index b9d6891..48b0e79 100644
+--- a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
++++ b/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
+@@ -5484,8 +5484,20 @@ VkResult ResourceTracker::on_vkWaitForFences(void* context, VkResult, VkDevice d
+     return VK_SUCCESS;
+ 
+ #else
++    // A fence WSI signalled with a dummy sync (an acquire) has nothing on the host to wait for.
++    std::vector<VkFence> hostFences;
++    for (uint32_t i = 0; i < fenceCount; ++i) {
++        VK_FROM_HANDLE(gfxstream_vk_fence, gfxstream_fence, pFences[i]);
++        if (isNoopFence(gfxstream_fence)) {
++            if (!waitAll) return VK_SUCCESS;
++            continue;
++        }
++        hostFences.push_back(pFences[i]);
++    }
++    if (hostFences.empty()) return VK_SUCCESS;
+     VkEncoder* enc = (VkEncoder*)context;
+-    return enc->vkWaitForFences(device, fenceCount, pFences, waitAll, timeout, true /* do lock */);
++    return enc->vkWaitForFences(device, hostFences.size(), hostFences.data(), waitAll, timeout,
++                                true /* do lock */);
+ #endif
+ }
+ 
+diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.h b/src/gfxstream/guest/vulkan_enc/ResourceTracker.h
+index 2a6bb8e..f772df6 100644
+--- a/src/gfxstream/guest/vulkan_enc/ResourceTracker.h
++++ b/src/gfxstream/guest/vulkan_enc/ResourceTracker.h
+@@ -10,6 +10,7 @@
+ #include <functional>
+ #include <memory>
+ #include <mutex>
++#include <vector>
+ #include <optional>
+ #include <set>
+ #include <unordered_map>
+diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win32.cpp
+index 0622857..6e990bb 100644
+--- a/src/vulkan/wsi/wsi_common_win32.cpp
++++ b/src/vulkan/wsi/wsi_common_win32.cpp
+@@ -339,14 +339,30 @@ static const struct {
+ };
+ 
+ 
+-static void
++/* Presented through GDI: the image's bytes are copied as they are into a BI_RGB DIB, whose pixels
++ * are blue, green, red, so an RGBA swapchain would come out with red and blue swapped. Only the
++ * BGRA formats are offered there; a program asking for RGBA draws into BGRA, as DXVK does by
++ * itself.
++ */
++static bool
++wsi_win32_presents_through_gdi(struct wsi_device *wsi_device)
++{
++   return wsi_device->sw || !wsi_device->win32.get_d3d12_command_queue;
++}
++
++static unsigned
+ get_sorted_vk_formats(struct wsi_device *wsi_device, VkFormat *sorted_formats)
+ {
+-   for (unsigned i = 0; i < ARRAY_SIZE(available_surface_formats); i++)
+-      sorted_formats[i] = available_surface_formats[i].format;
++   unsigned count = 0;
++   for (unsigned i = 0; i < ARRAY_SIZE(available_surface_formats); i++) {
++      if (wsi_win32_presents_through_gdi(wsi_device) &&
++          available_surface_formats[i].format == VK_FORMAT_R8G8B8A8_UNORM)
++         continue;
++      sorted_formats[count++] = available_surface_formats[i].format;
++   }
+ 
+    if (wsi_device->force_bgra8_unorm_first) {
+-      for (unsigned i = 0; i < ARRAY_SIZE(available_surface_formats); i++) {
++      for (unsigned i = 0; i < count; i++) {
+          if (sorted_formats[i] == VK_FORMAT_B8G8R8A8_UNORM) {
+             sorted_formats[i] = sorted_formats[0];
+             sorted_formats[0] = VK_FORMAT_B8G8R8A8_UNORM;
+@@ -354,6 +370,7 @@ get_sorted_vk_formats(struct wsi_device *wsi_device, VkFormat *sorted_formats)
+          }
+       }
+    }
++   return count;
+ }
+ 
+ static VkResult
+@@ -365,9 +382,9 @@ wsi_win32_surface_get_formats(VkIcdSurfaceBase *icd_surface,
+    VK_OUTARRAY_MAKE_TYPED(VkSurfaceFormatKHR, out, pSurfaceFormats, pSurfaceFormatCount);
+ 
+    VkFormat sorted_formats[ARRAY_SIZE(available_surface_formats)];
+-   get_sorted_vk_formats(wsi_device, sorted_formats);
++   unsigned count = get_sorted_vk_formats(wsi_device, sorted_formats);
+ 
+-   for (unsigned i = 0; i < ARRAY_SIZE(sorted_formats); i++) {
++   for (unsigned i = 0; i < count; i++) {
+       vk_outarray_append_typed(VkSurfaceFormatKHR, &out, f) {
+          f->format = sorted_formats[i];
+          f->colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+@@ -387,9 +404,9 @@ wsi_win32_surface_get_formats2(VkIcdSurfaceBase *icd_surface,
+    VK_OUTARRAY_MAKE_TYPED(VkSurfaceFormat2KHR, out, pSurfaceFormats, pSurfaceFormatCount);
+ 
+    VkFormat sorted_formats[ARRAY_SIZE(available_surface_formats)];
+-   get_sorted_vk_formats(wsi_device, sorted_formats);
++   unsigned count = get_sorted_vk_formats(wsi_device, sorted_formats);
+ 
+-   for (unsigned i = 0; i < ARRAY_SIZE(sorted_formats); i++) {
++   for (unsigned i = 0; i < count; i++) {
+       vk_outarray_append_typed(VkSurfaceFormat2KHR, &out, f) {
+          assert(f->sType == VK_STRUCTURE_TYPE_SURFACE_FORMAT_2_KHR);
+          f->surfaceFormat.format = sorted_formats[i];
+@@ -417,7 +434,7 @@ wsi_win32_surface_get_present_modes(VkIcdSurfaceBase *surface,
+ {
+    const VkPresentModeKHR *array;
+    size_t array_size;
+-   if (wsi_device->sw || !wsi_device->win32.get_d3d12_command_queue) {
++   if (wsi_win32_presents_through_gdi(wsi_device)) {
+       array = present_modes_gdi;
+       array_size = ARRAY_SIZE(present_modes_gdi);
+    } else {

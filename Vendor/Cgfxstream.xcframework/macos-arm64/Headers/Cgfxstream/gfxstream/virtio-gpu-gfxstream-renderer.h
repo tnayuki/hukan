@@ -82,6 +82,8 @@ struct stream_renderer_fence {
 #define STREAM_HANDLE_TYPE_MEM_OPAQUE_WIN32 0x3
 #define STREAM_HANDLE_TYPE_MEM_SHM 0x4
 #define STREAM_HANDLE_TYPE_MEM_ZIRCON 0x5
+// A guest blob whose pages the VMM already has mapped: os_handle is their address here.
+#define STREAM_HANDLE_TYPE_MEM_HOST_POINTER 0x6
 
 #define STREAM_HANDLE_TYPE_SIGNAL_OPAQUE_FD 0x10
 #define STREAM_HANDLE_TYPE_SIGNAL_SYNC_FD 0x20

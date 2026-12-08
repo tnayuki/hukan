@@ -1326,7 +1326,8 @@ private final class NewMacTemplateSheet: NSWindowController {
   private let processorsPopUp = NSPopUpButton()
   private let memoryPopUp = NSPopUpButton()
   private let diskNote = NSTextField(labelWithString: "")
-  /// Linux on macOS 27: whether its machines get a GPU (`GPUDevice`). Off unless asked for.
+  /// Linux on macOS 27, and Windows: whether its machines get a GPU (`GPUDevice`,
+  /// `WindowsGPURelay`). Off unless asked for.
   private let gpuCheckbox = NSButton(
     checkboxWithTitle: "Run OpenGL and Vulkan on this Mac's GPU", target: nil, action: nil)
   private var gpuRow: NSGridRow?
@@ -1537,8 +1538,12 @@ private final class NewMacTemplateSheet: NSWindowController {
   private func showGPUChoice() {
     var available = false
     if #available(macOS 27, *) { available = true }
-    // A server has no desktop to draw, so it is offered no GPU.
-    gpuRow?.isHidden = !(system == .linux && available && !isServer)
+    // A server has no desktop to draw, so it is offered no GPU. Windows' needs no macOS 27: it
+    // is no device of Virtualization.framework's.
+    gpuRow?.isHidden = !((system == .linux && available && !isServer) || system == .windows)
+    gpuCheckbox.title =
+      system == .windows
+      ? "Run Vulkan and Direct3D on this Mac's GPU" : "Run OpenGL and Vulkan on this Mac's GPU"
     rosettaRow?.isHidden = system != .linux
   }
 
@@ -1605,11 +1610,12 @@ private final class NewMacTemplateSheet: NSWindowController {
             username: username))
       }
     case .windows(let image):
+      let gpu = gpuRow?.isHidden == false && gpuCheckbox.state == .on
       order = TemplateOrder(kind: .windows, title: title, source: .windows(image)) { iso in
         .windows(
           WindowsTemplateBuilder.Request(
             title: title, iso: iso, diskSize: disk, cpuCount: cpus, memorySize: memory,
-            username: username))
+            username: username, gpu: gpu))
       }
     case .ubuntu(let release):
       let gpu = gpuRow?.isHidden == false && gpuCheckbox.state == .on

@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import CryptoKit
 import Virtualization
 
 /// What a machine tab keeps across a relaunch: the desk it stands on and the session machine it
@@ -440,6 +441,8 @@ final class MachinePaneViewController: NSViewController {
     mappingArrival = nil
     clockSet = false
     agentChecked = false
+    dxvkSettled = false
+    dxvkBusy = false
     resolutionRestored = false
     if machine.manifest.fitsWindow == false {
       fixedResolution = (machine.manifest.display.width, machine.manifest.display.height)
@@ -455,6 +458,7 @@ final class MachinePaneViewController: NSViewController {
       guard half == "root" else { return }
       self.setClock(on: qemu)
       self.settleKeyboard(on: qemu)
+      self.deliverDXVK(on: qemu)
     }
     qemu.onStop = { [weak self] error in
       guard let self else { return }
@@ -574,6 +578,70 @@ final class MachinePaneViewController: NSViewController {
       ["powershell.exe", "-NoProfile", "-Command", "Set-Date -Date ([DateTime]::Parse('\(now)'))"],
       on: qemu, admin: true
     ) { _ in }
+  }
+
+  private var dxvkSettled = false
+  private var dxvkBusy = false
+
+  /// DXVK, which a machine with a GPU turns Direct3D into Vulkan with, goes to such a machine
+  /// only, and once: it is tens of megabytes, which the agent — read back at every boot to be
+  /// compared — would otherwise carry to every Windows machine. A stamp of the bundle's DLLs left
+  /// beside them says whether the guest has this build's. A failure is the agent going away, and
+  /// its next hello tries again.
+  private func deliverDXVK(on qemu: QEMUMachine) {
+    guard qemu.machine.manifest.gpu == true, !dxvkSettled, !dxvkBusy,
+      let folder = Bundle.main.url(forResource: "dxvk", withExtension: nil)
+    else { return }
+    dxvkBusy = true
+    let directory = "C:\\Program Files\\Hukan\\dxvk"
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      let files =
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil))
+        ?? []).filter { $0.pathExtension == "dll" }.sorted {
+          $0.lastPathComponent < $1.lastPathComponent
+        }
+        .compactMap { url in (try? Data(contentsOf: url)).map { (url.lastPathComponent, $0) } }
+      var hash = SHA256()
+      for (name, data) in files {
+        hash.update(data: Data(name.utf8))
+        hash.update(data: data)
+      }
+      let stamp = Data(hash.finalize().map { String(format: "%02x", $0) }.joined().utf8)
+      DispatchQueue.main.async {
+        guard let self, self.qemu === qemu else { return }
+        GuestAgent.read(directory + "\\stamp", on: qemu, admin: true) { [weak self] result in
+          guard let self, self.qemu === qemu else { return }
+          if case .success(let found) = result, found == stamp {
+            self.dxvkBusy = false
+            self.dxvkSettled = true
+            return
+          }
+          QEMUMachine.log.notice("sending this build's DXVK to the guest")
+          self.sendDXVK(files[...], stamp: stamp, to: directory, on: qemu)
+        }
+      }
+    }
+  }
+
+  private func sendDXVK(
+    _ files: ArraySlice<(String, Data)>, stamp: Data, to directory: String, on qemu: QEMUMachine
+  ) {
+    // The stamp last, so one that is there means every DLL before it is too.
+    let (name, data) = files.first ?? ("stamp", stamp)
+    GuestAgent.write(data, to: directory + "\\" + name, on: qemu, admin: true) {
+      [weak self] result in
+      guard let self, self.qemu === qemu else { return }
+      guard case .success = result else {
+        self.dxvkBusy = false
+        return
+      }
+      if files.isEmpty {
+        self.dxvkBusy = false
+        self.dxvkSettled = true
+      } else {
+        self.sendDXVK(files.dropFirst(), stamp: stamp, to: directory, on: qemu)
+      }
+    }
   }
 
   private var keyboardSettled = false

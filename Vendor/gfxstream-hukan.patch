@@ -1,3 +1,16 @@
+diff --git a/host/include/gfxstream/virtio-gpu-gfxstream-renderer.h b/host/include/gfxstream/virtio-gpu-gfxstream-renderer.h
+index 83580c4..645736c 100644
+--- a/host/include/gfxstream/virtio-gpu-gfxstream-renderer.h
++++ b/host/include/gfxstream/virtio-gpu-gfxstream-renderer.h
+@@ -82,6 +82,8 @@ struct stream_renderer_fence {
+ #define STREAM_HANDLE_TYPE_MEM_OPAQUE_WIN32 0x3
+ #define STREAM_HANDLE_TYPE_MEM_SHM 0x4
+ #define STREAM_HANDLE_TYPE_MEM_ZIRCON 0x5
++// A guest blob whose pages the VMM already has mapped: os_handle is their address here.
++#define STREAM_HANDLE_TYPE_MEM_HOST_POINTER 0x6
+ 
+ #define STREAM_HANDLE_TYPE_SIGNAL_OPAQUE_FD 0x10
+ #define STREAM_HANDLE_TYPE_SIGNAL_SYNC_FD 0x20
 diff --git a/host/meson.build b/host/meson.build
 index 0bd599e..a224235 100644
 --- a/host/meson.build
@@ -53,6 +66,26 @@ index 03bdd9d..cda2de8 100644
  
              D("wait for gpu ring %s", to_string(ring).c_str());
              auto taskId = mVirtioGpuTimelines->enqueueTask(ring);
+diff --git a/host/virtio_gpu_resource.cpp b/host/virtio_gpu_resource.cpp
+index 726438b..049b923 100644
+--- a/host/virtio_gpu_resource.cpp
++++ b/host/virtio_gpu_resource.cpp
+@@ -269,6 +269,15 @@ std::optional<VirtioGpuResource> VirtioGpuResource::Create(
+             return std::nullopt;
+         }
+         resource.mBlobMemory.emplace(std::move(memory));
++#ifdef __APPLE__
++    } else if (createBlobArgs->blob_mem == STREAM_BLOB_MEM_GUEST &&
++               (createBlobArgs->blob_flags & STREAM_BLOB_FLAG_CREATE_GUEST_HANDLE) && handle &&
++               handle->handle_type == STREAM_HANDLE_TYPE_MEM_HOST_POINTER) {
++        // Guest memory the VMM maps here too: vkAllocateMemory imports it by address.
++        ExternalObjectManager::get()->addMapping(contextId, createBlobArgs->blob_id,
++                                                 reinterpret_cast<void*>(handle->os_handle),
++                                                 STREAM_RENDERER_MAP_CACHE_CACHED);
++#endif
+     } else if (features.ExternalBlob.enabled() &&
+                createBlobArgs->blob_mem == STREAM_BLOB_MEM_GUEST &&
+                (createBlobArgs->blob_flags & STREAM_BLOB_FLAG_CREATE_GUEST_HANDLE)) {
 diff --git a/host/virtio_gpu_ring_blob.h b/host/virtio_gpu_ring_blob.h
 index f609593..590c7c1 100644
 --- a/host/virtio_gpu_ring_blob.h
@@ -418,3 +451,74 @@ index 5a79fa9..d5ed4fd 100644
      VkResult on_vkGetSemaphoreGOOGLE(gfxstream::base::BumpPool* pool,
                                       VkSnapshotApiCallHandle apiCallHandle, VkDevice boxed_device,
                                       VkSemaphore semaphore, uint64_t syncId);
+diff --git a/host/vulkan/vk_emulated_physical_device_memory.cpp b/host/vulkan/vk_emulated_physical_device_memory.cpp
+index 4c3c6bc..0497c42 100644
+--- a/host/vulkan/vk_emulated_physical_device_memory.cpp
++++ b/host/vulkan/vk_emulated_physical_device_memory.cpp
+@@ -14,6 +14,8 @@
+ 
+ #include "vk_emulated_physical_device_memory.h"
+ 
++#include <cstdlib>
++
+ #include <algorithm>
+ #include <limits>
+ #include <mutex>
+@@ -209,8 +211,12 @@ EmulatedPhysicalDeviceMemoryProperties::EmulatedPhysicalDeviceMemoryProperties(
+     }
+ 
+ #if defined(__APPLE__)
++    // A VMM that backs a guest's host-visible memory with the guest's own pages (imported here as
++    // host pointers, see executeImportGuestBlob) says so with GFXSTREAM_GUEST_PAGE_MEMORY: Metal
++    // cannot put an optimally tiled image on such memory, so tiled images get a device-local type
++    // of their own, as with SystemBlob.
+     const std::optional<uint32_t> hostDeviceLocalIndex =
+-        features.SystemBlob.enabled()
++        (features.SystemBlob.enabled() || getenv("GFXSTREAM_GUEST_PAGE_MEMORY"))
+             ? FindDeviceLocalMemoryTypeIfAllAreHostVisible(hostMemoryProperties)
+             : std::nullopt;
+     if (hostDeviceLocalIndex && mGuestMemoryTypes.size() < VK_MAX_MEMORY_TYPES) {
+diff --git a/host/vulkan/vk_memory_allocation_helper.cpp b/host/vulkan/vk_memory_allocation_helper.cpp
+index ebd669b..565b42c 100644
+--- a/host/vulkan/vk_memory_allocation_helper.cpp
++++ b/host/vulkan/vk_memory_allocation_helper.cpp
+@@ -177,6 +177,16 @@ VkResult selectImportGuestBlobStrategy(uint64_t blobId,
+         .blobId = blobId,
+     };
+     return VK_SUCCESS;
++#elif defined(__APPLE__)
++    if (!helper.supportsExternalMemoryHostProperties) {
++        GFXSTREAM_ERROR("guest blobs need VK_EXT_external_memory_host");
++        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++    }
++    outPlan->strategy = ImportGuestBlobStrategy{
++        .virtioGpuContextId = inputs.virtioGpuContextId,
++        .blobId = blobId,
++    };
++    return VK_SUCCESS;
+ #else
+     (void)blobId;
+     (void)helper;
+@@ -467,6 +477,22 @@ VkResult executeImportGuestBlob(const ImportGuestBlobStrategy& strategy,
+         .fd = *rawDescriptorOpt,
+     };
+     return VK_SUCCESS;
++#elif defined(__APPLE__)
++    (void)provider;
++    auto hostMemOpt = ExternalObjectManager::get()->removeMapping(strategy.virtioGpuContextId,
++                                                                  strategy.blobId);
++    if (!hostMemOpt || !hostMemOpt->addr) {
++        GFXSTREAM_ERROR("Failed vkAllocateMemory: no guest pages for blob %llu",
++                        static_cast<unsigned long long>(strategy.blobId));
++        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++    }
++    outNode->pNextStruct = VkImportMemoryHostPointerInfoEXT{
++        .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
++        .pNext = nullptr,
++        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++        .pHostPointer = hostMemOpt->addr,
++    };
++    return VK_SUCCESS;
+ #else
+     (void)strategy;
+     (void)provider;

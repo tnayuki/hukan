@@ -1,7 +1,8 @@
 //! The Win32 the Windows agent calls, declared here rather than taken from std, which declares
 //! next to none of it. Every prototype and constant was checked against mingw-w64's headers
 //! (winuser.h, wingdi.h, winbase.h, fileapi.h, ioapiset.h, synchapi.h, processthreadsapi.h,
-//! winsvc.h, combaseapi.h, oleauto.h); every structure handed to Windows by pointer is held to the
+//! winsvc.h, combaseapi.h, oleauto.h, winreg.h, sddl.h, ntsecapi.h, namedpipeapi.h,
+//! minwinbase.h); every structure handed to Windows by pointer is held to the
 //! size the headers give it on a 64-bit system, below — a field out of place does not fail, it
 //! sends a different click or a different mode.
 
@@ -31,6 +32,14 @@ pub const OVERLAPPED = extern struct {
 };
 
 pub const GUID = extern struct { data1: u32, data2: u16, data3: u16, data4: [8]u8 };
+
+pub const SECURITY_ATTRIBUTES = extern struct {
+    length: DWORD = @sizeOf(SECURITY_ATTRIBUTES),
+    descriptor: ?*anyopaque = null,
+    inherit: BOOL = 0,
+};
+
+pub const SRWLOCK = extern struct { pointer: ?*anyopaque = null };
 
 pub const MOUSEINPUT = extern struct {
     dx: i32 = 0,
@@ -118,12 +127,29 @@ pub const HandlerEx = *const fn (DWORD, DWORD, ?*anyopaque, ?*anyopaque) callcon
 pub const SERVICE_TABLE_ENTRYW = extern struct { name: ?[*:0]const u16, main: ?ServiceMain };
 pub const EnumProc = *const fn (HWND, LPARAM) callconv(.winapi) BOOL;
 
+pub const HKEY = *opaque {};
+pub const HKEY_LOCAL_MACHINE: HKEY = @ptrFromInt(0xffffffff80000002);
+pub const KEY_SET_VALUE: DWORD = 0x0002;
+pub const REG_DWORD: DWORD = 4;
+pub const POLICY_CREATE_ACCOUNT: DWORD = 0x00000010;
+pub const POLICY_LOOKUP_NAMES: DWORD = 0x00000800;
+pub const LSA_UNICODE_STRING = extern struct { length: u16, maximum_length: u16, buffer: ?[*]u16 };
+pub const LSA_OBJECT_ATTRIBUTES = extern struct {
+    length: u32 = 0,
+    root_directory: ?HANDLE = null,
+    object_name: ?*LSA_UNICODE_STRING = null,
+    attributes: u32 = 0,
+    security_descriptor: ?*anyopaque = null,
+    security_quality_of_service: ?*anyopaque = null,
+};
+
 comptime {
     const sizes = .{
-        .{ RECT, 16 },           .{ POINT, 8 },                 .{ OVERLAPPED, 32 },
-        .{ GUID, 16 },           .{ MOUSEINPUT, 32 },           .{ KEYBDINPUT, 24 },
-        .{ INPUT, 40 },          .{ DEVMODEW, 220 },            .{ BITMAPINFOHEADER, 40 },
-        .{ SERVICE_STATUS, 28 }, .{ SERVICE_TABLE_ENTRYW, 16 },
+        .{ RECT, 16 },                  .{ POINT, 8 },                 .{ OVERLAPPED, 32 },
+        .{ GUID, 16 },                  .{ MOUSEINPUT, 32 },           .{ KEYBDINPUT, 24 },
+        .{ INPUT, 40 },                 .{ DEVMODEW, 220 },            .{ BITMAPINFOHEADER, 40 },
+        .{ SERVICE_STATUS, 28 },        .{ SERVICE_TABLE_ENTRYW, 16 }, .{ LSA_UNICODE_STRING, 16 },
+        .{ LSA_OBJECT_ATTRIBUTES, 48 }, .{ SECURITY_ATTRIBUTES, 24 },  .{ SRWLOCK, 8 },
     };
     for (sizes) |entry| {
         if (@sizeOf(entry[0]) != entry[1]) @compileError(std.fmt.comptimePrint(
@@ -143,6 +169,16 @@ pub const GENERIC_WRITE: DWORD = 0x40000000;
 pub const OPEN_EXISTING: DWORD = 3;
 pub const FILE_FLAG_OVERLAPPED: DWORD = 0x40000000;
 pub const ERROR_IO_PENDING: DWORD = 997;
+pub const ERROR_PIPE_CONNECTED: DWORD = 535;
+pub const WAIT_TIMEOUT: DWORD = 258;
+pub const PIPE_ACCESS_DUPLEX: DWORD = 0x3;
+pub const FILE_FLAG_FIRST_PIPE_INSTANCE: DWORD = 0x00080000;
+pub const PIPE_TYPE_BYTE: DWORD = 0x0;
+pub const PIPE_READMODE_BYTE: DWORD = 0x0;
+pub const PIPE_WAIT: DWORD = 0x0;
+pub const PIPE_REJECT_REMOTE_CLIENTS: DWORD = 0x8;
+pub const PIPE_UNLIMITED_INSTANCES: DWORD = 255;
+pub const SDDL_REVISION_1: DWORD = 1;
 pub const ABOVE_NORMAL_PRIORITY_CLASS: DWORD = 0x8000;
 pub const PROCESS_QUERY_LIMITED_INFORMATION: DWORD = 0x1000;
 pub const SYNCHRONIZE: DWORD = 0x00100000;
@@ -179,6 +215,14 @@ pub const CF_UNICODETEXT: u32 = 13;
 pub const GMEM_MOVEABLE: u32 = 0x2;
 pub const CLSCTX_INPROC_SERVER: DWORD = 0x1;
 pub const COINIT_MULTITHREADED: DWORD = 0x0;
+pub const MEM_COMMIT_RESERVE: DWORD = 0x3000;
+pub const MEM_RELEASE: DWORD = 0x8000;
+pub const PAGE_READWRITE: DWORD = 0x4;
+pub const PROCESS_CREATE_THREAD: DWORD = 0x0002;
+pub const PROCESS_VM_OPERATION: DWORD = 0x0008;
+pub const PROCESS_VM_READ: DWORD = 0x0010;
+pub const PROCESS_VM_WRITE: DWORD = 0x0020;
+pub const PROCESS_QUERY_INFORMATION: DWORD = 0x0400;
 
 // kernel32
 pub extern "kernel32" fn CreateFileW(name: [*:0]const u16, access: DWORD, share: DWORD, security: ?*anyopaque, disposition: DWORD, flags: DWORD, template: ?HANDLE) callconv(.winapi) HANDLE;
@@ -198,6 +242,24 @@ pub extern "kernel32" fn GlobalAlloc(flags: u32, bytes: usize) callconv(.winapi)
 pub extern "kernel32" fn GlobalLock(memory: HANDLE) callconv(.winapi) ?*anyopaque;
 pub extern "kernel32" fn GlobalUnlock(memory: HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn GlobalFree(memory: HANDLE) callconv(.winapi) ?HANDLE;
+pub extern "kernel32" fn QueryDosDeviceW(name: [*:0]const u16, target: [*]u16, size: DWORD) callconv(.winapi) DWORD;
+pub extern "kernel32" fn LocalFree(memory: ?*anyopaque) callconv(.winapi) ?*anyopaque;
+pub extern "kernel32" fn LoadLibraryW(name: [*:0]const u16) callconv(.winapi) ?HANDLE;
+pub extern "kernel32" fn GetModuleHandleW(name: ?[*:0]const u16) callconv(.winapi) ?HANDLE;
+pub extern "kernel32" fn GetProcAddress(module: HANDLE, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
+pub extern "kernel32" fn VirtualAllocEx(process: HANDLE, address: ?*anyopaque, size: usize, kind: DWORD, protect: DWORD) callconv(.winapi) ?*anyopaque;
+pub extern "kernel32" fn VirtualFreeEx(process: HANDLE, address: ?*anyopaque, size: usize, kind: DWORD) callconv(.winapi) BOOL;
+pub extern "kernel32" fn WriteProcessMemory(process: HANDLE, address: ?*anyopaque, buffer: [*]const u8, size: usize, written: ?*usize) callconv(.winapi) BOOL;
+pub extern "kernel32" fn CreateRemoteThread(process: HANDLE, security: ?*anyopaque, stack: usize, start: *const anyopaque, parameter: ?*anyopaque, flags: DWORD, id: ?*DWORD) callconv(.winapi) ?HANDLE;
+pub extern "kernel32" fn GetExitCodeThread(thread: HANDLE, code: *DWORD) callconv(.winapi) BOOL;
+pub extern "kernel32" fn SetEvent(event: HANDLE) callconv(.winapi) BOOL;
+pub extern "kernel32" fn CancelIoEx(file: HANDLE, overlapped: ?*OVERLAPPED) callconv(.winapi) BOOL;
+pub extern "kernel32" fn Sleep(milliseconds: DWORD) callconv(.winapi) void;
+pub extern "kernel32" fn AcquireSRWLockExclusive(lock: *SRWLOCK) callconv(.winapi) void;
+pub extern "kernel32" fn ReleaseSRWLockExclusive(lock: *SRWLOCK) callconv(.winapi) void;
+pub extern "kernel32" fn CreateNamedPipeW(name: [*:0]const u16, open_mode: DWORD, pipe_mode: DWORD, instances: DWORD, out_size: DWORD, in_size: DWORD, timeout: DWORD, security: ?*SECURITY_ATTRIBUTES) callconv(.winapi) HANDLE;
+pub extern "kernel32" fn ConnectNamedPipe(pipe: HANDLE, overlapped: ?*OVERLAPPED) callconv(.winapi) BOOL;
+pub extern "kernel32" fn DisconnectNamedPipe(pipe: HANDLE) callconv(.winapi) BOOL;
 
 // user32
 pub extern "user32" fn SetProcessDPIAware() callconv(.winapi) BOOL;
@@ -207,6 +269,7 @@ pub extern "user32" fn IsWindow(window: ?HWND) callconv(.winapi) BOOL;
 pub extern "user32" fn GetWindowRect(window: HWND, rect: *RECT) callconv(.winapi) BOOL;
 pub extern "user32" fn GetWindowTextW(window: HWND, text: [*]u16, count: c_int) callconv(.winapi) c_int;
 pub extern "user32" fn GetWindowThreadProcessId(window: HWND, pid: ?*DWORD) callconv(.winapi) DWORD;
+pub extern "user32" fn GetShellWindow() callconv(.winapi) ?HWND;
 pub extern "user32" fn WindowFromPoint(point: POINT) callconv(.winapi) ?HWND;
 pub extern "user32" fn GetAncestor(window: HWND, flags: u32) callconv(.winapi) ?HWND;
 pub extern "user32" fn SetCursorPos(x: c_int, y: c_int) callconv(.winapi) BOOL;
@@ -233,6 +296,14 @@ pub extern "gdi32" fn DeleteDC(context: HDC) callconv(.winapi) BOOL;
 pub extern "advapi32" fn StartServiceCtrlDispatcherW(table: [*]const SERVICE_TABLE_ENTRYW) callconv(.winapi) BOOL;
 pub extern "advapi32" fn RegisterServiceCtrlHandlerExW(name: [*:0]const u16, handler: HandlerEx, context: ?*anyopaque) callconv(.winapi) ?*anyopaque;
 pub extern "advapi32" fn SetServiceStatus(handle: *anyopaque, status: *SERVICE_STATUS) callconv(.winapi) BOOL;
+pub extern "advapi32" fn RegCreateKeyExW(key: HKEY, sub_key: [*:0]const u16, reserved: DWORD, class: ?[*:0]u16, options: DWORD, access: DWORD, security: ?*anyopaque, result: *HKEY, disposition: ?*DWORD) callconv(.winapi) i32;
+pub extern "advapi32" fn RegSetValueExW(key: HKEY, name: [*:0]const u16, reserved: DWORD, kind: DWORD, data: [*]const u8, size: DWORD) callconv(.winapi) i32;
+pub extern "advapi32" fn RegCloseKey(key: HKEY) callconv(.winapi) i32;
+pub extern "advapi32" fn ConvertStringSecurityDescriptorToSecurityDescriptorW(string: [*:0]const u16, revision: DWORD, descriptor: *?*anyopaque, size: ?*u32) callconv(.winapi) BOOL;
+pub extern "advapi32" fn ConvertStringSidToSidW(string: [*:0]const u16, sid: *?*anyopaque) callconv(.winapi) BOOL;
+pub extern "advapi32" fn LsaOpenPolicy(system: ?*LSA_UNICODE_STRING, attributes: *LSA_OBJECT_ATTRIBUTES, access: DWORD, policy: *?*anyopaque) callconv(.winapi) i32;
+pub extern "advapi32" fn LsaAddAccountRights(policy: ?*anyopaque, sid: ?*anyopaque, rights: [*]LSA_UNICODE_STRING, count: u32) callconv(.winapi) i32;
+pub extern "advapi32" fn LsaClose(policy: ?*anyopaque) callconv(.winapi) i32;
 
 // ole32 and oleaut32
 pub extern "ole32" fn CoInitializeEx(reserved: ?*anyopaque, init: DWORD) callconv(.winapi) HRESULT;

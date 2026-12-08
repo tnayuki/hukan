@@ -599,6 +599,12 @@ their desktop is drawn by it — programs Rosetta runs included, so Unity's edit
 its default OpenGL. Such a machine suspends and resumes like any other. Each renders in a process
 of its own, so several can run at once.
 
+A Windows template can be made with a GPU too (“Run Vulkan and Direct3D on this Mac's GPU”): its
+machines' Vulkan runs on this Mac's GPU, and so does Direct3D 8 to 11, through DXVK — a program the
+person launches, or the agent runs, reaches it with no setup, arm64 and x64 alike. Windows' own
+desktop still draws as it does without one. Such a machine suspends and resumes like any other,
+programs drawing on the GPU included.
+
 ### Session lifetime
 
 Nothing leaves the rail by age, and nothing is deleted from disk except by asking — Delete

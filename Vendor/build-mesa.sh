@@ -9,8 +9,9 @@
 #   libvulkan_kosmickrisp.dylib   the Vulkan driver
 #
 # Built for the macOS platform, which is what has KosmicKrisp hand out the Metal heaps a guest's
-# blobs are shared through, with two patches over the pin: transform feedback and RGB32 texel
-# buffers, which the guest's Zink needs for GL 4.x.
+# blobs are shared through, with three patches over the pin: transform feedback and RGB32 texel
+# buffers, which the guest's Zink needs for GL 4.x, and wireframe fill, which DXVK needs to start
+# on a Windows guest.
 #
 # Built twice. KosmicKrisp compiles some of its internals from OpenCL C while it builds, which
 # needs LLVM; nothing at run time does, so a first configuration with LLVM builds only those
@@ -60,6 +61,7 @@ mkdir -p "$WORK/mesa"
 tar -xzf "$WORK/mesa.tar.gz" -C "$WORK/mesa" --strip-components 1
 patch -d "$WORK/mesa" -p1 --quiet < "$HERE/mesa-kosmickrisp-transform-feedback.patch"
 patch -d "$WORK/mesa" -p1 --quiet < "$HERE/mesa-kosmickrisp-rgb32-texel-buffer.patch"
+patch -d "$WORK/mesa" -p1 --quiet < "$HERE/mesa-kosmickrisp-polygon-mode.patch"
 
 COMMON="--buildtype release -Db_ndebug=true -Dplatforms=macos -Degl=disabled -Dglx=disabled \
   -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dgallium-drivers= \

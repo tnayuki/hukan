@@ -173,8 +173,9 @@ final class GPURenderer {
     }
   }
 
-  /// Read by gfxstream and Mesa as they start, so set before the first call.
-  private static func configureDriver() {
+  /// Read by gfxstream and Mesa as they start, so set before the first call. Internal for a
+  /// Windows machine's renderer (`WindowsGPURelay`), which loads the same driver.
+  static func configureDriver() {
     // KosmicKrisp, loaded directly: gfxstream falls back to the driver's own entry point when the
     // library it opens is no Vulkan loader.
     setenv("ANDROID_EMU_VK_ICD", "kosmickrisp", 1)

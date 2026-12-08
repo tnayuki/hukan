@@ -89,7 +89,7 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
 | `docs/history-and-commits.md` | The History section, git operations underway, the commit tab, read costs |
 | `docs/change-tracking.md` | Untracked files as changes, how an FSEvents batch reaches tabs and git |
 | `docs/mods.md` | Drawing Claude Code's mods: the surface, panes as desk tabs, how a tree is drawn |
-| `docs/virtual-machines.md` | macOS, Linux (Rosetta, GPU) and Windows machines |
+| `docs/virtual-machines.md` | macOS, Linux (Rosetta, GPU) and Windows (GPU) machines |
 | `docs/remote-control.md` | Remote Control, its QR code and the replay of remote messages |
 | `docs/updates.md` | The update check and the list of hukan's own outbound requests |
 | `docs/build.md` | The build system, vendored frameworks, ripgrep, arm64, the Dev app, signing, third-party licenses |

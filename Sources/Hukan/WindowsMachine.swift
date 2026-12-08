@@ -31,6 +31,8 @@ final class WindowsTemplateBuilder {
     var cpuCount: Int?
     var memorySize: UInt64?
     var username: String
+    /// Whether its machines get a GPU (`WindowsGPURelay`).
+    var gpu = false
   }
 
   static let qemu = "/opt/homebrew/bin/qemu-system-aarch64"
@@ -285,7 +287,8 @@ final class WindowsTemplateBuilder {
       id: id, kind: .windows, title: request.title, cpuCount: request.cpuCount ?? performance,
       memorySize: request.memorySize ?? (6 << 30), display: .init(width: 1280, height: 800),
       macAddress: MachineManifest.randomMACAddress(), username: request.username,
-      password: password, created: Date(), qemuMachine: Self.machineType())
+      password: password, created: Date(), qemuMachine: Self.machineType(),
+      gpu: request.gpu ? true : nil)
     var machine = Machine(url: url, manifest: manifest)
     try machine.save()
 
@@ -890,6 +893,21 @@ final class QEMUMachine: GuestLink {
   let agentSockets: [String: String]
   private var process: Process?
   private var stopping: (() -> Void)?
+  /// The GPU's virtio-serial port, on a unix socket, on a machine with a GPU.
+  let gpuSocket: String
+  /// The guest RAM QEMU shares with the GPU's renderer (`WindowsGPURelay`), as a file: the second
+  /// NUMA node's.
+  var gpuMemoryPath: String {
+    temporaryDirectory.appendingPathComponent("hukan-ram-\(machine.id.uuidString.prefix(8))").path
+  }
+  private var relay: Process?
+  private var hasGPU: Bool { machine.manifest.gpu == true }
+  /// Where the GPU's renderer saves what the guest's processes had made on it, beside the machine's
+  /// own saved state, and restores it from.
+  var gpuStateURL: URL { machine.url.appendingPathComponent("gpu-state") }
+  /// Whether this run's renderer restores a save, which the guest is not let carry on before.
+  private var restoringGPU = false
+  private var relayStarted = false
 
   private var channels: [String: QEMUGuestChannel] = [:]
   /// Told, on the main thread, each time a half of the agent says hello.
@@ -1037,6 +1055,7 @@ final class QEMUMachine: GuestLink {
     agentSockets = [
       "user": QEMUSocket.path("ga-\(tag)-user"), "root": QEMUSocket.path("ga-\(tag)-root"),
     ]
+    gpuSocket = QEMUSocket.path("gpu-\(tag)")
   }
 
   /// The worktree the guest sees as `W:\`, set before `start` and moved with `share`.
@@ -1194,6 +1213,50 @@ final class QEMUMachine: GuestLink {
     }
   }
 
+  /// The GPU's renderer, for as long as QEMU runs: once QEMU has made guest RAM's file it maps
+  /// it, and connects to the port. One that ends is started again, and a guest
+  /// process using the GPU meanwhile finds its device gone, as a Linux guest's does.
+  private func startRelay() {
+    let ram = gpuMemoryPath
+    let socket = gpuSocket
+    let state = gpuStateURL
+    // Only the first renderer of a resumed run restores; one started again after a failure begins
+    // from nothing.
+    let restoring = restoringGPU && !relayStarted
+    relayStarted = true
+    let log = machine.url.appendingPathComponent("gpu.log")
+    let control = controlSocket
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      for _ in 0..<100 where !FileManager.default.fileExists(atPath: ram) {
+        Thread.sleep(forTimeInterval: 0.1)
+      }
+      // A restore replays the guest's Vulkan onto its pages, which are only there once QEMU has
+      // read the saved state back; until then the file holds what the last run left.
+      for _ in 0..<1200 where restoring {
+        let status =
+          (QMPConnection(socket: control)?.execute("query-status") as? [String: Any])?["status"]
+          as? String
+        if let status, status != "inmigrate" { break }
+        Thread.sleep(forTimeInterval: 0.25)
+      }
+      DispatchQueue.main.async {
+        guard let self, self.process != nil, self.relay == nil else { return }
+        guard
+          let relay = WindowsGPURelay.launch(
+            ram: ram, state: state, restoring: restoring, socket: socket, log: log)
+        else { return }
+        relay.terminationHandler = { [weak self] _ in
+          DispatchQueue.main.async {
+            guard let self, self.relay === relay else { return }
+            self.relay = nil
+            if self.process != nil { self.startRelay() }
+          }
+        }
+        self.relay = relay
+      }
+    }
+  }
+
   func start() throws {
     guard FileManager.default.isExecutableFile(atPath: WindowsTemplateBuilder.qemu) else {
       throw MachineError("Windows needs QEMU from Homebrew. Run `brew install qemu`.")
@@ -1205,7 +1268,7 @@ final class QEMUMachine: GuestLink {
       try? machine.save()
     }
     Self.stopLeftover(in: machine.url)
-    for path in [displaySocket, controlSocket] + agentSockets.values {
+    for path in [displaySocket, controlSocket, gpuMemoryPath, gpuSocket] + agentSockets.values {
       try? FileManager.default.removeItem(atPath: path)
     }
     let process = Process()
@@ -1215,6 +1278,12 @@ final class QEMUMachine: GuestLink {
     connectedDirectory = sharedDirectory
     let resuming = FileManager.default.fileExists(atPath: machine.stateURL.path)
     resumedFromSave = resuming
+    relayStarted = false
+    restoringGPU =
+      resuming
+      && FileManager.default.fileExists(
+        atPath: gpuStateURL.appendingPathComponent(WindowsGPURelay.savedFile).path)
+    if !restoringGPU { try? FileManager.default.removeItem(at: gpuStateURL) }
     process.arguments = arguments(resuming: resuming, smb: smb)
     let log = machine.url.appendingPathComponent("qemu.log")
     FileManager.default.createFile(atPath: log.path, contents: nil)
@@ -1227,7 +1296,9 @@ final class QEMUMachine: GuestLink {
         guard let self else { return }
         self.process = nil
         self.stopChannels()
-        for path in [self.displaySocket, self.controlSocket] {
+        self.relay?.terminate()
+        self.relay = nil
+        for path in [self.displaySocket, self.controlSocket, self.gpuMemoryPath, self.gpuSocket] {
           try? FileManager.default.removeItem(atPath: path)
         }
         if let stopping = self.stopping {
@@ -1248,20 +1319,32 @@ final class QEMUMachine: GuestLink {
     try process.run()
     self.process = process
     startChannels()
+    if hasGPU { startRelay() }
     guard resuming else { return }
     // A saved state belongs to the disk as it was: once running again it describes nothing.
     let control = controlSocket
     let state = machine.stateURL
+    let gpuState = gpuStateURL
+    let restoringGPU = restoringGPU
+    let waitingSince = Date()
     DispatchQueue.global(qos: .utility).async {
       // A connection for each look: the socket takes one client, and held for the whole of a
       // resume it kept out the save that quitting asks for.
       for _ in 0..<600 {
         let qemu = QMPConnection(socket: control)
         let status = (qemu?.execute("query-status") as? [String: Any])?["status"] as? String
-        // Saved while stopped, it comes back stopped, and has to be told to carry on.
-        if status == "paused" { _ = qemu?.execute("cont") }
+        // Saved while stopped, it comes back stopped, and has to be told to carry on — once the
+        // GPU's renderer has back what the guest's processes had made on it, or a minute has gone
+        // by, after which they lose their device.
+        let gpuSettled =
+          !restoringGPU
+          || FileManager.default.fileExists(
+            atPath: gpuState.appendingPathComponent(WindowsGPURelay.restoredFile).path)
+          || Date().timeIntervalSince(waitingSince) > 60
+        if status == "paused", gpuSettled { _ = qemu?.execute("cont") }
         if status == "running" {
           try? FileManager.default.removeItem(at: state)
+          try? FileManager.default.removeItem(at: gpuState)
           return
         }
         Thread.sleep(forTimeInterval: 0.5)
@@ -1293,15 +1376,40 @@ final class QEMUMachine: GuestLink {
       "-qmp", "unix:\(controlSocket),server=on,wait=off",
       "-pidfile", pidFile,
     ]
-    for (half, socket) in agentSockets {
+    // Each port by a number of its own: a saved guest knows its ports by number, and QEMU numbers
+    // the ones not given one in the order they come — a dictionary's, which a resumed machine's
+    // arguments did not always repeat, and the guest's root half spoke on the user half's socket.
+    for (number, half) in ["root", "user"].enumerated() {
+      guard let socket = agentSockets[half] else { continue }
       arguments += [
         "-chardev", "socket,id=agent\(half),path=\(socket),server=on,wait=off",
-        "-device", "virtserialport,bus=serial0.0,chardev=agent\(half),name=dev.hukan.agent.\(half)",
+        "-device",
+        "virtserialport,bus=serial0.0,nr=\(number + 1),chardev=agent\(half),name=dev.hukan.agent.\(half)",
+      ]
+    }
+    if hasGPU {
+      // Guest RAM is two NUMA nodes, the second of them a file the GPU's renderer maps too, which
+      // is how blobs reach it: the guest's driver takes their pages from that node. Only that node
+      // is shared, since macOS writes a shared file's pages back to disk as the guest dirties them.
+      let total = manifest.memorySize >> 20
+      let shared = Self.gpuMemoryMiB(of: total)
+      arguments += [
+        "-object", "memory-backend-ram,id=ram0,size=\(total - shared)M",
+        "-object", "memory-backend-file,id=ram1,size=\(shared)M,mem-path=\(gpuMemoryPath),share=on",
+        "-numa", "node,nodeid=0,memdev=ram0", "-numa", "node,nodeid=1,memdev=ram1",
+      ]
+      arguments += [
+        "-chardev", "socket,id=gpu,path=\(gpuSocket),server=on,wait=off",
+        "-device", "virtserialport,bus=serial0.0,nr=3,chardev=gpu,name=\(WindowsGPURelay.portName)",
       ]
     }
     if resuming { arguments += ["-incoming", "file:\(machine.stateURL.path)"] }
     return arguments
   }
+
+  /// How much of a GPU machine's RAM, in MiB, is the node shared with the renderer: a quarter,
+  /// in whole 2MB large pages.
+  static func gpuMemoryMiB(of total: UInt64) -> UInt64 { (total / 4) & ~1 }
 
   private var pidFile: String { Self.pidFile(in: machine.url) }
 
@@ -1343,15 +1451,19 @@ final class QEMUMachine: GuestLink {
     let state = machine.stateURL
     let partial = state.appendingPathExtension("saving")
     let process = self.process
+    let relay = self.relay?.processIdentifier
+    let gpuState = gpuStateURL
     DispatchQueue.global(qos: .userInitiated).async {
       defer { process?.terminate() }
       let manager = FileManager.default
       try? manager.removeItem(at: partial)
       // Stopped first. Saved while it ran, the guest went on dirtying memory, the file came to
       // twice its RAM, and what it held did not resume: Windows came back by restarting.
-      guard let qemu = QMPConnection(socket: control), qemu.execute("stop") != nil,
-        qemu.execute("migrate", ["uri": "file:\(partial.path)"]) != nil
-      else { return }
+      guard let qemu = QMPConnection(socket: control), qemu.execute("stop") != nil else { return }
+      // The GPU's renderer saves what the guest's processes made on it while nothing moves; one
+      // that does not manage it leaves them to lose their device on resume.
+      if let relay { Self.saveGPU(relay, into: gpuState) }
+      guard qemu.execute("migrate", ["uri": "file:\(partial.path)"]) != nil else { return }
       for _ in 0..<1200 {
         let info = qemu.execute("query-migrate") as? [String: Any]
         let status = info?["status"] as? String
@@ -1367,6 +1479,20 @@ final class QEMUMachine: GuestLink {
       }
       try? manager.removeItem(at: partial)
     }
+  }
+
+  private static func saveGPU(_ relay: pid_t, into directory: URL) {
+    let saved = directory.appendingPathComponent(WindowsGPURelay.savedFile)
+    try? FileManager.default.removeItem(at: directory)
+    kill(relay, SIGUSR1)
+    for _ in 0..<240 {
+      if let result = try? String(contentsOf: saved, encoding: .utf8) {
+        if result != "0" { try? FileManager.default.removeItem(at: directory) }
+        return
+      }
+      Thread.sleep(forTimeInterval: 0.25)
+    }
+    try? FileManager.default.removeItem(at: directory)
   }
 
   func forceStop(completion: @escaping () -> Void) {

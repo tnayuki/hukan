@@ -22,6 +22,7 @@
 
 const std = @import("std");
 const agent = @import("../agent.zig");
+const gpu = @import("gpu.zig");
 const interface = @import("interface.zig");
 const w = @import("win32.zig");
 
@@ -148,6 +149,10 @@ fn run(mode: []const u8) void {
         .search_path = "",
         .extra = extra,
     };
+    if (std.mem.eql(u8, mode, "root")) gpu.install(&served);
+    // The user half carries the GPU into its session: the shim into itself and the shell. Before
+    // serving, so a command it runs is hooked; off its own thread, so it does not wait here.
+    if (std.mem.eql(u8, mode, "user")) gpu.carry();
     while (true) {
         if (Port.open(mode)) |port| port.serve(&served);
         std.Io.sleep(io, .fromSeconds(2), .awake) catch {};

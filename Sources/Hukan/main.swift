@@ -563,6 +563,12 @@ if CommandLine.arguments.dropFirst().first == GPULink.launchArgument {
   if #available(macOS 27, *) { GPURendererProcess.run() } else { exit(64) }
 }
 
+// Started by a Windows GPU machine beside its QEMU, likewise: it plays the guest's Vulkan, sent over
+// virtio-serial ports (see `WindowsGPURelay`).
+if CommandLine.arguments.dropFirst().first == WindowsGPURelay.launchArgument {
+  WindowsGPURelay.run()
+}
+
 // Started by the Claude desktop app as its MCP server, the executable is not the app at all: it
 // speaks stdio and forwards each call to the copy that is running (see `ExternalMCP`).
 if CommandLine.arguments.dropFirst().first == ExternalMCP.launchArgument { ExternalMCP.serve() }

@@ -34,8 +34,9 @@ build was not.
 The project is hand-authored and tracked — edit `project.pbxproj` directly. Folder groups are
 file-system-synchronized, so a new file under `Sources/` just appears. `Resources/hukan.icns`,
 `Vendor/Clibgit2.xcframework`, `Vendor/CtreesitterParsers.xcframework`,
-`Vendor/Cgfxstream.xcframework`, the library under `Vendor/Mesa/`, the guest's Vulkan driver
-`GuestAgent/src/linux/gpu/libvulkan_gfxstream-*.so` and the
+`Vendor/Cgfxstream.xcframework`, the library under `Vendor/Mesa/`, the guests' Vulkan drivers
+`GuestAgent/src/linux/gpu/libvulkan_gfxstream-*.so` and `GuestAgent/src/windows/gpu/`, DXVK in
+`Resources/dxvk/` and the
 query files under `Resources/TreeSitter/` are committed static assets; regenerating any of them is a manual
 step, not part of the build. `Resources/hukan-rosetta-low32-*.so`
 are the library a Linux template preloads for Rosetta and its empty arm64 stand-in,
@@ -89,7 +90,7 @@ which also drops the OpenSSL and libssh2 dependencies, leaving one self-containe
 archive linked with `-liconv`. Rebuild it — to bump the libgit2 version — with
 `Vendor/build-libgit2.sh`; it is not SPM, just an `xcframework` in "Link Binary With Libraries".
 
-`Cgfxstream.xcframework` is a Linux machine's GPU: gfxstream's host renderer, built by
+`Cgfxstream.xcframework` is a Linux or Windows machine's GPU: gfxstream's host renderer, built by
 `Vendor/build-gfxstream.sh` from a pinned commit with `Vendor/gfxstream-hukan.patch`, together
 with the protobuf and abseil its snapshots need, both built static into it from pinned releases —
 so nothing is fetched or installed beside the app for them, and a Homebrew upgrade of either
@@ -102,7 +103,8 @@ headers sit one directory down, for the reason the tree-sitter ones do.
 gfxstream replays a guest's on; the Embed GPU phase copies it too, and gfxstream opens it by path,
 with no Vulkan loader. `Vendor/build-mesa.sh` builds it from a pinned Mesa commit, for the macOS
 platform, with `Vendor/mesa-kosmickrisp-transform-feedback.patch` (an open merge request) and
-`Vendor/mesa-kosmickrisp-rgb32-texel-buffer.patch`, in two passes: one with LLVM, for the
+`Vendor/mesa-kosmickrisp-rgb32-texel-buffer.patch` and `Vendor/mesa-kosmickrisp-polygon-mode.patch`
+(hukan's, for DXVK), in two passes: one with LLVM, for the
 compilers KosmicKrisp needs while it builds, and the shipped one without LLVM, SPIRV-Tools or
 zstd, leaving nothing beneath it but the system's.
 
@@ -113,6 +115,15 @@ architecture), built by `Vendor/build-guest-gpu.sh` from a pinned Mesa commit wi
 `Vendor/mesa-gfxstream-guest.patch`, in Ubuntu 24.04 containers of each architecture — the oldest
 release a template is made from, so what they link is there on every newer one. The agent embeds
 both, so they are committed, and the agent build needs them.
+
+**A Windows guest's half is DLLs**: the same Mesa driver with
+`Vendor/mesa-gfxstream-windows-guest.patch`, for arm64 and for x64, the Khronos Vulkan loader as
+ARM64X, and the GPU shim (`GuestAgent/src/windows/gpushim.c`, built with Microsoft Detours at a
+pinned commit, arm64 and x64 — Direct3D reaches DXVK through it), all carried in the Windows agent
+from `GuestAgent/src/windows/gpu/`, and DXVK as ARM64X in `Resources/dxvk/`, which the app bundles
+and sends to a machine with a GPU itself, since no other machine's agent should carry it.
+All cross-compiled here with a pinned llvm-mingw by `Vendor/build-guest-gpu-windows.sh`, which reads
+the Mesa pin from `Vendor/build-guest-gpu.sh`. Committed for the same reason.
 
 `CtreesitterParsers.xcframework` is the same idea for syntax highlighting: the tree-sitter
 *grammars*, compiled from pinned tag archives by `Vendor/build-tree-sitter.sh`, which also
@@ -172,7 +183,7 @@ in hukan depends on those grants: a screen capture of its own window needs one e
 the app, which is why looking at the window is `WindowPreviewTests` drawing it by hand instead.
 
 **What hukan ships and did not write ships with its license, in `Resources/Licenses`.** Every
-such piece — libgit2, gfxstream with protobuf and abseil, Mesa (the guest's driver included), the tree-sitter grammars, the Swift packages
+such piece — libgit2, gfxstream with protobuf and abseil, Mesa (the guests' drivers included), the Vulkan loader, DXVK and Detours a Windows guest gets, the tree-sitter grammars, the Swift packages
 linked in (SwiftTerm, SwiftTreeSitter, tree-sitter, Yoga), and Zig's standard library inside the guest
 agents — is under a license whose condition for redistribution is shipping its text, and for a
 while none of them was shipped. One file per source, headed by its name, version and where it

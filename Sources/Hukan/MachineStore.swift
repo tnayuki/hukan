@@ -366,9 +366,10 @@ struct MachineManifest: Codable, Equatable {
   /// whatever the installed QEMU is newest at. A saved state only loads into the hardware it was
   /// saved from, and a versioned type is QEMU's promise that a later QEMU still builds that.
   var qemuMachine: String? = nil
-  /// Linux: whether the machine has a GPU (`GPUDevice`) — its OpenGL and Vulkan run on this Mac's,
-  /// its screen drawn by that GPU. Chosen when the template is made and kept by every copy, since
-  /// the guest is set up for it then.
+  /// Linux and Windows: whether the machine has a GPU — on Linux its OpenGL and Vulkan run on this
+  /// Mac's and its screen is drawn by that GPU (`GPUDevice`), on Windows its Vulkan and, through
+  /// DXVK, its Direct3D (`WindowsGPURelay`). Chosen when the template is made and kept by every
+  /// copy, since the guest is set up for it then.
   var gpu: Bool? = nil
   /// Linux: whether the machine is set up for Rosetta (nil means yes — every template before this
   /// was). Chosen when the template is made, since the guest's binfmt and amd64 packages are set

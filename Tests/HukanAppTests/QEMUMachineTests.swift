@@ -22,6 +22,33 @@ final class QEMUMachineTests: XCTestCase {
     XCTAssertEqual(args[index + 1], "virt-10.2,highmem=on,gic-version=3")
   }
 
+  func testAMachineWithAGPUSharesANodeOfItsRAMAndHasTheGPUsPort() {
+    var machine = Self.machine(at: URL(fileURLWithPath: "/unused-machine"))
+    let plain = QEMUMachine(machine: machine).arguments(resuming: false)
+    XCTAssertFalse(plain.contains("-numa"))
+    XCTAssertFalse(plain.contains { $0.contains("dev.hukan.gpu") })
+    machine.manifest.gpu = true
+    let qemu = QEMUMachine(machine: machine)
+    let args = qemu.arguments(resuming: false)
+    XCTAssertEqual(args[args.firstIndex(of: "-m")! + 1], "6144")
+    XCTAssertTrue(args.contains("memory-backend-ram,id=ram0,size=4608M"))
+    XCTAssertTrue(
+      args.contains(
+        "memory-backend-file,id=ram1,size=1536M,mem-path=\(qemu.gpuMemoryPath),share=on"))
+    XCTAssertTrue(args.contains("node,nodeid=0,memdev=ram0"))
+    XCTAssertTrue(args.contains("node,nodeid=1,memdev=ram1"))
+    // One port, beside the agent's: every guest process reaches it through the agent.
+    XCTAssertEqual(args.filter { $0.hasPrefix("virtio-serial-pci") }.count, 1)
+    XCTAssertTrue(args.contains("socket,id=gpu,path=\(qemu.gpuSocket),server=on,wait=off"))
+    XCTAssertTrue(args.contains("virtserialport,bus=serial0.0,nr=3,chardev=gpu,name=dev.hukan.gpu"))
+    XCTAssertEqual(args.filter { $0.contains("dev.hukan.gpu") }.count, 1)
+  }
+
+  func testAGPUMachineSharesAQuarterOfItsRAMInLargePages() {
+    XCTAssertEqual(QEMUMachine.gpuMemoryMiB(of: 8192), 2048)
+    XCTAssertEqual(QEMUMachine.gpuMemoryMiB(of: 6142), 1534)
+  }
+
   func testFreshAndResumedArgumentsWithAndWithoutShare() {
     let machine = Self.machine(at: URL(fileURLWithPath: "/unused-machine"))
     let qemu = QEMUMachine(machine: machine)
@@ -48,13 +75,15 @@ final class QEMUMachineTests: XCTestCase {
           args.contains(
             "if=none,id=disk0,format=raw,cache=writeback,discard=unmap,file=\(machine.diskURL.path)"
           ))
-        for half in ["user", "root"] {
+        // Numbered, so a resumed guest finds each half on the port it was saved with.
+        for (half, number) in [("root", 1), ("user", 2)] {
           XCTAssertTrue(
             args.contains(
               "socket,id=agent\(half),path=\(qemu.agentSockets[half]!),server=on,wait=off"))
           XCTAssertTrue(
             args.contains(
-              "virtserialport,bus=serial0.0,chardev=agent\(half),name=dev.hukan.agent.\(half)"))
+              "virtserialport,bus=serial0.0,nr=\(number),chardev=agent\(half),name=dev.hukan.agent.\(half)"
+            ))
         }
         XCTAssertFalse(args.contains("-netdev"))
         XCTAssertFalse(args.contains("-cdrom"))

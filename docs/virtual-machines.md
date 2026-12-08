@@ -300,6 +300,107 @@ and the reasoning behind it; read the file before changing the area it covers.
   only while it stays inside it.
   SPICE's WebDAV, UTM's road, needs a SPICE client and a QEMU built with it, which Homebrew's is
   not; virtiofs needs a daemon that runs only on Linux, and Windows has no 9p client.
+- **A Windows machine can have a GPU, and its Vulkan reaches gfxstream over virtio-serial**, not
+  a virtio-gpu: QEMU from Homebrew can host no device of hukan's (no vhost-user) and has no 3D
+  virtio-gpu of its own (no virglrenderer), and Windows has no 3D driver for one — virtio-win's
+  `viogpu3d` is virgl's, OpenGL and Direct3D 10, unmerged since 2023, and a WDDM driver of hukan's
+  would need test signing. A virtio-serial port needs neither: QEMU has it and the agent already
+  runs on Windows' signed driver for it. The guest's driver is Mesa's gfxstream driver, whose
+  Windows platform upstream is empty, filled in by hukan (`Vendor/mesa-gfxstream-windows-guest.patch`,
+  `Vendor/build-guest-gpu-windows.sh`) and carried in the agent, which puts it in place at each
+  start, with the Khronos loader in System32, as Linux's is. **Nothing large crosses a port**: a
+  round trip measured 54µs at the median and a triangle drew at some 290 frames a second, but
+  memory goes through **guest RAM QEMU keeps in a file it shares with the renderer** — `/dev/fd`
+  and a POSIX shared memory object were tried and QEMU takes neither for RAM. **Only a quarter of
+  it, the guest's second NUMA node**: macOS writes a shared file's pages back to disk as they are
+  dirtied — a gigabyte dirtied was on disk ten seconds later, and a file unlinked first was too,
+  later — so all of guest RAM shared was all of what Windows writes to memory written to the SSD
+  as well. The guest's driver takes its pages from the last node (`VirtualAllocExNuma`), and
+  Windows gives them from there. A blob is the guest's
+  own 2MB large pages, physically contiguous, which a process gets only with SeLockMemoryPrivilege
+  (the agent grants it to Users; it reaches a user at their next logon); each page starts with a
+  nonce the renderer finds in the file at 2MB steps, in milliseconds, so no driver in the guest is
+  needed to name a physical address. Vulkan memory is gfxstream's guest-handle flow, which Linux
+  hosts serve with udmabuf: the guest's pages, laid side by side at one address in the renderer,
+  imported by KosmicKrisp as host memory (`VK_EXT_external_memory_host`, 16K-aligned), so the GPU
+  and the guest read and write the same bytes. **Tiled images get a device-local memory type of
+  their own** — KosmicKrisp has one type, host-visible, and Metal will not put an optimally tiled
+  image on imported memory — which the renderer asks gfxstream for (`GFXSTREAM_GUEST_PAGE_MEMORY`)
+  and a Linux machine's does not, since its shared images must stay host-visible. The command ring,
+  a blob gfxstream makes, has its memory laid over with the guest's pages instead, which only
+  memory the CPU alone reads allows. **A swapchain is drawn by the CPU**: WSI copies each frame
+  into a GDI bitmap and blits it to the window, as Mesa does for a driver with no display of its
+  own — Windows' desktop composes it, on the CPU as always. **Only BGRA swapchains are offered**:
+  WSI copies an image's bytes as they are into the bitmap, whose pixels are blue, green, red, and
+  Unity's editor through DXVK — an RGBA back buffer, so an RGBA swapchain — came out with red and
+  blue swapped; offered BGRA alone, DXVK draws its RGBA into BGRA on the GPU. **One port, held by the agent, for
+  every process**: a virtio-serial port opens for one process at a time, so the root half of the
+  agent holds the GPU's and takes processes on a named pipe (`\\.\pipe\hukan-gpu`, which any
+  signed-in user may write to), numbering each; the renderer keeps a gfxstream context a number,
+  carries out each number's requests in order on a queue of its own, so one waiting on the GPU
+  holds up no other, and ends one when the agent says its pipe closed — which QEMU would never have
+  said of a port. A port per process was tried first: fourteen of them, on two virtio-serial devices
+  of their own, since Windows' driver fails to add an eighth port to a device (QEMU logs "Guest
+  failure in adding port"); that capped the processes drawing at fourteen, which a program per
+  window, or Windows' own processes on the GPU some day, would outrun. The pipe costs a round trip:
+  65µs straight to the port at the median, 125µs through the agent, measured with nothing else
+  drawing — and a frame's round trips are few, the commands themselves going through the ring in
+  shared memory, and only waking the renderer, making a blob or waiting on one crossing the port.
+  Direct3D 8 to 11 is DXVK, on that Vulkan, in `C:\Program Files\Hukan\dxvk` — not System32, whose
+  Direct3D the desktop draws with. **A program reaches it through hukan's GPU shim** (`gpushim.c`,
+  built with Microsoft Detours, carried in the agent and placed by its `gpu.zig` like the driver),
+  not by DXVK being put beside the program: the shim, loaded into a process, loads DXVK's `d3d11.dll`
+  and `dxgi.dll` by their full path, so the loader hands those back when the program later asks for
+  them by name — the dynamic case — and, for a program that imports them statically (the loader
+  binds those to System32 before any `DllMain` runs, too early for the preload to win the name),
+  rewrites the import thunks of every loaded module to DXVK's functions, DXVK's own modules included
+  so DXVK's `d3d11` points at DXVK's `dxgi` rather than the System32 one it bound to. It hooks
+  `CreateProcessW` to carry itself into every child, in the child's own architecture — so an arm64
+  shell carries the GPU to x64 programs too (`0xc000007b` otherwise). **The
+  shim reaches the session by two injections the agent's user half makes**: into itself, so a
+  program the agent runs (a `guest_exec`) inherits the hook, and into the shell's explorer — the one
+  `GetShellWindow` names, by a remote thread calling `LoadLibraryW`, not a start-with-DLL since the
+  shell is up before the agent — so what the person launches from the desktop, the Start menu or Run
+  inherits it, children and grandchildren down. **Windows' own processes and the agent do not
+  preload DXVK, only propagate it**: a process under `C:\Windows` draws with Windows' Direct3D, and
+  the agent, always running, would otherwise hold DXVK's DLLs open and the app writes a new build of
+  them through it. Where the shim does not preload, a program keeps Windows' own Direct3D; where it
+  does, Direct3D is DXVK's, and a GPU that cannot be reached is DXVK's failure to report, not a
+  silent return to Windows' — on a GPU machine the agent holds the port, so the renderer is there. **AppInit_DLLs, the obvious way in, does not fire for native arm64 processes** on
+  Windows on Arm (only for x64 under emulation; measured, Secure Boot off and the DLL ARM64X), which
+  is why the shim is injected rather than listed. **DXVK is sent by the app, to a machine with a GPU
+  only**: at some 34MB it would have grown the agent tenfold, and the agent is read back at every
+  boot of every Windows machine to be compared; a stamp of the bundle's DLLs left beside them says
+  whether a guest has this build's. The shim, a few hundred KB, is small enough to ride in the agent.
+  A shim the shell and the agent already hold mapped is not replaced when a hukan update changes it —
+  Windows will not overwrite a mapped image, and prising it loose is not worth the trouble — so a
+  changed shim takes over at the guest's next start, when nothing holds the old. DXVK needs
+  `fillModeNonSolid`, which KosmicKrisp lacked until
+  `Vendor/mesa-kosmickrisp-polygon-mode.patch`. **x64 programs get a driver of their own**: a
+  process loads drivers of its architecture, so the loader is ARM64X — one System32 holds — and the
+  driver comes twice, arm64 and x64, each named by a manifest of its own, the loader passing over
+  the one that does not load. Mesa does not build as ARM64X: it did, but an x64 process calling it
+  jumped to address zero, its entry points' weak symbols having come out null on that side. The x64
+  driver runs under emulation with its program; a Direct3D 11 test drew 300 frames in 0.92s as x64
+  and 0.87s as arm64. **Such a machine suspends with programs drawing**, as a Linux one does: with
+  QEMU stopped, the app has the renderer save gfxstream's snapshot and what gfxstream does not hold —
+  each process's context, each blob's pages as offsets in the shared node, and each process's last
+  answer — and a resumed guest is let carry on only once a new renderer has restored them. gfxstream
+  replays the guest's Vulkan as it restores, and memory that is a guest blob imports the blob's
+  pages by an address registered when the blob is made, so each guest blob is made again first, in
+  a context made again for it; the command ring it restores into memory of its own is laid over with
+  the guest's pages again. Three things stood in the way, each measured: **a request on the port when
+  the machine was saved lost its answer** and the guest's driver waited for it for ever, so a
+  request carries a sequence, the agent asks it again after two seconds of silence, and the renderer
+  answers it from its record when it was already carried out — an answer that stopped part way is
+  dropped by the agent, and the stream taken up at the next; **a swapchain's blit replayed nothing** — WSI
+  records the command buffer that copies a frame into the guest's memory once, when the swapchain is
+  made, and gfxstream's snapshot does not bring a recorded command buffer's commands back — so the
+  program went on drawing and the window showed its last frame, and swapchain images are linear ones
+  in the guest's memory, with no blit (measured no slower: 375 against 203 frames a second at
+  640×480); and a compute loop reading back every round through a save stayed correct throughout,
+  fence or none, which is what placed the fault in the blit. The shared node still costs
+  disk writes for what Windows puts there; a RAM disk would take them, for that much memory again.
 - **Nothing in a Windows guest updates by itself**: a machine an agent drives was otherwise
   restarted, or shown a prompt over its work, by nobody's choice; checking for updates by hand
   still works. Group Policy's values are written in WinPE, into the registry of a Windows that has

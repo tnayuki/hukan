@@ -17,6 +17,7 @@
 		AC000000000000000000001D /* TreeSitter in Resources */ = {isa = PBXBuildFile; fileRef = AC000000000000000000001C /* TreeSitter */; };
 		AC0000000000000000000041 /* Licenses in Resources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000040 /* Licenses */; };
 		AC0000000000000000000043 /* hukan-gpu-align in Resources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000042 /* hukan-gpu-align */; };
+		AC0000000000000000000045 /* dxvk in Resources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000044 /* dxvk */; };
 		AD00000000000000000000C2 /* Clibgit2.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD00000000000000000000C1 /* Clibgit2.xcframework */; };
 		AD00000000000000000000C4 /* CtreesitterParsers.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD00000000000000000000C3 /* CtreesitterParsers.xcframework */; };
 		AD00000000000000000000F6 /* Cgfxstream.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD00000000000000000000F5 /* Cgfxstream.xcframework */; };
@@ -51,6 +52,7 @@
 		AC000000000000000000001C /* TreeSitter */ = {isa = PBXFileReference; lastKnownFileType = folder; path = TreeSitter; sourceTree = "<group>"; };
 		AC0000000000000000000040 /* Licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Licenses; sourceTree = "<group>"; };
 		AC0000000000000000000042 /* hukan-gpu-align */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "hukan-gpu-align"; sourceTree = "<group>"; };
+		AC0000000000000000000044 /* dxvk */ = {isa = PBXFileReference; lastKnownFileType = folder; path = dxvk; sourceTree = "<group>"; };
 		AF0000000000000000000003 /* HukanAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HukanAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AD00000000000000000000C1 /* Clibgit2.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Vendor/Clibgit2.xcframework; sourceTree = "<group>"; };
 		AD00000000000000000000C3 /* CtreesitterParsers.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Vendor/CtreesitterParsers.xcframework; sourceTree = "<group>"; };
@@ -151,6 +153,7 @@
 				AC000000000000000000001C /* TreeSitter */,
 				AC0000000000000000000040 /* Licenses */,
 				AC0000000000000000000042 /* hukan-gpu-align */,
+				AC0000000000000000000044 /* dxvk */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -278,6 +281,7 @@
 				AC000000000000000000001D /* TreeSitter in Resources */,
 				AC0000000000000000000041 /* Licenses in Resources */,
 				AC0000000000000000000043 /* hukan-gpu-align in Resources */,
+				AC0000000000000000000045 /* dxvk in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
