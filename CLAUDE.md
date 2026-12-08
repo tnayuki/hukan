@@ -46,9 +46,10 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
   to a move the person asks it for (`set_cwd`), never moved by hukan itself — and the system prompt
   carries one line per tool the window depends on the agent calling, plus one section on when work
   becomes a session of its own — and nothing about what hukan is.
-- **A session another session started is a side session**, still a session — a row you speak to,
-  whose approvals land on it — nested under the one that started it, reporting its turns to it, and
-  shaped as the desktop app's `start_session`. What the person did not ask for waits on their yes.
+- **A session another session started — or one the person put under another — is a side
+  session**, still a session — a row you speak to, whose approvals land on it — nested under the
+  one above it, reporting its turns to it, and shaped as the desktop app's `start_session`. What
+  the person did not ask for waits on their yes.
 - **A desk is a session's, not a worktree's.** Its file tabs follow the session into another
   checkout — except a tab holding an unsaved edit, which stays on the buffer it was typed into;
   a file the new checkout lacks closes. No session, no desk.

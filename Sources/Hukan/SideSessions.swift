@@ -25,16 +25,20 @@ struct SessionOrigin: Equatable {
   /// `wake_when_done`: the starter asked to be continued even if this session never gets as far
   /// as a turn of its own — its engine failing before one ends.
   var wakeParent = false
+  /// The person put it here by dragging its row (`WorkspaceWindowController.nest`), and the
+  /// session above has not yet been told it holds one it did not start. Its next report says so.
+  var placed = false
 
   init(
     parentID: UUID, name: String? = nil, detached: Bool = false, familyID: UUID? = nil,
-    wakeParent: Bool = false
+    wakeParent: Bool = false, placed: Bool = false
   ) {
     self.parentID = parentID
     self.name = name
     self.detached = detached
     self.familyID = familyID ?? parentID
     self.wakeParent = wakeParent
+    self.placed = placed
   }
 }
 
@@ -61,6 +65,8 @@ struct SideNote {
   /// The opening of the turn's final message, at most `HukanMCP.reportLength` characters.
   let report: String
   let failed: Bool
+  /// The first report since the person placed the session here (`SessionOrigin.placed`).
+  var placed = false
 }
 
 /// The message a session is continued with once the sessions it started have settled, worded
@@ -78,8 +84,12 @@ enum SideSessionReports {
     var lines = notes.map { note in
       let ended = note.failed ? "stopped with an error" : "ended its turn"
       let said = note.report.isEmpty ? "(no final message)" : note.report
+      let placed =
+        note.placed
+        ? " The user placed this session under you, so it reports to you from now on; you may "
+          + "not have its brief." : ""
       return "Session \u{201C}\(note.title)\u{201D} (session_id: \(note.sessionID.uuidString)) "
-        + "\(ended). Its report:\n\(said)"
+        + "\(ended).\(placed) Its report:\n\(said)"
     }
     let settled = "None of the sessions you started is working now; their notes are above."
     let caution =

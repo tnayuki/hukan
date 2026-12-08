@@ -1820,12 +1820,18 @@ final class AgentSession {
       self.deliberateStop = false
       self.onStateChange?()
     }
+    // Made here and not only when a side session is started: a family the person formed by hand
+    // never had one, and the system may clear the caches it lives in.
+    let notesFolder = origin.map { SideSessionReports.notesFolder(family: $0.familyID) }
+    if let notesFolder, origin?.detached == false {
+      try? FileManager.default.createDirectory(at: notesFolder, withIntermediateDirectories: true)
+    }
     do {
       try session.start(
         model: model, permissionMode: permissionMode.rawValue, effort: effort,
         tools: tools, resume: isDetached, fork: forkOrigin, rollbackTo: rollbackAnchor,
         sideSession: origin.map { !$0.detached } ?? false,
-        notesFolder: origin.map { SideSessionReports.notesFolder(family: $0.familyID).path })
+        notesFolder: notesFolder?.path)
       // Only a resume needs it said again; every other launch was given `--model`. It queues
       // behind the initialize handshake, so it lands before the first turn opens.
       if let picked = modelPickedWhileDown, isDetached {

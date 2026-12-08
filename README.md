@@ -119,8 +119,9 @@ One the agent proposes on its own asks you first on a card, whatever the permiss
 does a task you named, asking whether to do it there or in a new session. A session's side sessions fold
 under it by its chevron, the folded row showing whether anything inside is working or waiting on
 you. Right-click a side session to
-detach it to top level; archiving a session archives the side sessions it started that have
-nothing left to do.
+detach it to top level, or drag its row out to its repository's heading; drag a session's row onto
+another's in the same repository to put it under that one; archiving a session archives the side sessions under it that have nothing left
+to do.
 An agent can also look over the window's other sessions and tidy them when you ask, through the
 desktop app's `ccd_session_mgmt` tools: list them (state, branch, tags, pull requests, group),
 read one's details or the recent turns and tool calls of its current conversation, search the

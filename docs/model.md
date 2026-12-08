@@ -426,6 +426,16 @@ and the reasoning behind it; read the file before changing the area it covers.
   moves nothing on the rail, and the transcript shows who reported rather than the wording. **Five
   continuations in a row without the person and the reports wait for them** in the transcript
   instead: a report that sets off work ending in another report is a loop nobody is watching.
+  **The person may put any session under another** (`docs/rail.md`), and it is then a side session
+  in every way one started there is: nested, reporting, archived with it, in its family — its own
+  side sessions moving into that family too — and its starter's agent may act on it as on its
+  own. What that session above may never have had is the brief, so the first report it gets says
+  the person placed the session there — carried by the report, not sent when the row is dropped,
+  since a message of its own would be a turn the person did not ask it for — and the session keeps
+  that owed in its notes until a report saying it is delivered, a queued report not being saved.
+  Nothing is said when it goes back under the session that started it. What the engine was told
+  at launch about being a side session, and the notes folder, follow at its next start, as after
+  a detach. The person's act only: no tool puts one session under another.
   **What the person did not ask for waits on them.** An "own_initiative" start is a proposal: a card
   on the starter, in every permission mode, since no mode answers whether to do what nobody asked
   for. An "offer" is the same card asking the other question — here, or a session of its own — for

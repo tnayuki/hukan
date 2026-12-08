@@ -369,6 +369,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
     rail.onStartSession = { [weak self] session in self?.startSessionFromRail(session) }
     rail.onDetachSession = { [weak self] session in self?.detach(session) }
+    rail.onNestSession = { [weak self] session, parent in self?.nest(session, under: parent) }
+    rail.mayNest = { [weak self] session, parent in
+      self?.mayNest(session, under: parent) ?? false
+    }
+    rail.mayDetach = { [weak self] session in self?.mayDetach(session) ?? false }
     rail.moveRefusal = { [weak self] session in self?.moveRefusal(session) }
     rail.moveDestinations = { [weak self] session in self?.moveDestinations(for: session) ?? [] }
     rail.onMoveSession = { [weak self] session, url in self?.moveFolder(session, to: url) }
@@ -2761,6 +2766,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     return String(decoding: data, as: UTF8.self)
   }
 
+  /// Whether `session` is a side session this window holds that may be moved to top level — not
+  /// one another process holds, as `detach_session` refuses it.
+  func mayDetach(_ session: AgentSession) -> Bool {
+    session.origin?.detached == false && session.heldByPID == nil
+      && workspace.session(id: session.id) === session
+  }
+
   /// Move a side session to top level: the rail stops nesting it, and its turns stop reporting.
   func detach(_ session: AgentSession) {
     guard var origin = session.origin, !origin.detached else { return }
@@ -2771,6 +2783,64 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     if let parent { letGo(of: session, from: parent) }
     reload()
     window?.invalidateRestorableState()
+  }
+
+  /// Clear the note `parent` holds from `session`, which a new one is about to replace, and say
+  /// whether the new one is to tell `parent` the person placed `session` there. The flag stays
+  /// until a note carrying it is delivered (`wakeIfSettled`): a queued note is not saved, and one
+  /// lost to a quit has told nobody.
+  private func takePlacement(of session: AgentSession, from parent: AgentSession) -> Bool {
+    parent.sideNotes.removeAll { $0.sessionID == session.id }
+    return session.origin?.placed == true
+  }
+
+  /// Put `session` under `parent` by hand — its row dragged onto `parent`'s. It then is a side
+  /// session of `parent` in every way one `parent` started is: nested under it, reporting to it,
+  /// archived with it, in its family — its own side sessions coming along into that family — and
+  /// reachable by `parent`'s agent as one of its own. What `parent` never had is the brief, so its
+  /// first report says the person placed it there (`SessionOrigin.placed`) — not an attach of
+  /// its own, which would be a turn the person did not ask `parent` for. What the engine was told
+  /// at launch about being a side session holds until it next starts, as after a detach.
+  func nest(_ session: AgentSession, under parent: AgentSession) {
+    guard mayNest(session, under: parent) else { return }
+    let previous = self.parent(of: session)
+    let family: UUID
+    if let origin = parent.origin, !origin.detached {
+      family = origin.familyID
+    } else {
+      family = familyID(ofTop: parent)
+    }
+    let below = descendants(of: session)
+    // Back under the session that started it, nothing needs saying: that one wrote the brief.
+    let starter = session.origin.map { parent.answers(to: $0.parentID) } ?? false
+    session.origin = SessionOrigin(
+      parentID: parent.id, name: starter ? session.origin?.name : nil, familyID: family,
+      placed: starter ? session.origin?.placed ?? false : true)
+    for child in below { child.origin?.familyID = family }
+    if let previous { letGo(of: session, from: previous) }
+    reload()
+    window?.invalidateRestorableState()
+  }
+
+  /// Whether `session` may be put under `parent` (`nest`): two sessions this window holds, in the
+  /// same block of the rail — one repository, or Scratch — neither archived nor another process's,
+  /// and `parent` not already above it as its starter nor below it, which would make a loop.
+  func mayNest(_ session: AgentSession, under parent: AgentSession) -> Bool {
+    guard session !== parent,
+      workspace.session(id: session.id) === session, workspace.session(id: parent.id) === parent,
+      session.heldByPID == nil, parent.heldByPID == nil,
+      !workspace.isArchived(session), !workspace.isArchived(parent),
+      let block = railBlock(of: session), block == railBlock(of: parent),
+      self.parent(of: session) !== parent
+    else { return false }
+    return !descendants(of: session).contains { $0 === parent }
+  }
+
+  /// Which heading of the rail `session`'s row stands under: its repository's, or Scratch's for
+  /// every scratch session, each of which is a repository of its own.
+  private func railBlock(of session: AgentSession) -> String? {
+    guard let worktree = workspace.worktree(id: session.worktreeID) else { return nil }
+    return worktree.repository.isScratch ? Scratch.railID : worktree.repositoryID
   }
 
   /// `parent` no longer has `session` under it: a note it held from it goes, and it — or one
@@ -2807,13 +2877,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
 
   /// A turn ended. A side session's report goes to the session that started it; then every
   /// session up the tree is looked at, since this may have been the last of a subtree at work.
-  private func turnEnded(_ session: AgentSession, report: String?, failed: Bool) {
+  func turnEnded(_ session: AgentSession, report: String?, failed: Bool) {
     if let parent = parent(of: session) {
-      parent.sideNotes.removeAll { $0.sessionID == session.id }
+      let placed = takePlacement(of: session, from: parent)
       parent.sideNotes.append(
         SideNote(
           sessionID: session.id, title: session.title ?? "New session",
-          report: SideSessionReports.report(report), failed: failed))
+          report: SideSessionReports.report(report), failed: failed, placed: placed))
     }
     wakeIfSettled(session)
     wakeAncestors(of: session)
@@ -2823,11 +2893,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// since no report will ever come — the desktop app's "fails to start".
   private func engineFailed(_ session: AgentSession, message: String) {
     guard !session.hasEndedTurn, let parent = parent(of: session) else { return }
-    parent.sideNotes.removeAll { $0.sessionID == session.id }
+    let placed = takePlacement(of: session, from: parent)
     parent.sideNotes.append(
       SideNote(
         sessionID: session.id, title: session.title ?? "New session",
-        report: SideSessionReports.report("It never started: \(message)"), failed: true))
+        report: SideSessionReports.report("It never started: \(message)"), failed: true,
+        placed: placed))
     wakeAncestors(of: session)
   }
 
@@ -2884,6 +2955,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       return
     }
     parent.wakesSincePerson += 1
+    for note in notes where note.placed {
+      workspace.session(id: note.sessionID)?.origin?.placed = false
+    }
     reattachIfNeeded(parent)
     parent.deliverReports(
       SideSessionReports.message(

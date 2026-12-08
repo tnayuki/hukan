@@ -1826,7 +1826,7 @@ extension Workspace {
       origin: session.origin.map {
         SessionNote.Origin(
           parentID: $0.parentID, name: $0.name, detached: $0.detached ? true : nil,
-          familyID: $0.familyID)
+          familyID: $0.familyID, placed: $0.placed ? true : nil)
       },
       permissionMode: session.permissionMode == AgentSession.defaultPermissionMode
         ? nil : session.permissionMode.rawValue,
@@ -1857,7 +1857,7 @@ extension Workspace {
     if let origin = note.origin {
       session.origin = SessionOrigin(
         parentID: origin.parentID, name: origin.name, detached: origin.detached ?? false,
-        familyID: origin.familyID)
+        familyID: origin.familyID, placed: origin.placed ?? false)
     }
     session.previousConversationIDs = note.previousConversations ?? []
     session.lastInstructedAt = note.instructedAt ?? fallback

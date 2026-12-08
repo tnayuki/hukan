@@ -866,6 +866,120 @@ final class SessionManagementTests: XCTestCase {
     XCTAssertTrue(f.caller.sideNotes.isEmpty)
   }
 
+  // MARK: Nesting by hand
+
+  /// A side session's row may be dragged out to top level, unless another process holds it.
+  @MainActor
+  func testOnlyANestedSessionThisWindowActsOnIsDraggedOut() {
+    let f = fixture()
+    let child = add(f, "Child", startedBy: f.caller)
+    XCTAssertFalse(f.controller.mayDetach(f.caller))
+    XCTAssertTrue(f.controller.mayDetach(child))
+    f.controller.detach(child)
+    XCTAssertFalse(f.controller.mayDetach(child))
+    let held = add(f, "Held", startedBy: f.caller)
+    held.markHeldElsewhere(by: getpid())
+    XCTAssertFalse(f.controller.mayDetach(held))
+  }
+
+  /// A session dragged onto another's row is that one's side session from then on, and the reports
+  /// to reach it say the person put it there until one carrying that is delivered — the flag kept
+  /// with the session's notes until then, since a queued report is not saved.
+  @MainActor
+  func testNestingPutsASessionUnderAnotherAndItsFirstReportSaysSo() throws {
+    let f = fixture()
+    let loose = add(f, "Loose")
+    XCTAssertTrue(f.controller.mayNest(loose, under: f.caller))
+    f.controller.nest(loose, under: f.caller)
+    let origin = try XCTUnwrap(loose.origin)
+    XCTAssertEqual(origin.parentID, f.caller.id)
+    XCTAssertFalse(origin.detached)
+    XCTAssertEqual(origin.familyID, f.caller.id)
+    XCTAssertTrue(origin.placed)
+    XCTAssertEqual(f.workspace.note(for: loose).origin?.placed, true)
+
+    // At work, so the reports wait for it rather than being delivered on the spot.
+    makeWorking(f.caller)
+    f.controller.turnEnded(loose, report: "First", failed: false)
+    XCTAssertEqual(f.caller.sideNotes.map(\.placed), [true])
+    XCTAssertEqual(loose.origin?.placed, true)
+    XCTAssertTrue(
+      SideSessionReports.message(notes: f.caller.sideNotes, waiting: [])
+        .contains("The user placed this session under you"))
+    f.controller.turnEnded(loose, report: "Second", failed: false)
+    XCTAssertEqual(f.caller.sideNotes.map(\.report), ["Second"])
+    XCTAssertEqual(f.caller.sideNotes.map(\.placed), [true])
+
+    // Under one that is free, the report is delivered on the spot, and that is the telling.
+    let idle = add(f, "Idle")
+    f.controller.nest(loose, under: idle)
+    f.controller.turnEnded(loose, report: "Third", failed: false)
+    XCTAssertTrue(idle.sideNotes.isEmpty)
+    XCTAssertEqual(loose.origin?.placed, false)
+  }
+
+  /// The family comes along: a nested session's own side sessions join the family it went into.
+  @MainActor
+  func testNestingBringsItsOwnSideSessionsIntoTheFamily() {
+    let f = fixture()
+    let other = add(f, "Other")
+    let kid = add(f, "Kid", startedBy: other)
+    XCTAssertEqual(kid.origin?.familyID, other.id)
+    f.controller.nest(other, under: f.caller)
+    XCTAssertEqual(other.origin?.familyID, f.caller.id)
+    XCTAssertEqual(kid.origin?.familyID, f.caller.id)
+    XCTAssertEqual(kid.origin?.parentID, other.id)
+  }
+
+  /// Back under the session that started it, nothing needs saying: that one wrote the brief.
+  @MainActor
+  func testNestingBackUnderItsStarterSaysNothing() {
+    let f = fixture()
+    let child = add(f, "Child", startedBy: f.caller)
+    f.controller.detach(child)
+    f.controller.nest(child, under: f.caller)
+    XCTAssertEqual(child.origin?.detached, false)
+    XCTAssertEqual(child.origin?.placed, false)
+    XCTAssertEqual(child.origin?.name, "child")
+  }
+
+  /// Moved from one session to another, it leaves the first as a detach does.
+  @MainActor
+  func testNestingUnderAnotherLetsTheFirstGo() {
+    let f = fixture()
+    let child = add(f, "Child", startedBy: f.caller)
+    let other = add(f, "Other")
+    f.caller.sideNotes = [SideNote(sessionID: child.id, title: "Child", report: "", failed: false)]
+    f.controller.nest(child, under: other)
+    XCTAssertEqual(child.origin?.parentID, other.id)
+    XCTAssertEqual(child.origin?.placed, true)
+    XCTAssertTrue(f.caller.sideNotes.isEmpty)
+  }
+
+  /// No loop, no repository crossed, nothing archived, and not where it already is.
+  @MainActor
+  func testNestingIsRefusedWhereTheRailCouldNotDrawIt() {
+    let f = fixture()
+    let child = add(f, "Child", startedBy: f.caller)
+    let grandchild = add(f, "Grandchild", startedBy: child)
+    XCTAssertFalse(f.controller.mayNest(f.caller, under: f.caller))
+    XCTAssertFalse(f.controller.mayNest(f.caller, under: grandchild))
+    XCTAssertFalse(f.controller.mayNest(child, under: f.caller))
+    XCTAssertTrue(f.controller.mayNest(grandchild, under: f.caller))
+
+    let repository2 = Repository(id: other.path)
+    let elsewhere = Worktree(url: other, branch: "main", repository: repository2)
+    repository2.worktrees = [elsewhere]
+    f.workspace.repositories.append(repository2)
+    let stranger = add(f, "Stranger", in: elsewhere)
+    XCTAssertFalse(f.controller.mayNest(stranger, under: f.caller))
+
+    let archived = add(f, "Archived")
+    f.workspace.archivedSessionIDs.insert(archived.id)
+    XCTAssertFalse(f.controller.mayNest(archived, under: f.caller))
+    XCTAssertFalse(f.controller.mayNest(grandchild, under: archived))
+  }
+
   // MARK: The card
 
   /// The card names the act and offers a yes and a no, the yes styled destructive for a delete.

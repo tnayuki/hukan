@@ -9,7 +9,8 @@ extension NSPasteboard.PasteboardType {
   /// the only thing this drag means is "put this repository here".
   static let hukanGroupRow = NSPasteboard.PasteboardType("dev.tnayuki.hukan.group-row")
   static let hukanRepositoryRow = NSPasteboard.PasteboardType("dev.tnayuki.hukan.repository-row")
-  /// A session row dragged onto a repository's heading: Move To by hand, carrying the session's id.
+  /// A session row dragged onto a repository's heading — Move To by hand — or onto another session's
+  /// row, to put it under that one; carrying the session's id.
   static let hukanSessionRow = NSPasteboard.PasteboardType("dev.tnayuki.hukan.session-row")
 }
 
@@ -234,6 +235,13 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   var onStartSession: ((AgentSession) -> Void)?
   /// Move a side session to top level (see `SessionOrigin`).
   var onDetachSession: ((AgentSession) -> Void)?
+  /// Put the first session under the second, its row dropped on the second's
+  /// (`WorkspaceWindowController.nest`), and whether that may be done (`mayNest`).
+  var onNestSession: ((AgentSession, AgentSession) -> Void)?
+  var mayNest: ((AgentSession, AgentSession) -> Bool)?
+  /// Whether a side session's row may be dropped out to the top of its block
+  /// (`WorkspaceWindowController.mayDetach`).
+  var mayDetach: ((AgentSession) -> Bool)?
   /// Resume Previous Conversation from a row. The window's, since the swap changes the session's
   /// id and the window is what moves everything keyed by it — a row nobody has opened since launch
   /// is not wired to it yet.
@@ -1317,8 +1325,9 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
 
   /// The repository heading is a handle because it is a row that *is* what moves: grab it and
   /// everything under it comes along, because it *is* one outline item now. A session row is the
-  /// other, for the same reason — the session is what it moves, and only onto a repository's
-  /// heading (`sessionDrop`), never to a place in the order, which is the rail's own.
+  /// other, for the same reason — the session is what it moves, onto a repository's heading
+  /// (`sessionDrop`) or another session's row (`nestDrop`), never to a place in the order, which
+  /// is the rail's own.
   ///
   /// Never while searching: the results list is not in repository order, so there is no order
   /// there to rearrange.
@@ -1326,10 +1335,12 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     -> NSPasteboardWriting?
   {
     // A session row is a handle too, now that the rail is flat: it is exactly what moves, and
-    // where it can go is a repository's heading (Move To by hand). Only one this window holds and
-    // that can move now; a row that cannot is not picked up at all, as a heading in a search is not.
+    // where it can go is a repository's heading (Move To by hand), another session's row, or — for
+    // a side session — out to the top of its own block. Only one this window holds that can go to
+    // one of those now; a row that cannot is not picked up at all, as a heading in a search is not.
     if !isSearching, let node = item as? RailNode, let session = node.session, !node.isHit,
-      !isElsewhere(session), moveRefusal?(session) == nil
+      !isElsewhere(session),
+      moveRefusal?(session) == nil || canBePlaced(session) || mayDetach?(session) == true
     {
       let entry = NSPasteboardItem()
       entry.setString(session.id.uuidString, forType: .hukanSessionRow)
@@ -1350,6 +1361,10 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
     proposedChildIndex index: Int
   ) -> NSDragOperation {
+    if nestDrop(info, item: item, childIndex: index) != nil { return .move }
+    if let out = detachDrop(info, item: item, childIndex: index) {
+      return out.onHeading ? .move : []
+    }
     if let move = sessionDrop(info, item: item) {
       outlineView.setDropItem(move.heading, dropChildIndex: NSOutlineViewDropOnItemIndex)
       return .move
@@ -1386,6 +1401,15 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   func outlineView(
     _ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int
   ) -> Bool {
+    if let nesting = nestDrop(info, item: item, childIndex: index) {
+      onNestSession?(nesting.session, nesting.parent)
+      return true
+    }
+    if let out = detachDrop(info, item: item, childIndex: index) {
+      guard out.onHeading else { return false }
+      onDetachSession?(out.session)
+      return true
+    }
     if let move = sessionDrop(info, item: item) {
       move.source.moveFolder(move.session, to: move.url)
       return true
@@ -1433,6 +1457,60 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     guard changed else { return false }
     onReorderRepositories?()
     return true
+  }
+
+  /// A dragged session row dropped *on* another session's row — not between rows, which is a move
+  /// (`sessionDrop`) — read as putting it under that one, when it may go there. Within the window
+  /// only: a family nests and reports inside the window it is in.
+  private func nestDrop(_ info: NSDraggingInfo, item: Any?, childIndex index: Int) -> (
+    session: AgentSession, parent: AgentSession
+  )? {
+    guard !isSearching, index == NSOutlineViewDropOnItemIndex,
+      let node = item as? RailNode, let parent = node.session, !node.isHit, !isElsewhere(parent),
+      let session = draggedOwnSession(info), mayNest?(session, parent) == true
+    else { return nil }
+    return (session, parent)
+  }
+
+  /// A dragged side session over its own block of the rail — its repository's, or Scratch's. Dropped
+  /// *on* the heading (`onHeading`) it is Detach to Top Level: the way out, as a drop on a row
+  /// (`nestDrop`) is the way in. Anywhere else in the block it lands nowhere — between rows was
+  /// tried as the way out too, and a short drag let go near where it began detached the session
+  /// nobody meant to move. Ahead of Move To, which the block would otherwise mean for one in a
+  /// linked checkout: the menu still moves it.
+  private func detachDrop(_ info: NSDraggingInfo, item: Any?, childIndex index: Int) -> (
+    session: AgentSession, onHeading: Bool
+  )? {
+    guard !isSearching, let session = draggedOwnSession(info), mayDetach?(session) == true
+    else { return nil }
+    var node = item as? RailNode
+    while let current = node, !current.isRepositoryHeading {
+      node = outlineView.parent(forItem: current) as? RailNode
+    }
+    func holds(_ node: RailNode) -> Bool {
+      node.session === session || node.children.contains(where: holds)
+    }
+    guard let heading = node, holds(heading) else { return nil }
+    return (session, index == NSOutlineViewDropOnItemIndex && item as? RailNode === heading)
+  }
+
+  /// The session whose row is being dragged, when the drag began in this window's rail: what a
+  /// pasteboard says from anywhere else is not this window's row being moved. One row only: a drag
+  /// of a selection carries every row, and reading the first would act on one nobody pointed at.
+  private func draggedOwnSession(_ info: NSDraggingInfo) -> AgentSession? {
+    let rows = (info.draggingPasteboard.pasteboardItems ?? []).compactMap {
+      $0.string(forType: .hukanSessionRow)
+    }
+    guard let workspace, let source = info.draggingSource as? NSView, source.window === view.window,
+      rows.count == 1, let id = UUID(uuidString: rows[0])
+    else { return nil }
+    return workspace.session(id: id)
+  }
+
+  /// Whether some row of this window's could take `session` dropped on it (`nestDrop`).
+  private func canBePlaced(_ session: AgentSession) -> Bool {
+    guard let workspace, let mayNest else { return false }
+    return workspace.sessions.contains { mayNest(session, $0) }
   }
 
   /// A dragged session row over this rail, read as a move: the repository heading it is over —

@@ -96,7 +96,18 @@ and the reasoning behind it; read the file before changing the area it covers.
   and the family moves with its top row — a side session instructed more recently does not lift
   its starter, the family being one piece of work.
   One whose starter is in the other section or gone stands on its own, and so does one detached
-  (the right-click's Detach to Top Level, or the agent's `detach_session`, `ccd_session_mgmt`'s). **A family folds, by hand only,
+  (the right-click's Detach to Top Level, or the agent's `detach_session`, `ccd_session_mgmt`'s).
+  **The way back in is a drag, and so is the way out**: a session's row dropped *on* another's
+  goes under that one, its own side sessions with it, whichever session started it or none did;
+  a side session's row dropped on its own repository's heading is Detach to Top Level. Only the
+  heading: between rows was the way out at first, and a short drag let go near where it began
+  detached a session nobody meant to move. Elsewhere in its own block it lands nowhere, which takes
+  the block from Move To for a side session in a linked checkout, whose move to main stays on the
+  menu. No menu item: a list of every row it could go under is the rail over again, and a
+  selection-plus-right-click that told parent from child was a gesture nobody would find. Back
+  under the session that started it is the same drop, not an item of its own. Only within the
+  window's rail block — one repository, or Scratch — since the rail draws a family inside one, and
+  never under its own side session, onto an archived row, or where another process holds either. **A family folds, by hand only,
   and its folded row says what is inside.** A session that sends work off a lot grows a family
   long enough to push the next top row out of reach, and a family whose work is done is the
   thing to put away. But the rows under it are the ones most likely to be waiting on you, so the
@@ -205,7 +216,9 @@ and the reasoning behind it; read the file before changing the area it covers.
   and its tooltip says why, as Rename's does. **A session row is a drag handle** for the same
   move: dropped on a repository's heading — or anywhere in its block, which retargets to the
   heading — it goes to that repository's main checkout, in this window or another's; a row that
-  cannot move is not picked up. It never drops between rows, since the order is the rail's own,
+  can neither move, go under another session nor leave the one it is under is not picked up.
+  Dropped on a session's row it goes under that session instead, and a side session dropped on its
+  own repository's heading leaves its starter (the family bullet). It never drops between rows, since the order is the rail's own,
   and a linked checkout is the menu's to choose, the rail having no row for one. What the move is
   and is not is in `docs/model.md`.
 - **Move to Scratch is an item of its own, under Move To.** The way back out of a project, the

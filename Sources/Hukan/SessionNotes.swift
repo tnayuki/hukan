@@ -32,6 +32,7 @@ struct SessionNote: Codable, Equatable {
     var name: String?
     var detached: Bool?
     var familyID: UUID
+    var placed: Bool?
   }
 
   var isEmpty: Bool { self == SessionNote() }
