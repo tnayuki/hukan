@@ -2764,14 +2764,21 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// Move a side session to top level: the rail stops nesting it, and its turns stop reporting.
   func detach(_ session: AgentSession) {
     guard var origin = session.origin, !origin.detached else { return }
+    // Read before the flag is set: `parent(of:)` answers nil for a detached session.
+    let parent = parent(of: session)
     origin.detached = true
     session.origin = origin
-    if let parent = parent(of: session) {
-      parent.sideNotes.removeAll { $0.sessionID == session.id }
-    }
-    wakeAncestors(of: session)
+    if let parent { letGo(of: session, from: parent) }
     reload()
     window?.invalidateRestorableState()
+  }
+
+  /// `parent` no longer has `session` under it: a note it held from it goes, and it — or one
+  /// above it — may have been waiting on nothing but `session` to be continued.
+  private func letGo(of session: AgentSession, from parent: AgentSession) {
+    parent.sideNotes.removeAll { $0.sessionID == session.id }
+    wakeIfSettled(parent)
+    wakeAncestors(of: parent)
   }
 
   /// The session that started `session`, while it is still nested under it.

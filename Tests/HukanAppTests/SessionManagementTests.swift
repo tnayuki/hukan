@@ -854,6 +854,18 @@ final class SessionManagementTests: XCTestCase {
     XCTAssertNil(f.caller.pendingGrant)
   }
 
+  /// A report the starter holds from a session it lets go of goes with it: that session is no
+  /// longer its to hear from.
+  @MainActor
+  func testDetachingDropsTheStartersPendingNote() {
+    let f = fixture()
+    let child = add(f, "Child", startedBy: f.caller)
+    f.caller.sideNotes = [SideNote(sessionID: child.id, title: "Child", report: "", failed: false)]
+    f.controller.detach(child)
+    XCTAssertEqual(child.origin?.detached, true)
+    XCTAssertTrue(f.caller.sideNotes.isEmpty)
+  }
+
   // MARK: The card
 
   /// The card names the act and offers a yes and a no, the yes styled destructive for a delete.
