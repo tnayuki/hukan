@@ -234,8 +234,9 @@ and the reasoning behind it; read the file before changing the area it covers.
   and never modal — the composer under it stays the person's: **anything sent puts the box away**,
   a button included, and so does the next turn starting. It shows the recap, the question and the
   buttons; a call with nothing pending draws no box, its recap being the status alone
-  (`docs/rail.md`). Orange when the agent said it is blocked on the answer, as a card stopped on
-  you is; the accent's quiet tint otherwise, being an offer. A reply button sends its label as the
+  (`docs/rail.md`). Orange, as a card stopped on you is: the box once had the accent's quiet tint
+  unless the agent said `blocked`, but agents rarely say it, and a turn that ends on a question is
+  the person's move whatever the flag. A reply button sends its label as the
   person's message; an app action sends the request for it, since hukan acts on nothing itself,
   save archiving the session's own row. A reply that would run a command — a leading `/` or `!` —
   is dropped, as the app drops it. The box is the last turn's only: it is the replay of the

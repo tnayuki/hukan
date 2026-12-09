@@ -473,6 +473,33 @@ final class WrapUpTests: XCTestCase {
     XCTAssertNil(ExternalMCP.waitingOn(session))
   }
 
+  /// A box waits on the person whether or not the agent said `blocked`: the turn is over and the
+  /// next move is theirs. A recap alone draws no box and waits on no one.
+  func testAnyBoxWaitsOnThePerson() {
+    func ended(on input: [String: Any]) -> AgentSession {
+      let session = AgentSession(worktreeID: UUID())
+      let records: [[String: Any]] = [
+        user("u1", parent: nil, text: "fix the parser"),
+        assistant(
+          "a1", parent: "u1", tool: ("w1", TurnPlanMCP.wrapUpQualifiedName, input),
+          stop: "tool_use"),
+        result("r1", parent: "a1", for: "w1"),
+        assistant("a2", parent: "r1", text: "Done.", stop: "end_turn"),
+      ]
+      for record in records { session.apply(event(record)) }
+      session.apply(success)
+      return session
+    }
+    let asked = ended(on: [
+      "recap": "The fix is in.", "ask": "Commit it?", "actions": [["label": "Commit"]],
+    ])
+    XCTAssertNotNil(asked.nextStep)
+    XCTAssertEqual(asked.railState, .needsAttention)
+    let told = ended(on: ["recap": "The fix is in."])
+    XCTAssertNil(told.nextStep)
+    XCTAssertEqual(told.railState, .idle)
+  }
+
   /// A turn that failed shows no box, even after a wrap-up.
   func testAFailedTurnShowsNoBox() {
     let session = AgentSession(worktreeID: UUID())

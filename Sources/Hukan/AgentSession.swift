@@ -798,13 +798,14 @@ final class AgentSession {
   /// The session's status on its rail row: the first sentence of the last turn's recap.
   var wrapUpStatus: String? { turnWrapUp?.status }
 
-  /// Whether the last turn stopped on a question only the person can answer (`blocked`).
+  /// Whether the last turn ended on a box: a question for the person, or the agent saying it is
+  /// blocked on them. Either way the next move is theirs, `blocked` or not.
   var waitsOnWrapUp: Bool {
-    turnWrapUp?.blocked == true && !nextStepDismissed && state == .idle && !isTurnActive
+    turnWrapUp?.showsBox == true && !nextStepDismissed && state == .idle && !isTurnActive
   }
 
-  /// The state the rail draws: a turn that ended blocked on the person's answer is waiting on
-  /// them like a card is, until a message opens the next turn.
+  /// The state the rail draws: a turn that ended on a box is waiting on the person like a card
+  /// is, until a message opens the next turn.
   var railState: RunState { waitsOnWrapUp ? .needsAttention : state }
 
   /// The `wrap_up` calls whose block the stream delivered as the main conversation's.

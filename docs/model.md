@@ -301,7 +301,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   there is a use this was wanted for. An approval or a question is a decision already put to the
   person, so it is never answered from there, and a message is refused to a session waiting on
   one, because a send cuts that turn and drops the decision — a deny by another name. A question
-  a turn ended blocked on (`wrap_up`) does not refuse one: the turn is over, a send cuts nothing,
+  a turn ended on (`wrap_up`) does not refuse one: the turn is over, a send cuts nothing,
   and the message opens the next turn and puts the box away, as the desktop app takes a send to a
   session it marks blocked from wherever it comes. **What
   arrives this way says where from**, because the client may be a chat that reads mail and

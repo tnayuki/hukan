@@ -150,8 +150,8 @@ final class ApprovalCard: LayerSurface {
 /// The next-step box: what the agent's `wrap_up` left at the end of its turn (`TurnWrapUp`) — the
 /// recap, the one question, and the buttons that answer it, recommendation first. A card in the
 /// stack like the others, never modal: the composer below stays the person's, and anything sent
-/// from it puts the box away, as a click on a button does. A turn blocked on the answer is drawn
-/// orange, as a card stopped on you is; otherwise the box is only an offer.
+/// from it puts the box away, as a click on a button does. Drawn orange, as a card stopped on you
+/// is: a turn that ends on a box leaves the next move to the person.
 final class NextStepCard: LayerSurface {
   private let actions: [TurnWrapUp.Action]
   private let onAction: (TurnWrapUp.Action) -> Void
@@ -175,9 +175,8 @@ final class NextStepCard: LayerSurface {
     wantsLayer = true
     layer?.cornerRadius = 8
     layer?.borderWidth = 1
-    let blocked = wrapUp.blocked
     paintLayer = {
-      let tint = blocked ? NSColor.systemOrange : NSColor.controlAccentColor
+      let tint = NSColor.systemOrange
       $0.borderColor = tint.withAlphaComponent(0.5).cgColor
       $0.backgroundColor = tint.withAlphaComponent(0.06).cgColor
     }
@@ -203,9 +202,8 @@ final class NextStepCard: LayerSurface {
     guard let ask = wrapUp.ask else { return }
     let icon = NSImageView()
     icon.image = NSImage(
-      systemSymbolName: blocked ? "exclamationmark.circle.fill" : "arrow.turn.down.right",
-      accessibilityDescription: blocked ? "Waiting on you" : "Next step")
-    icon.contentTintColor = blocked ? .systemOrange : .controlAccentColor
+      systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: "Waiting on you")
+    icon.contentTintColor = .systemOrange
     icon.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
     let question = NSTextField(wrappingLabelWithString: ask)
     question.font = .systemFont(ofSize: 12, weight: .semibold)

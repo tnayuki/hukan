@@ -38,8 +38,10 @@ and the reasoning behind it; read the file before changing the area it covers.
   either way. It is laid out by the same function that gives the row its height before the row
   exists, so the status is one more item of the line rather than an exception to the heights
   rule. Not stored: it is the transcript's last turn, read off the file's tail at launch for every
-  row and off the whole conversation once it is opened. **A turn that ended `blocked` puts the row
-  in the needs-you state** a waiting card does — the question is the person's — until a message
+  row and off the whole conversation once it is opened. **A turn that ended on a next-step box puts the row
+  in the needs-you state** a waiting card does — the question is the person's, whether or not the
+  agent said `blocked`, since agents rarely do and a box standing at the end of a turn is the
+  person's move either way; a recap alone is not — until a message
   opens the next turn; it is the row's state only, so an archived session stays folded, archiving
   having been the answer, and an outside client's send is refused as it is for a card. It waits as
   a card does in the family too: its side sessions' reports are not delivered over it, since the

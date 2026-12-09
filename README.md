@@ -87,8 +87,7 @@ short recap whose first sentence becomes the session's status on its rail row, a
 leaves you something to decide, a card above the composer with the question and one or two
 buttons. A reply button sends its words as your answer; Commit, Create PR and Verify send the
 agent that request, hukan doing none of them itself; Archive puts the session away. Anything you
-send puts the card away. A turn the agent said is blocked on your answer marks the row as waiting
-on you. Both are read back from the transcript, so a reopened session shows the same.
+send puts the card away. A turn that ends on that card marks the row as waiting on you. Both are read back from the transcript, so a reopened session shows the same.
 
 **Going back.** Every message you sent carries a quiet `…` once there is a conversation above it.
 *Fork Before This Message* opens a sibling session in the same worktree holding everything above
