@@ -262,6 +262,37 @@ final class TerminalSession: LocalProcessTerminalViewDelegate {
 /// open across an appearance flip keeps its old colours. Re-set them (resolved in the new
 /// appearance) when it changes, and the terminal follows the system live.
 final class HukanTerminalView: LocalProcessTerminalView {
+  /// Every terminal takes the terminal size when it moves (⌘+ / ⌘− / ⌘0 on any terminal tab).
+  /// The grid is recomputed from the new cell size and the shell hears the new columns and rows
+  /// the way it hears a resize — see `textSizeChanged` for why not through SwiftTerm's own path.
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    font = TextSizes.shared.font(.terminal)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(textSizeChanged), name: TextSizes.didChange,
+      object: TextSizes.Kind.terminal.rawValue)
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// Not a plain `font =`: SwiftTerm's setter re-grids through `resize(cols:rows:)`, which ends in
+  /// a soft reset (DECSTR) — application cursor and keypad, scroll margins, origin and insert
+  /// mode and the current attributes all dropped, so a vim or a claude in any terminal, since a
+  /// zoom reaches them all, starts reading its arrow keys wrong. The setter skips that re-grid on
+  /// a zero frame, and a frame change re-grids through `processSizeChange`, the path a pane
+  /// resize takes, which keeps the modes. So the font is swapped with the frame at zero and the
+  /// frame put back.
+  @objc private func textSizeChanged() {
+    let size = frame.size
+    guard size.width > 0, size.height > 0 else {
+      font = TextSizes.shared.font(.terminal)
+      return
+    }
+    setFrameSize(.zero)
+    font = TextSizes.shared.font(.terminal)
+    setFrameSize(size)
+  }
+
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     effectiveAppearance.performAsCurrentDrawingAppearance {

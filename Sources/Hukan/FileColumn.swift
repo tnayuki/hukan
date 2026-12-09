@@ -180,6 +180,11 @@ final class FileContentViewController: NSViewController {
     NotificationCenter.default.addObserver(
       self, selector: #selector(textChanged), name: NSTextStorage.didProcessEditingNotification,
       object: textView.textStorage)
+    if !rendered {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(textSizeChanged), name: TextSizes.didChange,
+        object: TextSizes.Kind.editor.rawValue)
+    }
   }
 
   required init?(coder: NSCoder) { fatalError() }
@@ -257,8 +262,38 @@ final class FileContentViewController: NSViewController {
     }
   }
 
+  /// The editor's size moved (⌘+ / ⌘− / ⌘0 on any source tab): every open buffer of a file's
+  /// text takes it, the one being typed into included. A note standing in for a file that is not
+  /// text is not a buffer and keeps its size (see `SourceRead`). Only the font attribute changes,
+  /// so the edit notification that follows carries no characters and `textChanged` lets it pass —
+  /// the buffer is no more dirty for being read larger.
+  @objc private func textSizeChanged() {
+    guard isShowingSource, let storage = textView.textStorage else { return }
+    let font = TextSizes.shared.font(.editor)
+    textView.typingAttributes[.font] = font
+    storage.addAttribute(.font, value: font, range: NSRange(location: 0, length: storage.length))
+  }
+
+  /// Characters that land carry the font they were made with, and an undo makes them with the
+  /// one they were taken out at — so text replaced before a zoom came back at the old size inside
+  /// a buffer at the new one. They are refitted as they land: an attribute fix inside the edit
+  /// being processed, which the storage allows and which registers no undo of its own.
+  private func fitEditorFont(in storage: NSTextStorage, range: NSRange) {
+    let font = TextSizes.shared.font(.editor)
+    let range = NSIntersectionRange(range, NSRange(location: 0, length: storage.length))
+    guard range.length > 0 else { return }
+    storage.enumerateAttribute(.font, in: range) { value, run, _ in
+      guard (value as? NSFont) != font else { return }
+      storage.addAttribute(.font, value: font, range: run)
+    }
+  }
+
   @objc private func textChanged() {
     guard textView.isEditable else { return }
+    // An attribute-only edit — the size changing — is not a change to the text.
+    guard let storage = textView.textStorage, storage.editedMask.contains(.editedCharacters)
+    else { return }
+    fitEditorFont(in: storage, range: storage.editedRange)
     // Fire the pin hook only on the transition into dirty, not on every keystroke — and before
     // the flag flips, because the flag's own hook rebuilds the tab strip and the pin has to be
     // in place by then or the tab redraws as a preview it no longer is. A tab pinned this way
@@ -277,6 +312,17 @@ final class FileContentViewController: NSViewController {
 
   /// The buffer as it stands, saved or not — what a preview opened beside it starts from.
   var currentText: String? { isLoaded && textView.isEditable ? textView.string : nil }
+
+  /// Whether the tab is showing a file's text — not an image, a preview or the note standing in
+  /// for a file that is not text. What the editor's zoom keys are aimed by.
+  var isShowingSource: Bool { !isRendered && !isShowingImage && currentText != nil }
+
+  /// The size the buffer is drawn at, read off the text itself — what a check of the zoom keys
+  /// has to see, since the size store changing proves nothing about the pane following it.
+  var sourceFontSize: CGFloat? {
+    guard isLoaded, let storage = textView.textStorage, storage.length > 0 else { return nil }
+    return (storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize
+  }
 
   /// Whether the open file has an unsaved edit, so the Save menu item can enable itself.
   var hasUnsavedEdit: Bool { isDirty }
@@ -431,7 +477,7 @@ final class FileContentViewController: NSViewController {
       textView.textStorage?.setAttributedString(
         NSAttributedString(
           string: "",
-          attributes: [.font: monospace]))
+          attributes: [.font: TextSizes.shared.font(.editor)]))
       SyntaxHighlighting.clear(in: textView)
       return
     }
@@ -452,16 +498,20 @@ final class FileContentViewController: NSViewController {
         // what the file holds until this pane writes it. Set before the text lands, since landing
         // it is itself an edit of the storage and the answer has to be ready for it.
         self.savedText = rendered.string
+        // Editable only where the buffer *is* the file. What stands in for one that is not text
+        // is a note about it, and a note typed into and saved is the file overwritten by its own
+        // description — see `SourceRead`. Decided before the text lands, for the same reason as
+        // `savedText`: the landing's edit notification reads it, and a note arriving in a buffer
+        // still marked editable from the text before it was refitted to the editor's zoom.
+        self.textView.isEditable = isText
         self.textView.textStorage?.setAttributedString(rendered)
         // The highlight belongs to the text that has just been replaced, so it goes with it:
         // the emphasis table and the rendering attributes are the only trace of the previous
         // file left in the view, and nothing else would take them off a file no grammar covers.
         SyntaxHighlighting.clear(in: self.textView)
-        // Editable only where the buffer *is* the file. What stands in for one that is not text
-        // is a note about it, and a note typed into and saved is the file overwritten by its own
-        // description — see `SourceRead`.
-        self.textView.isEditable = isText
-        self.textView.typingAttributes = [.font: monospace, .foregroundColor: NSColor.labelColor]
+        self.textView.typingAttributes = [
+          .font: TextSizes.shared.font(.editor), .foregroundColor: NSColor.labelColor,
+        ]
         // A gutter row is a file line, and a note has none to number, so the ruler goes with the
         // text it measures.
         self.scrollView.rulersVisible = isText
@@ -715,13 +765,15 @@ final class FileContentViewController: NSViewController {
       return false
     }
 
-    /// The note is drawn in the same monospace as a file, secondary — it stands where the text
-    /// would be, and it is not the text.
+    /// The note is drawn in a file's monospace, secondary — it stands where the text would be, and
+    /// it is not the text, so it stays at the standard size whatever the zoom keys made the
+    /// editor's.
     var rendered: NSAttributedString {
       switch self {
       case .text(let raw):
         return NSAttributedString(
-          string: raw, attributes: [.font: monospace, .foregroundColor: NSColor.labelColor])
+          string: raw,
+          attributes: [.font: TextSizes.shared.font(.editor), .foregroundColor: NSColor.labelColor])
       case .notText(let note):
         return NSAttributedString(
           string: note,
@@ -1044,7 +1096,7 @@ final class FileColumns {
   func browserGoForward() { desk.browserGoForward() }
   func browserReload() { desk.browserReload() }
   func browserFocusAddress() { desk.browserFocusAddress() }
-  /// Whether the showing tab has a size to change — a web tab or an image. See the desk.
+  /// Whether the showing tab has a size to change. See the desk.
   var canZoom: Bool { desk.isViewLoaded && desk.canZoom }
   func zoom(by delta: Int) { desk.zoom(by: delta) }
   func resetZoom() { desk.resetZoom() }

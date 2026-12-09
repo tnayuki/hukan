@@ -89,8 +89,15 @@ final class EditorGutter: NSRulerView {
   /// The block the open card is showing, so moving within the same one does not rebuild it.
   private var peeked: Int?
 
-  private let numberFont = NSFont.monospacedDigitSystemFont(
-    ofSize: NSFont.smallSystemFontSize, weight: .regular)
+  /// The numbers keep the ratio they were drawn at beside the standard 12pt text (11 to 12), so
+  /// a source enlarged with ⌘+ does not leave its numbers behind at a size nobody chose.
+  private var numberFont = EditorGutter.numberFont()
+
+  private static func numberFont() -> NSFont {
+    let editor = TextSizes.shared.size(.editor)
+    let size = (NSFont.smallSystemFontSize * editor / TextSizes.Kind.editor.standard).rounded()
+    return NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
+  }
   private var lines = LineIndex()
 
   private let barWidth: CGFloat = 3
@@ -105,7 +112,19 @@ final class EditorGutter: NSRulerView {
     NotificationCenter.default.addObserver(
       self, selector: #selector(textStorageDidChange),
       name: NSTextStorage.didProcessEditingNotification, object: textView.textStorage)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(textSizeChanged), name: TextSizes.didChange,
+      object: TextSizes.Kind.editor.rawValue)
     updateThickness()
+  }
+
+  /// A card already open was built at the old size, and hovering the same block would not
+  /// rebuild it (`peeked` still matches), so it closes; the next hover opens one at the new size.
+  @objc private func textSizeChanged() {
+    numberFont = Self.numberFont()
+    updateThickness()
+    needsDisplay = true
+    closePeek()
   }
 
   required init(coder: NSCoder) { fatalError() }
@@ -335,16 +354,19 @@ final class DiffPeekView: NSView {
   private let dropped: Int
   private let rowHeight: CGFloat
   private let padding: CGFloat = 6
+  /// The editor's own size, since the card shows lines of the file beside the file.
+  private let font = TextSizes.shared.font(.editor)
 
   init(hunk: Git.Hunk) {
     let all =
       hunk.oldLines.map { (false, $0) } + hunk.newLines.map { (true, $0) }
     rows = Array(all.prefix(Self.maximumRows))
     dropped = all.count - rows.count
-    rowHeight = ceil(monospace.ascender - monospace.descender + monospace.leading) + 2
+    rowHeight = ceil(font.ascender - font.descender + font.leading) + 2
 
+    let font = font
     let width = rows.reduce(CGFloat(120)) { widest, row in
-      max(widest, (row.text as NSString).size(withAttributes: [.font: monospace]).width)
+      max(widest, (row.text as NSString).size(withAttributes: [.font: font]).width)
     }
     let height = rowHeight * CGFloat(rows.count + (dropped > 0 ? 1 : 0))
     super.init(
@@ -374,12 +396,12 @@ final class DiffPeekView: NSView {
       rect.fill()
       (row.text as NSString).draw(
         at: NSPoint(x: padding, y: rect.minY + 1),
-        withAttributes: [.font: monospace, .foregroundColor: NSColor.labelColor])
+        withAttributes: [.font: font, .foregroundColor: NSColor.labelColor])
     }
     if dropped > 0 {
       ("… \(dropped) more" as NSString).draw(
         at: NSPoint(x: padding, y: padding + CGFloat(rows.count) * rowHeight + 1),
-        withAttributes: [.font: monospace, .foregroundColor: NSColor.tertiaryLabelColor])
+        withAttributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
     }
     NSColor.separatorColor.setStroke()
     card.stroke()

@@ -3982,11 +3982,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   }
 
   /// View ▸ Zoom In / Zoom Out / Actual Size (⌘+ / ⌘− / ⌘0), the keys this menu has been holding
-  /// since the desk's plain ⌘T became a browser tab. Never the window's zoom, and never the
-  /// editor's: source is the size it is set at. Which surface they mean is where the focus is,
-  /// the way ⌘F and ⌃⌘M are already answered — a web tab's page, or an image's magnification,
-  /// for which Actual Size is not a figure of speech but the rung where one image pixel covers
-  /// one device pixel.
+  /// since the desk's plain ⌘T became a browser tab. Never the window's zoom. Which surface they
+  /// mean is the tab the desk is showing — a web tab's page, an image's magnification (for which
+  /// Actual Size is not a figure of speech but the rung where one image pixel covers one device
+  /// pixel), or the text size of the source or the terminal, one for every tab of its kind.
   @objc func zoomIn(_ sender: Any?) {
     files.zoom(by: 1)
   }

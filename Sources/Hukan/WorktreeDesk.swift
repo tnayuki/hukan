@@ -572,26 +572,43 @@ final class WorktreeDeskViewController: NSViewController {
     return content
   }
 
-  /// Zoom is aimed by the focus, the way the find is. A web tab's page zoom and an image's
-  /// magnification are one key meaning one thing about two surfaces — closer — so the menu
-  /// carries one item each and the desk says which surface is under them. Nothing else on the
-  /// desk has a size to change: source is the size it is set at, and a terminal's is the
-  /// terminal's.
-  var canZoom: Bool { isShowingWebTab || activeImageContent != nil }
+  /// Zoom is aimed by the showing tab, the way the find is, and means "closer" on every surface
+  /// that has a size: a web tab's page zoom and an image's magnification, each the tab's own, and
+  /// the text size of a source tab or a terminal, each one size for every tab of its kind (see
+  /// `TextSizes`). A Markdown preview is the transcript's renderer and keeps the transcript's
+  /// size; a file that is not text, a commit, a machine's screen, a mod pane and a side chat have
+  /// none to change.
+  var canZoom: Bool { zoomTarget != nil }
+
+  private enum ZoomTarget {
+    case image(FileContentViewController)
+    case page(BrowserPaneViewController)
+    case text(TextSizes.Kind)
+  }
+
+  private var zoomTarget: ZoomTarget? {
+    if let image = activeImageContent { return .image(image) }
+    if let page = activeBrowserPane { return .page(page) }
+    if activeTerminal != nil { return .text(.terminal) }
+    if activeFileContent?.isShowingSource == true { return .text(.editor) }
+    return nil
+  }
 
   func zoom(by delta: Int) {
-    if let image = activeImageContent {
-      image.zoomImage(by: delta)
-    } else {
-      activeBrowserPane?.zoomPage(by: delta)
+    switch zoomTarget {
+    case .image(let image): image.zoomImage(by: delta)
+    case .page(let page): page.zoomPage(by: delta)
+    case .text(let kind): TextSizes.shared.step(kind, by: delta)
+    case nil: break
     }
   }
 
   func resetZoom() {
-    if let image = activeImageContent {
-      image.resetImageZoom()
-    } else {
-      activeBrowserPane?.resetZoom()
+    switch zoomTarget {
+    case .image(let image): image.resetImageZoom()
+    case .page(let page): page.resetZoom()
+    case .text(let kind): TextSizes.shared.reset(kind)
+    case nil: break
     }
   }
 

@@ -58,9 +58,14 @@ and the reasoning behind it; read the file before changing the area it covers.
   left free for the same reason: beside a browser tab it means reopen the closed one, and a
   terminal on it would take that key from the desk for good. So the terminal sits on the control
   key, beside the window's own `⌃⌘S` and `⌃⌘M`. Zoom keeps `⌘0`/`⌘+`/`⌘-`, so nothing else may
-  take them — and which surface they mean is where the focus is, the rule ⌘F and ⌃⌘M already
-  read: a web tab's page, or an image's magnification. They are the only two things on the desk
-  with a size to change; source is the size it is set at, and a terminal's is the terminal's.
+  take them — and which surface they mean is the tab the desk is showing: a web tab's page, an
+  image's magnification, or the text size of a source tab or a terminal. The first two are the
+  tab's own; the text sizes are one per kind, for every tab of it, and kept across a relaunch —
+  VS Code's split, `editor.fontSize` beside `terminal.integrated.fontSize`. A size is how far
+  the reader sits, which does not change between two files, and the two kinds stay apart because
+  the reason to enlarge a scrolling log is seldom the reason to enlarge a file. It was "source is
+  the size it is set at" until 2026-12; the keys were already aimed by the tab, so the editor and
+  the terminal joining them cost no new rule. A Markdown preview keeps the transcript's size.
 - **The whole strip comes back after a relaunch, at the tab that was showing.** Each tab is saved
   as what identifies it and nothing more — a worktree and a relative path, an oid, a directory
   and a scrollback, and for a web tab WebKit's own `interactionState` (the back/forward list and where
