@@ -279,7 +279,8 @@ final class ConversationResetTests: XCTestCase {
     workspace.selectedSessionID = other.id
     workspace.saveNotes()
     let controller = WorkspaceWindowController(workspace: workspace)
-    _ = try XCTUnwrap(controller.window)
+    let window = try XCTUnwrap(controller.window)
+    addTeardownBlock { window.close() }
     XCTAssertNil(session.onConversationChange, "a restored row nobody opened is not wired")
 
     controller.resumePreviousConversation(of: session)
@@ -316,7 +317,8 @@ final class ConversationResetTests: XCTestCase {
     workspace.sessions.append(adopted)
     XCTAssertFalse(workspace.previousConversationIsFree(for: session, owners: [:]))
     let controller = WorkspaceWindowController(workspace: workspace)
-    _ = try XCTUnwrap(controller.window)
+    let window = try XCTUnwrap(controller.window)
+    addTeardownBlock { window.close() }
     controller.resumePreviousConversation(of: session)
     XCTAssertEqual(session.id, newID, "no swap onto an id something else has")
     XCTAssertEqual(session.previousConversationIDs, [oldID])
@@ -332,7 +334,8 @@ final class ConversationResetTests: XCTestCase {
     let other = AgentSession(worktreeID: main.id, isDetached: true)
     workspace.sessions = [session, other]
     let controller = WorkspaceWindowController(workspace: workspace)
-    _ = try XCTUnwrap(controller.window)
+    let window = try XCTUnwrap(controller.window)
+    addTeardownBlock { window.close() }
     for visited in [session, other] {
       workspace.selectedWorktreeID = main.id
       workspace.selectedSessionID = visited.id

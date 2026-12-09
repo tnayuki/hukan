@@ -54,7 +54,8 @@ final class SelectionHistoryTests: XCTestCase {
   func testBackAndForwardWalkTheRailsSelection() throws {
     let workspace = RailPreviewTests.sampleWorkspace()
     let controller = WorkspaceWindowController(workspace: workspace)
-    _ = try XCTUnwrap(controller.window)
+    let window = try XCTUnwrap(controller.window)
+    addTeardownBlock { window.close() }
     let first = workspace.sessions[0]
     let second = workspace.sessions[3]
     let third = workspace.sessions[5]

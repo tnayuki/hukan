@@ -35,6 +35,7 @@ final class ToolbarRowFitsTests: XCTestCase {
     let workspace = RailPreviewTests.sampleWorkspace()
     let controller = WorkspaceWindowController(workspace: workspace)
     let window = try XCTUnwrap(controller.window)
+    addTeardownBlock { window.close() }
     workspace.selectedWorktreeID = workspace.worktrees.first?.id
     controller.reload()
     window.setFrame(NSRect(x: 0, y: -4000, width: 1600, height: 800), display: true)
@@ -82,6 +83,7 @@ final class ToolbarRowFitsTests: XCTestCase {
     let workspace = RailPreviewTests.sampleWorkspace()
     let controller = WorkspaceWindowController(workspace: workspace)
     let window = try XCTUnwrap(controller.window)
+    addTeardownBlock { window.close() }
     workspace.selectedWorktreeID = workspace.worktrees.first?.id
     controller.reload()
     window.setFrame(NSRect(x: 0, y: -4000, width: 1600, height: 800), display: true)
@@ -121,6 +123,7 @@ final class ToolbarRowFitsTests: XCTestCase {
     let workspace = RailPreviewTests.sampleWorkspace()
     let controller = WorkspaceWindowController(workspace: workspace)
     let window = try XCTUnwrap(controller.window)
+    addTeardownBlock { window.close() }
     workspace.selectedWorktreeID = workspace.worktrees.first?.id
     controller.reload()
     window.setFrame(NSRect(x: 0, y: -4000, width: 1600, height: 800), display: true)
@@ -165,6 +168,7 @@ final class ToolbarRowFitsTests: XCTestCase {
     let workspace = RailPreviewTests.sampleWorkspace()
     let controller = WorkspaceWindowController(workspace: workspace)
     let window = try XCTUnwrap(controller.window)
+    addTeardownBlock { window.close() }
     workspace.selectedWorktreeID = workspace.worktrees.first?.id
     controller.reload()
     let toolbar = try XCTUnwrap(window.toolbar)

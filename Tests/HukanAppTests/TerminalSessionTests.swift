@@ -145,7 +145,8 @@ final class TerminalSessionTests: XCTestCase {
     deskSession(in: worktree, of: workspace)
 
     let controller = WorkspaceWindowController(workspace: workspace)
-    _ = controller.window
+    let window = controller.window
+    addTeardownBlock { window?.close() }
     controller.newTerminal(nil)
     guard let terminal = workspace.terminals.first else { return XCTFail("no terminal") }
     let view = terminal.view

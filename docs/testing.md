@@ -35,6 +35,17 @@ Recording is unaffected: re-recording every snapshot under parallel produced byt
 and each suite writes its own files. `TEST_RUNNER_HUKAN_RECORD=1` still exits 65 on purpose —
 that is the "recorded … run again without HUKAN_RECORD to verify" failure, not a parallel one.
 
+**A test that opens a window closes it** (`defer` or `addTeardownBlock`), even one that only
+measures it. A `WorkspaceWindowController` joins `WorkspaceWindowController.all` when it is made
+and leaves only when its window closes, so one left open stays for every later class in that
+host process — and which classes share a process is the split's to decide, so a leak shows
+up as some *other* suite failing, and moves when a class is added. 4.5.0's release run failed
+on it three times running: a leftover window took over the scratch sessions other windows hand
+on when they close, so `ScratchTests` listed one too many, and a leftover window holding
+`NSTemporaryDirectory()` as a repository answered `WorkspaceWindowController.holding` for every
+repository the one-window tests made inside it. Running the leaking classes and the failing ones
+in one host with `-parallel-testing-enabled NO` reproduces the first.
+
 ## Iterating on the transcript's look
 
 Do not do it through the running app — launching, opening a repository and scrolling to the
