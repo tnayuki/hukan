@@ -3059,8 +3059,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   }
 
   /// A send takes a session out of the archive (see `Workspace.noteInstruction`), which the rail
-  /// has to be told about: the row moves out of the folded section.
-  private func unarchiveOnInstruction(_ session: AgentSession) {
+  /// has to be told about: the row moves out of the folded section. So does a start by hand
+  /// (`startSessionFromRail`, a scripted `restart`): archiving stops the
+  /// engine, so bringing one back up is the archiving decided the other way, as a send is —
+  /// left in, the engine ran under the fold, where nobody watches it.
+  func unarchiveOnInstruction(_ session: AgentSession) {
     guard workspace.noteInstruction(from: session) else { return }
     reload()
   }
@@ -3084,6 +3087,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     workspace.selectedSessionID = session.id
     reattachIfNeeded(session)
     startSession(session)
+    // Unless another process turned the start away: nothing came up, so nothing was decided.
+    if session.heldByPID == nil { unarchiveOnInstruction(session) }
     reload()
     window?.makeFirstResponder(running.inputField)
   }

@@ -124,6 +124,23 @@ final class RailSelectionTests: XCTestCase {
     XCTAssertEqual(workspace.selectedSessionID, sessions[0].id)
   }
 
+  /// Start on an archived row takes the flag off, as a send does: archiving stopped the engine, so
+  /// bringing it back up is the archiving decided the other way. Left on, the engine ran below the
+  /// fold with no turn to bring the row out.
+  func testStartingAnArchivedSessionUnarchivesIt() {
+    let workspace = Workspace()
+    // A worktree no window holds, so the start finds nowhere to spawn `claude`.
+    let session = AgentSession(worktreeID: UUID(), isDetached: true)
+    workspace.sessions = [session]
+    XCTAssertTrue(workspace.setArchived(true, for: [session]))
+
+    let controller = WorkspaceWindowController(workspace: workspace)
+    let window = controller.window
+    addTeardownBlock { window?.close() }
+    controller.startSessionFromRail(session)
+    XCTAssertFalse(workspace.archivedSessionIDs.contains(session.id))
+  }
+
   /// Only sessions may be selected together: a heading in a batch is not something any act could
   /// be given. One row of any kind is still selectable, which keeps a heading a destination.
   func testAWideProposalKeepsOnlyTheSessionRows() {

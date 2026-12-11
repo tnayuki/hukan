@@ -2715,7 +2715,11 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         sessions, title: "Restart",
         detail: "Restarting interrupts the current turn, then brings the session back up.")
     else { return }
-    for session in sessions where session.isRunning { session.restart() }
+    let restarting = sessions.filter(\.isRunning)
+    // An engine of an archived row is one still exiting from the archiving — a restart brings it
+    // back, so it is a start by hand and takes the flag off as one.
+    setArchived(false, restarting)
+    for session in restarting { session.restart() }
     reload()
   }
 

@@ -189,11 +189,16 @@ and the reasoning behind it; read the file before changing the area it covers.
   session that is working or waiting on you comes back out** — the flag stays, the showing is what
   the rule overrides — because a pulsing row must never be behind a fold. **A message you send it
   takes the flag off outright**, which is the difference between coming out and staying out: a
-  send is what resumes an archived session, so it is the archiving decided the other way, and the
-  only way to decide it that is not the menu item. Under the showing rule alone, a message sent
-  to an archived session lent its row the length of the turn and the fold took it back the moment
-  the agent answered — the conversation you are in being put away while you watch it, and the flag
-  still set to do the same thing on the next send. **Archiving stops the
+  send is what resumes an archived session, so it is the archiving decided the other way. Under
+  the showing rule alone, a message sent to an archived session lent its row the length of the
+  turn and the fold took it back the moment the agent answered — the conversation you are in
+  being put away while you watch it, and the flag still set to do the same thing on the next
+  send. **Start takes it off too**, and so does Restart, scripted or not: they bring the engine
+  up as a send does (a restart even one still exiting from the archiving), and with the flag left
+  on, the engine ran below the fold with no turn to bring the row out — unless another process
+  holding the session turns the start away, as nothing came up. Those, a send and Unarchive
+  are the only ways back; a side session's report is not one, and an archived starter's reports
+  are dropped rather than starting it. **Archiving stops the
   engine**: archived means done with, and a process kept alive for a row below the fold is one
   nobody is watching — while without the stop a working session took the flag and stayed on the
   rail until its turn ended, so archiving it looked like nothing had happened. It is the same act

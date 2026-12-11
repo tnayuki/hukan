@@ -112,6 +112,10 @@ final class RestartCommand: NSScriptCommand {
       if session.heldByPID != nil { return fail("session is held by another process") }
       proxy.controller?.reattachIfNeeded(session)
       session.restart()
+      // Brings an engine up either way — a stopped session's is started, and one still exiting
+      // from an archiving comes back once it has gone — so it is a start by hand, unless another
+      // process turned the start away.
+      if session.heldByPID == nil { proxy.controller?.unarchiveOnInstruction(session) }
       return "ok"
     }
     // Relaunch the same bundle: a detached helper waits for us to exit, then reopens the .app
