@@ -83,6 +83,15 @@ final class LaunchArgumentsTests: XCTestCase {
     XCTAssertTrue(ClaudeSession.tagInstruction.contains("`kind: value`"))
   }
 
+  /// The sessions section says to report a session by its title. It does not name the list that
+  /// maps a messaging name to one: no line names the session-management server (see
+  /// `SessionManagementTests`), whose own description carries `agentName`.
+  func testTheSessionsInstructionSaysToCallASessionByItsTitle() {
+    XCTAssertTrue(ClaudeSession.sessionsInstruction.contains("call another session by its title"))
+    let list = SessionManagementMCP.tools.first { $0.name == SessionManagementMCP.listSessionsTool }
+    XCTAssertTrue(list?.description.contains("agentName") ?? false)
+  }
+
   func testThePullRequestInstructionNamesAToolTheServerLists() {
     XCTAssertTrue(PullRequestMCP.tools.contains { $0.name == PullRequestMCP.bindTool })
   }

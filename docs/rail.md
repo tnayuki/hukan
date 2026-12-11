@@ -386,7 +386,16 @@ and the reasoning behind it; read the file before changing the area it covers.
   and on a card where the act is the person's.** `ccd_session_mgmt` (`docs/model.md`) reads the
   rail's rows out — `list_sessions` and `get_session`, this window's sessions with their state,
   branch, tags, bound pull requests and the repository's group, since a group gathers repositories
-  and not sessions; `list_events` and `search_session_transcripts` read and search their
+  and not sessions. **A row also carries its `agentName`, which the desktop app's does not**: the
+  name `ListAgents` lists and `SendMessage` takes, read off Claude Code's registry while an engine
+  holds the session. An agent messaging a peer knows only that name (`hukan-58`), and reporting
+  by it leaves the person to work out which row that is, so the sessions section of the system
+  prompt says to call a session by its title — without naming this server, which no line of the
+  prompt does — and the field is how the agent finds the title. Not taken: making the agent name
+  the title (`--name`, or `rename_session` at every start) — the engine records either as a name
+  the person chose (`nameSource: user`, `custom-title`), and every drawn-up title would outlive a
+  `/clear` as if it were theirs. `list_events` and `search_session_transcripts` read and search
+  their
   transcripts — and calls the rail's own acts: Archive, Unarchive, Delete, Stop, Rename and
   Detach to Top Level, with the composer's model, mode and effort and Remote Control beside them.
   **Each goes exactly as far as the hand version**: archiving stops the engine and folds the row,

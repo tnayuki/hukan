@@ -76,6 +76,7 @@ extension WorkspaceWindowController {
       repositories = Set(group.repositoryIDs)
     }
     let family = linkedFamily(of: caller)
+    let owners = ClaudeSessionStore.liveProcessOwners(in: agentRegistry)
     let rows = workspace.sessions
       .filter { session in
         guard session !== caller else { return false }
@@ -90,7 +91,7 @@ extension WorkspaceWindowController {
       }
       .sorted { lastActivity(of: $0) > lastActivity(of: $1) }
       .prefix(limit)
-      .map { sessionRow($0, for: caller, family: family) }
+      .map { sessionRow($0, for: caller, family: family, owners: owners) }
     return .text(Self.json(Array(rows)))
   }
 
@@ -100,7 +101,9 @@ extension WorkspaceWindowController {
     case .success(let session): target = session
     case .failure(let refusal): return .error(refusal.message)
     }
-    var row = sessionRow(target, for: caller, family: linkedFamily(of: caller))
+    var row = sessionRow(
+      target, for: caller, family: linkedFamily(of: caller),
+      owners: ClaudeSessionStore.liveProcessOwners(in: agentRegistry))
     let home = workspace.transcriptHome(of: target)
     if let home,
       let created = try? FileManager.default.attributesOfItem(
@@ -178,8 +181,14 @@ extension WorkspaceWindowController {
   }
 
   /// One session as `list_sessions` and `get_session` describe it.
+  ///
+  /// `agentName` is not the desktop app's: it is the name `ListAgents` lists and `SendMessage`
+  /// takes, read off `owners` (Claude Code's registry) because it is the running process's and a
+  /// restart draws a new one. It is what lets an agent that only knows a session by that name find
+  /// the title the person knows it by. A session with no engine up has none.
   private func sessionRow(
-    _ session: AgentSession, for caller: AgentSession, family: [AgentSession]
+    _ session: AgentSession, for caller: AgentSession, family: [AgentSession],
+    owners: [UUID: ClaudeSessionStore.SessionOwner]
   ) -> [String: Any] {
     var row: [String: Any] = [
       "sessionId": ClaudeSessionStore.name(session.id),
@@ -192,6 +201,7 @@ extension WorkspaceWindowController {
       "pullRequests": session.pullRequests,
     ]
     if let state = Self.state(of: session) { row["state"] = state }
+    if let name = owners[session.id]?.name { row["agentName"] = name }
     if let gone = session.goneWorktree {
       row["cwd"] = gone.url.path
       row["branch"] = gone.branch ?? NSNull()

@@ -131,6 +131,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   var composerForScripting: ComposerInput { running.composerForScripting }
   /// The rail, for tests — what it drew and what its row actions read.
   var railForTesting: SessionRailViewController { rail }
+  /// Where `list_sessions` and `get_session` read each running session's agent name from —
+  /// Claude Code's registry, or a test's stand-in for it.
+  var agentRegistry = ClaudeSessionStore.registryDirectory
   /// The panel's own column, owned here because it is a top-level item now.
   private var filesPanelItem: NSSplitViewItem!
   /// The other three columns, held for the same reason: whichever column is being given the

@@ -244,6 +244,39 @@ final class SessionManagementTests: XCTestCase {
     XCTAssertFalse(call(f, "list_sessions", ["limit": 0]).ok)
   }
 
+  /// A session is told apart by two names: the title the person knows it by and the name another
+  /// agent messages it with. The row carries the second while an engine holds the session, read
+  /// off Claude Code's registry, and not once none does.
+  @MainActor
+  func testARunningSessionsRowCarriesTheNameItIsMessagedBy() throws {
+    let f = fixture()
+    let running = add(f, "Running")
+    let stopped = add(f, "Stopped")
+    let registry = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("hukan-registry-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: registry, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: registry) }
+    // This test's own process stands in for the engine: the read only asks that the pid be alive.
+    let pid = Int(getpid())
+    try JSONSerialization.data(
+      withJSONObject: [
+        "pid": pid, "sessionId": running.id.uuidString.lowercased(), "name": "hukan-58",
+      ]
+    ).write(to: registry.appendingPathComponent("\(pid).json"))
+    f.controller.agentRegistry = registry
+
+    let listed = try rows(call(f, "list_sessions"))
+    let byTitle = Dictionary(uniqueKeysWithValues: listed.map { ($0["title"] as? String, $0) })
+    XCTAssertEqual(byTitle["Running"]?["agentName"] as? String, "hukan-58")
+    XCTAssertNil(byTitle["Stopped"]?["agentName"])
+    XCTAssertEqual(
+      try object(call(f, "get_session", ["session_id": ClaudeSessionStore.name(running.id)]))[
+        "agentName"] as? String, "hukan-58")
+    XCTAssertNil(
+      try object(call(f, "get_session", ["session_id": ClaudeSessionStore.name(stopped.id)]))[
+        "agentName"])
+  }
+
   @MainActor
   func testGetSessionReadsSelfOrAnIdAndRefusesWhatIsNotHere() throws {
     let f = fixture(mode: .acceptEdits)
