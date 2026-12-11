@@ -808,6 +808,16 @@ final class AgentSession {
   /// is, until a message opens the next turn.
   var railState: RunState { waitsOnWrapUp ? .needsAttention : state }
 
+  /// The box standing was read off the transcript — at launch, on opening the row, from a
+  /// rollback's or a fork's read — rather than delivered by the stream of an engine of this run.
+  /// What it waits on is old news: it was there before the window last closed.
+  private(set) var boxWasRead = false
+
+  /// Waiting on the person since this run began: a card, or a box the stream delivered. A box only
+  /// read back is not news to the session that started this one, and continuing that session over
+  /// it would bring its engine up and run a turn nobody asked for, at every relaunch.
+  var waitsAfresh: Bool { state == .needsAttention || (waitsOnWrapUp && !boxWasRead) }
+
   /// The `wrap_up` calls whose block the stream delivered as the main conversation's.
   private var wrapUpBlocks: Set<String> = []
 
@@ -816,6 +826,7 @@ final class AgentSession {
     wrapUpReplay.apply(event)
     if wrapUpReplay.shown != before {
       nextStepDismissed = false
+      boxWasRead = false
       onStateChange?()
     }
   }
@@ -985,6 +996,7 @@ final class AgentSession {
     guard replay != wrapUpReplay else { return }
     if replay.shown != wrapUpReplay.shown {
       nextStepDismissed = replay.shown != nil && isArchivedHere?() == true
+      boxWasRead = replay.shown != nil
     }
     wrapUpReplay = replay
     onStateChange?()
@@ -1002,6 +1014,7 @@ final class AgentSession {
     wrapUpBlocks = []
     wrapUpReplay = TurnWrapUp.Replay()
     nextStepDismissed = false
+    boxWasRead = false
     planReads += 1
   }
 

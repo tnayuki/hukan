@@ -252,6 +252,51 @@ final class SideSessionTests: XCTestCase {
     XCTAssertEqual(workspace.archivedSessionIDs, [top.id, child.id])
   }
 
+  /// A box read back off a side session's transcript after a relaunch is not news to the session
+  /// that started it: opening that side session must not continue its starter, which would bring
+  /// the starter's engine up and run a turn nobody asked for.
+  func testOpeningARestoredSideSessionDoesNotWakeItsStarter() {
+    let repo = Repository(id: root.path)
+    let main = Worktree(url: root, branch: "main", repository: repo)
+    repo.worktrees = [main]
+    let workspace = Workspace()
+    workspace.repositories = [repo]
+    workspace.selectedWorktreeID = main.id
+    // The starter stands in a worktree no window holds, so a wake that reaches its start finds
+    // nowhere to start it and spawns no `claude`.
+    let top = AgentSession(worktreeID: UUID(), isDetached: true)
+    top.title = "Top"
+    let child = AgentSession(worktreeID: main.id, isDetached: true)
+    child.title = "Child"
+    child.origin = SessionOrigin(parentID: top.id)
+    workspace.sessions = [top, child]
+    workspace.selectedSessionID = child.id
+
+    // What `loadWrapUps` reads off the end of the transcript at launch: a turn that ended on a
+    // box. Nothing listens yet — the row is not open.
+    child.adoptWrapUpPreview(
+      TurnWrapUp.replay([
+        .prompted, .wrapUp(id: "w", input: ["recap": "Waiting on you.", "blocked": true]),
+        .turnEnded,
+      ]))
+    XCTAssertEqual(child.railState, .needsAttention)
+
+    let controller = WorkspaceWindowController(workspace: workspace)
+    let window = controller.window
+    addTeardownBlock { window?.close() }
+    // Opening the row wires it, and its history read reports a state change once it lands
+    // (`loadHistoryIfNeeded`) — fired here by hand, since the test has no transcript on disk.
+    controller.resumeSelectedSessionIfNeeded()
+    child.onStateChange?()
+
+    // The wake is looked at ten seconds after the state change.
+    let deadline = Date().addingTimeInterval(12)
+    while Date() < deadline, top.wakesSincePerson == 0 {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+    XCTAssertEqual(top.wakesSincePerson, 0, "the starter was continued over a restored box")
+  }
+
   @discardableResult
   private func git(_ arguments: [String], in dir: URL? = nil) -> String {
     let process = Process()

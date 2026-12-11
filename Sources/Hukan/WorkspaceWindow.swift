@@ -2922,9 +2922,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// Looked at again after a while, as the desktop app waits for a card to have settled: an
   /// approval answered in a moment is not worth continuing anyone over.
   private func sideSessionStateChanged(_ session: AgentSession) {
-    guard session.origin?.detached == false, session.railState == .needsAttention else { return }
+    guard session.origin?.detached == false, session.waitsAfresh else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self, weak session] in
-      guard let self, let session, session.railState == .needsAttention else { return }
+      guard let self, let session, session.waitsAfresh else { return }
       self.wakeAncestors(of: session)
     }
   }
@@ -2943,7 +2943,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// hears once, when the last comes back, rather than three times over its own next turn, and
   /// does not hear of a side session going idle while that one's own side session works on. One
   /// waiting on the person counts as settled and is named, since only the person can move it — and
-  /// one newly waiting is reason enough to be told, notes or none. An archived parent is done
+  /// one newly waiting is reason enough to be told, notes or none — newly, as in since this run
+  /// began (`AgentSession.waitsAfresh`): a box read back off a transcript after a relaunch was
+  /// there before, and the parent knows of it or never will by waking. An archived parent is done
   /// with, and its reports are dropped with it. Past `wakeCap` continuations without the person,
   /// the reports go to the transcript for the person instead.
   private func wakeIfSettled(_ parent: AgentSession) {
@@ -2957,7 +2959,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       return
     }
     let waiting = below.filter { $0.railState == .needsAttention }
-    let newlyWaiting = waiting.filter { !parent.announcedWaiting.contains($0.id) }
+    let newlyWaiting = waiting.filter { $0.waitsAfresh && !parent.announcedWaiting.contains($0.id) }
     guard !parent.sideNotes.isEmpty || !newlyWaiting.isEmpty else { return }
     let notes = parent.sideNotes
     parent.sideNotes = []

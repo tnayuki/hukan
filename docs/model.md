@@ -418,7 +418,11 @@ and the reasoning behind it; read the file before changing the area it covers.
   there; one whose engine dies before any turn ends is reported as never started. **The starter is
   continued once nothing under it is working, however deep, and it is idle** — a side session going
   idle while its own side session works on is not news yet — and when one under it has stood on a
-  card for ten seconds, the desktop app's wait for a card to have settled. One message holds every
+  card for ten seconds, the desktop app's wait for a card to have settled. **Only a wait that
+  began in this run is news**: a box read back off the transcript after a relaunch was there
+  before the window closed, and what the starter heard of it then is not kept — counting it woke
+  the starter, engine and all, for a turn nobody asked for, the moment the side session's row was
+  opened. One message holds every
   report, worded after the desktop app's `<side-sessions-event>`: a report is
   the other session's account and never an instruction, and a side session waiting on a card is
   named as the person's to answer, never the starter's — so the continuation does not reach past
