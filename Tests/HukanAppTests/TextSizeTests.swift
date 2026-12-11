@@ -237,4 +237,126 @@ final class TextSizeTests: XCTestCase {
     XCTAssertTrue(spin(until: { !content.isShowingSource }), "the note replaced the text")
     XCTAssertEqual(content.sourceFontSize, 12, "the note stays at the standard size")
   }
+
+  /// An editor stack in a borderless window of `height`, `source` in it and one modified block
+  /// replacing `old` with lines 1... of `source`; and a hover walked down the strip until a card
+  /// opens.
+  @MainActor
+  private func hoverStack(
+    source: [String], old: [String], width: CGFloat = 700, height: CGFloat
+  ) throws -> (
+    container: NSView, scrollView: NSScrollView, card: () -> DiffPeekView?
+  ) {
+    let (scrollView, textView) = makeEditorTextView()
+    let gutter = EditorGutter(scrollView: scrollView, textView: textView)
+    scrollView.verticalRulerView = gutter
+    scrollView.hasVerticalRuler = true
+    scrollView.rulersVisible = true
+    let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+    scrollView.frame = container.bounds
+    container.addSubview(scrollView)
+    let window = NSWindow(
+      contentRect: container.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    addTeardownBlock { window.close() }
+    window.contentView = container
+    textView.textStorage?.setAttributedString(
+      NSAttributedString(
+        string: source.joined(separator: "\n") + "\n",
+        attributes: [.font: TextSizes.shared.font(.editor)]))
+    let new = Array(source.dropFirst())
+    var changes = Git.LineChanges()
+    for line in 2...(1 + new.count) { changes.bars[line] = .init(kind: .modified, staged: false) }
+    changes.hunks = [
+      Git.Hunk(
+        oldStart: 1, oldLen: old.count, newStart: 1, newLen: new.count, oldLines: old,
+        newLines: new, staged: false)
+    ]
+    gutter.lineChanges = changes
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    container.layoutSubtreeIfNeeded()
+    gutter.display()
+
+    func card() -> DiffPeekView? { container.subviews.compactMap { $0 as? DiffPeekView }.first }
+    var y = gutter.bounds.minY
+    while card() == nil, y < gutter.bounds.maxY {
+      let point = gutter.convert(NSPoint(x: gutter.bounds.midX, y: y), to: nil)
+      let event = try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0,
+          pressure: 0))
+      gutter.mouseMoved(with: event)
+      y += 2
+    }
+    return (container, scrollView, card)
+  }
+
+  /// The diff card a hover over a change bar opens — opened by an actual hover, since the card
+  /// is placed in the view around the scroll view and finding that view is the part that can
+  /// fail — and closed by a size change, which it was built before.
+  @MainActor
+  func testAHoverOpensTheDiffCardAndASizeChangeClosesIt() throws {
+    let (_, _, card) = try hoverStack(source: ["one", "TWO", "three"], old: ["two"], height: 300)
+    XCTAssertNotNil(card(), "a hover over the bar opened the card")
+
+    TextSizes.shared.step(.editor, by: 1)
+    XCTAssertNil(card(), "the card at the old size is gone")
+  }
+
+  /// At a large editor size a dozen-line block is taller than the pane. The card cannot scroll,
+  /// so it fits inside the pane, both sides keep rows, and what it left out is counted.
+  @MainActor
+  func testAtALargeSizeTheDiffCardFitsThePane() throws {
+    TextSizes.shared.step(.editor, by: 100)
+    let new = (1...12).map { "new line \($0)" }
+    let old = (1...12).map { "old line \($0)" }
+    let (_, scrollView, card) = try hoverStack(source: ["top"] + new, old: old, height: 300)
+    let peek = try XCTUnwrap(card(), "a hover opened the card")
+
+    XCTAssertTrue(
+      scrollView.frame.contains(peek.frame),
+      "the card \(peek.frame) stays inside the pane \(scrollView.frame)")
+    XCTAssertGreaterThan(peek.droppedRows, 0, "rows were left out")
+    XCTAssertEqual(peek.shownRows + peek.droppedRows, 24, "and every one is counted")
+  }
+
+  /// The split: each side is promised half, and what one does not need goes to the other.
+  func testTheDiffCardSharesItsRowsBetweenTheSides() {
+    XCTAssertEqual(DiffPeekView.share(old: 3, new: 4, rows: 24).old, 3, "all fit, all shown")
+    XCTAssertEqual(DiffPeekView.share(old: 3, new: 4, rows: 24).new, 4)
+    XCTAssertEqual(DiffPeekView.share(old: 12, new: 12, rows: 5).old, 2)
+    XCTAssertEqual(DiffPeekView.share(old: 12, new: 12, rows: 5).new, 3, "the replacement kept")
+    XCTAssertEqual(DiffPeekView.share(old: 1, new: 30, rows: 6).old, 1)
+    XCTAssertEqual(DiffPeekView.share(old: 1, new: 30, rows: 6).new, 5, "a short side gives way")
+    XCTAssertEqual(DiffPeekView.share(old: 30, new: 1, rows: 6).old, 5)
+    XCTAssertEqual(DiffPeekView.share(old: 30, new: 1, rows: 6).new, 1)
+  }
+
+  /// A desk narrowed past the card's width: the card narrows to the pane instead of sliding off
+  /// its leading edge, so every line still shows where it starts.
+  @MainActor
+  func testInANarrowPaneTheDiffCardKeepsItsLeadingEdge() throws {
+    let long = String(repeating: "abcdefghij", count: 10)
+    let (_, scrollView, card) = try hoverStack(
+      source: ["top", long], old: [long + "!"], width: 320, height: 300)
+    let peek = try XCTUnwrap(card(), "a hover opened the card")
+    XCTAssertGreaterThanOrEqual(
+      peek.frame.minX, scrollView.frame.minX, "the card \(peek.frame) starts inside the pane")
+    XCTAssertLessThanOrEqual(peek.frame.maxX, scrollView.frame.maxX, "and ends inside it")
+  }
+
+  /// Short lines at a large size: the line counting the rest is the widest thing on the card, and
+  /// the card is made wide enough for it.
+  @MainActor
+  func testTheDiffCardIsWideEnoughForItsFooter() {
+    TextSizes.shared.step(.editor, by: 100)
+    let lines = (1...40).map { _ in "a" }
+    let peek = DiffPeekView(
+      hunk: Git.Hunk(
+        oldStart: 1, oldLen: 40, newStart: 1, newLen: 40, oldLines: lines, newLines: lines,
+        staged: false))
+    XCTAssertNotNil(peek.footer, "rows were left out")
+    XCTAssertTrue(peek.footerFits, "\(peek.footer ?? "") fits a card \(peek.bounds.width) wide")
+  }
 }

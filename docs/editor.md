@@ -108,7 +108,13 @@ and the reasoning behind it; read the file before changing the area it covers.
   the lines that replaced them — because a bar says *that* something changed, and the only way
   to see *what* was to leave for the PR. A block with nothing removed opens nothing: its added
   lines are already on screen. The card never takes a click; reading is all it is for, and
-  acting on a hunk — stage, revert — is git's, per the worktree rule in `docs/model.md`.
+  acting on a hunk — stage, revert — is git's, per the worktree rule in `docs/model.md`. Since it
+  cannot scroll either, it is never larger than the pane: past 24 rows, or past what fits at the
+  editor's size, it drops rows and counts them on a line of its own, and it moves up rather than
+  run past the pane's foot; in a narrow desk it narrows to the pane and cuts long lines off on
+  the right, so every line still shows where it starts. The rows it keeps are split between the two sides, half promised to
+  each — cutting from the end of the two stacked would spend a short card on the base and leave
+  out what replaced it, the half the card is opened for.
   The editor never wraps a line: a gutter row is one file line, and wrapping would split that
   line across rows. Long lines scroll sideways, and wrapped reading stays the transcript's,
   for prose.

@@ -321,13 +321,27 @@ final class EditorGutter: NSRulerView {
   }
 
   private func openPeek(_ hunk: Git.Hunk, index: Int, at top: CGFloat) {
-    guard let host = enclosingScrollView?.superview else { return }
+    // The ruler's own `scrollView`, not `enclosingScrollView`: AppKit answers that one through
+    // the clip view, which a ruler sits beside rather than inside, so it is nil here — and the
+    // card never opened.
+    guard let host = scrollView?.superview else { return }
     closePeek()
-    let card = DiffPeekView(hunk: hunk)
+    // The card cannot scroll, so it is never larger than the pane: it is moved up rather than
+    // let run past the pane's foot — at a large editor size a block of a dozen lines is already
+    // taller than the space under the bar it was opened from — and narrowed to the pane, a line
+    // longer than that cut off on the right, so in a narrow desk every line still shows where it
+    // starts.
+    let pane = scrollView?.frame ?? host.bounds
+    let margin: CGFloat = 8
+    let card = DiffPeekView(
+      hunk: hunk, maxWidth: pane.width - margin * 2, maxHeight: pane.height - margin * 2)
     card.frame.origin = host.convert(
       NSPoint(x: bounds.maxX + 4, y: top), from: self)
     if !host.isFlipped { card.frame.origin.y -= card.frame.height }
-    card.frame.origin.x = min(card.frame.origin.x, host.bounds.maxX - card.frame.width - 8)
+    card.frame.origin.x = max(
+      min(card.frame.origin.x, pane.maxX - margin - card.frame.width), pane.minX + margin)
+    card.frame.origin.y = min(
+      max(card.frame.origin.y, pane.minY + margin), pane.maxY - margin - card.frame.height)
     host.addSubview(card)
     peek = card
     peeked = index
@@ -346,7 +360,8 @@ final class EditorGutter: NSRulerView {
 /// where the change is made.
 final class DiffPeekView: NSView {
   /// Rows past this are dropped: the card is a glance at a block, and a hundred-line one is
-  /// read in the file, not in a tooltip.
+  /// read in the file, not in a tooltip. Fewer when the pane is shorter than that many rows at
+  /// the editor's size — see `init`.
   private static let maximumRows = 24
   private static let maximumWidth: CGFloat = 620
 
@@ -357,27 +372,68 @@ final class DiffPeekView: NSView {
   /// The editor's own size, since the card shows lines of the file beside the file.
   private let font = TextSizes.shared.font(.editor)
 
-  init(hunk: Git.Hunk) {
-    let all =
-      hunk.oldLines.map { (false, $0) } + hunk.newLines.map { (true, $0) }
-    rows = Array(all.prefix(Self.maximumRows))
-    dropped = all.count - rows.count
+  /// `maxHeight` is what the card may take, padding included; the rows that do not fit are
+  /// counted in the line under them, which takes a row of its own.
+  init(
+    hunk: Git.Hunk, maxWidth: CGFloat = .greatestFiniteMagnitude,
+    maxHeight: CGFloat = .greatestFiniteMagnitude
+  ) {
     rowHeight = ceil(font.ascender - font.descender + font.leading) + 2
+    let total = hunk.oldLines.count + hunk.newLines.count
+    // Clamped before it becomes an Int: the default height is no limit, and that many rows is
+    // past what an Int holds.
+    let fitting = min(CGFloat(Self.maximumRows), ((maxHeight - padding * 2) / rowHeight))
+    var budget = max(1, Int(fitting.rounded(.down)))
+    if total > budget { budget = max(1, budget - 1) }
+    let (old, new) = Self.share(old: hunk.oldLines.count, new: hunk.newLines.count, rows: budget)
+    rows =
+      hunk.oldLines.prefix(old).map { (false, $0) } + hunk.newLines.prefix(new).map { (true, $0) }
+    dropped = total - rows.count
 
+    footer = dropped > 0 ? "… \(dropped) more" : nil
+
+    // The footer is measured with the rows: at a large size it can be the widest line on a card
+    // of short ones. A line wider than the card is cut off on the right, where the clip in
+    // `draw` stops it.
     let font = font
-    let width = rows.reduce(CGFloat(120)) { widest, row in
-      max(widest, (row.text as NSString).size(withAttributes: [.font: font]).width)
+    let measured = rows.map(\.text) + (footer.map { [$0] } ?? [])
+    let width = measured.reduce(CGFloat(120)) { widest, text in
+      max(widest, (text as NSString).size(withAttributes: [.font: font]).width)
     }
-    let height = rowHeight * CGFloat(rows.count + (dropped > 0 ? 1 : 0))
+    let height = rowHeight * CGFloat(rows.count + (footer == nil ? 0 : 1))
     super.init(
       frame: NSRect(
-        x: 0, y: 0, width: min(width + padding * 2, Self.maximumWidth),
+        x: 0, y: 0, width: min(width + padding * 2, Self.maximumWidth, maxWidth),
         height: height + padding * 2))
+  }
+
+  /// The line counting what was left out, nil when nothing was.
+  let footer: String?
+
+  /// Whether the footer fits on the card whole — the check's view of the measuring above.
+  var footerFits: Bool {
+    guard let footer else { return true }
+    let width = (footer as NSString).size(withAttributes: [.font: font]).width
+    return padding + width <= bounds.width
   }
 
   required init?(coder: NSCoder) { fatalError() }
 
+  /// How many of `rows` each side gets when both cannot be shown whole. Dropping from the end of
+  /// the two stacked together would spend a short card on the base and leave out what replaced
+  /// it, which is the half the card is opened for — so each side is promised half, and a side
+  /// that needs less hands the rest to the other.
+  static func share(old: Int, new: Int, rows: Int) -> (old: Int, new: Int) {
+    guard old + new > rows else { return (old, new) }
+    let shownOld = min(old, max(rows / 2, rows - new))
+    return (shownOld, min(new, rows - shownOld))
+  }
+
   override var isFlipped: Bool { true }
+
+  /// The rows drawn, and how many were left out — the checks' view of what fit.
+  var shownRows: Int { rows.count }
+  var droppedRows: Int { dropped }
 
   /// Never in the way: a card that swallowed clicks would make the lines under it unselectable.
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -398,8 +454,8 @@ final class DiffPeekView: NSView {
         at: NSPoint(x: padding, y: rect.minY + 1),
         withAttributes: [.font: font, .foregroundColor: NSColor.labelColor])
     }
-    if dropped > 0 {
-      ("… \(dropped) more" as NSString).draw(
+    if let footer {
+      (footer as NSString).draw(
         at: NSPoint(x: padding, y: padding + CGFloat(rows.count) * rowHeight + 1),
         withAttributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
     }
