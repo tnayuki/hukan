@@ -93,6 +93,9 @@
             <property name="detached" code="bDet" type="boolean" access="r" description="Whether the session is restored but not yet reattached">
                 <cocoa key="detached"/>
             </property>
+            <property name="dot" code="pDot" type="text" access="r" description="What the session's own dot on the rail says: how its last turn ended, and whether its engine is up and, if not, why. A folded family's row may show what is inside it instead">
+                <cocoa key="dot"/>
+            </property>
             <property name="held elsewhere" code="bHld" type="boolean" access="r" description="Whether another live process owns this session; it cannot be started until that process exits">
                 <cocoa key="heldElsewhere"/>
             </property>

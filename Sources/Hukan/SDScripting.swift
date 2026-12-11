@@ -544,6 +544,9 @@ final class SDSession: NSObject {
   }
   @objc var running: Bool { agentSession?.isRunning ?? false }
   @objc var detached: Bool { agentSession?.isDetached ?? false }
+  /// The session's own dot in words (`SessionDot.label`), so a script can check what a row shows.
+  /// A folded family's row may show what is inside it instead; that is the row's, not the session's.
+  @objc var dot: String { agentSession?.dot.label ?? "" }
   /// Another live process owns this session's engine; hukan will not start it until that process
   /// exits. `held by pid` gives the owner for a scripted check.
   @objc var heldElsewhere: Bool { agentSession?.heldByPID != nil }
@@ -583,6 +586,9 @@ final class SDSession: NSObject {
   @objc(handleStopScriptCommand:)
   func handleStop(_ command: NSScriptCommand) -> Any? {
     guard let session = agentSession else { return command.fail("no such session") }
+    // Wired first, so a restored row nobody has opened hears the stop too: its dot redraws and the
+    // window saves it.
+    controller?.reattachIfNeeded(session)
     session.stop()
     return "ok"
   }

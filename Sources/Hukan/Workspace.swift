@@ -433,6 +433,9 @@ final class Workspace {
   /// What each session's mods last drew (`ModMemory`), as JSON keyed by session id: shown on a
   /// session brought back unstarted, until its engine draws again.
   private var restoredModMemories: [String: String] = [:]
+  /// What the window saved of each session's dot (`DotFacts`), keyed by session id — and what a
+  /// repository closed this run left of its sessions', carried for when it opens again.
+  private var restoredDots: [String: DotFacts] = [:]
   /// The model roster each session last saw the engine advertise, keyed by session id. Held per
   /// session, not shared — so a restored session that has not connected yet shows the list it
   /// itself saw, and seeds its own picker with it (see `applyRestoredPrefs`) rather than borrowing
@@ -528,6 +531,11 @@ final class Workspace {
     if let json = restoredModMemories[session.id.uuidString], let memory = ModMemory(json: json) {
       session.restoreModMemory(memory)
     }
+    // Once: a repository closed and opened again in this window gets what its sessions left when
+    // it closed (`dropWorktrees`), not the launch's word back over what they did since.
+    if let facts = restoredDots.removeValue(forKey: session.id.uuidString) {
+      session.restoreDown(facts)
+    }
     // Show this session's own last-seen roster until it connects and reports a fresh one (a
     // restored session stays lazy, so without this its picker would flash the fallback until the
     // first send).
@@ -595,7 +603,7 @@ final class Workspace {
     guard let main = mainWorktree(ofRepository: worktree.repositoryID), main.id != worktree.id
     else { return }
     for session in sessions(inWorktree: worktree.id) {
-      if session.isRunning { session.stop() }
+      if session.isRunning { session.stop(as: .takenDown) }
       session.goneWorktree = GoneWorktree(url: worktree.url, branch: worktree.branch)
       session.worktreeID = main.id
     }
@@ -948,7 +956,13 @@ final class Workspace {
     saveNotes()
     let doomed = Set(leaving.map(\.id))
     let desks = Set(sessions.filter { doomed.contains($0.worktreeID) }.map(\.id))
-    for session in sessions where doomed.contains(session.worktreeID) { session.stop() }
+    for session in sessions where doomed.contains(session.worktreeID) {
+      // Only an engine up is stopped: one already down keeps why it went down — closing the
+      // repository is no stop of a session that was not running.
+      if session.isRunning { session.stop() }
+      // The dot's facts, kept for the repository opening again (`applyRestoredPrefs`).
+      restoredDots[session.id.uuidString] = session.dotFacts
+    }
     sessions.removeAll { doomed.contains($0.worktreeID) }
     // A terminal is a tab on its session's desk, so it leaves with the session.
     for terminal in terminals where desks.contains(terminal.deskID) { terminal.terminate() }
@@ -1236,6 +1250,12 @@ final class Workspace {
     static let draftTexts = "draft.texts"
     static let modMemorySessionIDs = "modMemory.sessionIDs"
     static let modMemories = "modMemory.json"
+    // The rail's dot (`DotFacts`): whether each session's engine was up, why not, how its last
+    // turn ended.
+    static let dotSessionIDs = "dot.ids"
+    static let dotUp = "dot.up"
+    static let dotDown = "dot.down"
+    static let dotTurnEnd = "dot.turnEnd"
     // Sessions whose worktree git stopped listing: the worktree, for the row's mark and for where
     // the transcript is filed, and the checkout the session was put on.
     static let strandedIDs = "stranded.ids"
@@ -1393,6 +1413,19 @@ final class Workspace {
     }
     coder.encode(memories.map(\.0.uuidString) as NSArray, forKey: Key.modMemorySessionIDs)
     coder.encode(memories.map(\.1) as NSArray, forKey: Key.modMemories)
+
+    // The dot's facts as they stand (`DotFacts`); what reading them back makes of an engine that
+    // was up is `AgentSession.restoreDown`'s. What a repository closed this run left is carried
+    // forward, so opening it again — this run or a later one — finds it.
+    let here = Set(sessions.map(\.id.uuidString))
+    let dots =
+      sessions.map { ($0.id.uuidString, $0.dotFacts) }
+      + restoredDots.filter { !here.contains($0.key) }.sorted { $0.key < $1.key }
+      .map { ($0.key, $0.value) }
+    coder.encode(dots.map(\.0) as NSArray, forKey: Key.dotSessionIDs)
+    coder.encode(dots.map { $0.1.up ? "1" : "" } as NSArray, forKey: Key.dotUp)
+    coder.encode(dots.map { $0.1.down?.rawValue ?? "" } as NSArray, forKey: Key.dotDown)
+    coder.encode(dots.map { $0.1.turnEnd?.rawValue ?? "" } as NSArray, forKey: Key.dotTurnEnd)
 
     // A stranding is kept while its session is here, and carried forward untouched while its
     // repository is not open in this window, so opening it again finds the session.
@@ -1563,6 +1596,18 @@ final class Workspace {
     restoredModMemories = [:]
     for (index, idString) in memoryIDs.enumerated() where index < memoryTexts.count {
       restoredModMemories[idString] = memoryTexts[index]
+    }
+
+    let dotIDs = strings(coder, Key.dotSessionIDs)
+    let dotUp = strings(coder, Key.dotUp)
+    let dotDown = strings(coder, Key.dotDown)
+    let dotTurnEnd = strings(coder, Key.dotTurnEnd)
+    restoredDots = [:]
+    for (index, idString) in dotIDs.enumerated()
+    where index < dotUp.count && index < dotDown.count && index < dotTurnEnd.count {
+      restoredDots[idString] = DotFacts(
+        up: dotUp[index] == "1", down: DownReason(rawValue: dotDown[index]),
+        turnEnd: TurnEnd(rawValue: dotTurnEnd[index]))
     }
 
     // Before discovery, which is what reads them: a stranded session is found nowhere else.

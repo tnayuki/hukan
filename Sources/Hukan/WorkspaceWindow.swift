@@ -1765,7 +1765,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     guard let session = workspace.sessions.first(where: { $0.id == id }),
       let worktree = workspace.worktree(id: session.worktreeID)
     else { return }
-    session.stop()
+    // A swap, not a stop: the dot records nothing, and the box waiting on the person stays.
+    session.swapEngine()
     // stop() is graceful now (stdin EOF, escalating up to ~3s), so the engine goes down on
     // its own clock. Start the replacement only once it is actually gone: `start` no-ops
     // while `runner` is still set, and two engines on one session id would write one
@@ -2090,6 +2091,18 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     reattachIfNeeded(session)
   }
 
+  /// What the window last saved of each session's dot (`Workspace.encodeState`), so a state change
+  /// asks for a save only when what a relaunch would show has moved — a turn opening or ending, an
+  /// engine going down — and not on every token.
+  private var savedDots: [UUID: DotFacts] = [:]
+
+  private func saveDotIfChanged(_ session: AgentSession) {
+    let facts = session.dotFacts
+    guard savedDots[session.id] != facts else { return }
+    savedDots[session.id] = facts
+    window?.invalidateRestorableState()
+  }
+
   /// Wire a specific detached session to the window (callbacks only, no process). Scripting can
   /// `send` to a session that is not the selected one, so this has to be addressable rather than
   /// tied to the selection — and the send it precedes is what actually starts the process.
@@ -2109,6 +2122,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       // Hold the machine awake while any agent is mid-turn (dropped when none are).
       SleepGuard.shared.refresh()
       self.sideSessionStateChanged(session)
+      self.saveDotIfChanged(session)
       // A band that shows progress reads whether a turn is running.
       session.refreshModBandIfWorkingChanged()
     }

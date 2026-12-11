@@ -25,7 +25,9 @@ final class RailNode: NSObject {
   var title: String
   var subtitle: String?
   var state: RunState?
-  var isDetached: Bool
+  /// A session row's dot (`SessionDot`): drawn from the session when the row is built, and
+  /// replaced by the roll-up when a folded family speaks for what is inside it.
+  var dot: SessionDot?
   /// Another live process owns this session (see `AgentSession.heldByPID`): the row greys and
   /// cannot be started, but stays selectable so its transcript still reads and searches.
   var heldElsewhere: Bool
@@ -53,7 +55,7 @@ final class RailNode: NSObject {
     title = other.title
     subtitle = other.subtitle
     state = other.state
-    isDetached = other.isDetached
+    dot = other.dot
     heldElsewhere = other.heldElsewhere
     workingInside = other.workingInside
     worktree = other.worktree
@@ -107,7 +109,7 @@ final class RailNode: NSObject {
   }
 
   init(
-    title: String, subtitle: String? = nil, state: RunState? = nil, isDetached: Bool = false,
+    title: String, subtitle: String? = nil, state: RunState? = nil, dot: SessionDot? = nil,
     heldElsewhere: Bool = false,
     worktree: Worktree? = nil, session: AgentSession? = nil, children: [RailNode] = [],
     groupRepositoryID: String? = nil, section: Section? = nil, sectionKey: String? = nil,
@@ -118,7 +120,7 @@ final class RailNode: NSObject {
     self.title = title
     self.subtitle = subtitle
     self.state = state
-    self.isDetached = isDetached
+    self.dot = dot
     self.heldElsewhere = heldElsewhere
     self.worktree = worktree
     self.session = session
@@ -948,7 +950,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       return RailNode(
         title: session.title ?? "New session",
         state: session.railState,
-        isDetached: session.isDetached,
+        dot: session.dot,
         heldElsewhere: session.heldByPID != nil,
         worktree: worktree,
         session: session)
@@ -1205,11 +1207,14 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       let below = all(row).compactMap(\.session)
       if row.state != .needsAttention, below.contains(where: { $0.railState == .needsAttention }) {
         row.state = .needsAttention
+        // A lock outranks it: the row cannot be acted on, and the lock is what says why.
+        if !row.heldElsewhere { row.dot = .rollUp(.needsAttention) }
       } else if row.state != .needsAttention, !session.isWorking,
         below.contains(where: { $0.state == .running && $0.isWorking })
       {
         row.state = .running
         row.workingInside = true
+        if !row.heldElsewhere { row.dot = .rollUp(.running) }
       }
     }
     rows.forEach(louden)
@@ -1859,37 +1864,17 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       return cell
     }
 
-    // Held-elsewhere and detached are both process-ownership facts that override the turn state:
-    // a session another process holds cannot be acted on (a lock), and a restored-but-not-
-    // reattached one must not wear a live face (a plain grey ring). Held outranks detached — a
-    // held session is detached too, but "someone else has it" is the more useful thing to show.
-    let symbol: String
-    let tint: NSColor
-    let axLabel: String?
-    if node.heldElsewhere {
-      symbol = "lock.circle"
-      tint = .tertiaryLabelColor
-      axLabel = "held by another process"
-    } else if node.isDetached {
-      symbol = "circle"
-      tint = .quaternaryLabelColor
-      axLabel = "detached"
-    } else {
-      symbol = node.state?.symbolName ?? "circle.dashed"
-      tint = node.state?.tint ?? .quaternaryLabelColor
-      axLabel = node.state?.label
-    }
-    // A thinking session pulses; idle (green check) and needs-you (orange !) stay still, so
-    // scanning the rail the one moving dot is the one still working. The row view is rebuilt
-    // on every state change, so the effect starts and stops with the turn on its own.
-    // Gated on `isWorking` (a turn, or a subagent one left running) for the same reason the
-    // transcript's pill is gated on the turn: `start()` sets `.running` optimistically before
-    // any turn exists, so `.running` alone would pulse a started-but-unprompted session that is
-    // not actually thinking.
+    // The shape says how the last turn ended and the fill whether an engine is up for it
+    // (`SessionDot`). A working session pulses and nothing else does, so scanning the rail the one
+    // moving dot is the one still working; the row view is rebuilt on every state change, so the
+    // effect starts and stops with the turn on its own.
+    let shown =
+      node.dot
+      ?? SessionDot(
+        symbol: "circle.dashed", tint: .quaternaryLabelColor, label: "not running",
+        pulses: false)
     let dot = Self.statusDot(
-      symbol: symbol, tint: tint, label: axLabel,
-      thinking: !node.isDetached && !node.heldElsewhere && node.state == .running
-        && (node.session?.isWorking == true || node.workingInside))
+      symbol: shown.symbol, tint: shown.tint, label: shown.label, thinking: shown.pulses)
 
     let name = NSTextField(labelWithString: node.title)
     name.font = .systemFont(ofSize: 13)

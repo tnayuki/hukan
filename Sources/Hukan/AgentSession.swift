@@ -548,6 +548,11 @@ final class AgentSession {
   /// the engine ends the cut turn with reads as "we stopped it", not "it crashed".
   private var interruptedTurn = false
 
+  /// Set between the last background subagent's report, with no turn in flight, and the turn the
+  /// engine opens to hand the model its result — or the grace below running out without one. The
+  /// dot reads it as work: the session is about to go on, and the check in between is a flash.
+  private var subagentHandoff = false
+
   /// Set when this turn has already put its own failure in the transcript — an API error, which
   /// the engine reports as a message before it reports it as a result. The result then marks the
   /// session without saying it a second time: two red lines for one failure is the reason said
@@ -578,10 +583,46 @@ final class AgentSession {
   /// idle. Unlike `pendingEffortRestart` this leaves the session detached — there is a transcript,
   /// so the respawn must `--resume`.
   private var pendingRestart = false
-  /// Set between `stop()`'s terminate and its `onExit`: the exit is one we asked for, so `onExit`
-  /// stays quiet instead of reporting the SIGTERM/SIGKILL status (143/137) as if the engine had
-  /// crashed. The rail's state already shows the session went idle.
+  /// Set between a stop's terminate and its `onExit`: the exit is one we asked for — the person's
+  /// stop or a teardown of hukan's own — so `onExit` stays quiet instead of reporting the
+  /// SIGTERM/SIGKILL status (143/137) as a crash, and records no `exited`. Read and cleared at the
+  /// top of `onExit`, so it never outlives the engine it was asked of.
   private var deliberateStop = false
+
+  // MARK: The rail's dot — four facts (`SessionDot`)
+
+  /// (b) Why the engine is not up. Nil while one is, and on a session nothing is known of. Each
+  /// cause is set in one place (`DownReason`), and an engine coming up clears it.
+  private(set) var downReason: DownReason?
+  /// (c) How the last turn ended: set where a turn's `result` arrives, and nowhere else.
+  private(set) var lastTurnEnd: TurnEnd?
+
+  /// The dot, from (a) `runner`, (b), (c) and (d) `railState`.
+  var dot: SessionDot {
+    SessionDot.make(
+      live: runner != nil, held: heldByPID != nil, waiting: railState == .needsAttention,
+      working: dotWorks, turnEnd: lastTurnEnd, down: downReason,
+      signedOut: state == .signedOut)
+  }
+
+  /// Work as the dot shows it: what is in flight, and the handoff from a subagent's report to the
+  /// turn that hands the model its result. Not `state == .running`, which an engine brought up with
+  /// nothing to say — Restart Session, the reconnect after `/login` — is too.
+  var dotWorks: Bool { isWorking || subagentHandoff }
+
+  /// What the window saves of the dot for a relaunch (`Workspace.encodeState`): (a), (b) and (c).
+  /// (d) is not saved — a box is read back off the transcript, and a card dies with its engine.
+  var dotFacts: DotFacts { DotFacts(up: runner != nil, down: downReason, turnEnd: lastTurnEnd) }
+
+  /// Take back what the window saved. An engine up when the window saved, and not being stopped
+  /// by the person, is one hukan took down: quitting stops every engine without a word to the
+  /// sessions, and a crash takes them anyway.
+  func restoreDown(_ facts: DotFacts) {
+    guard runner == nil else { return }
+    downReason = facts.down ?? (facts.up ? .takenDown : nil)
+    lastTurnEnd = facts.turnEnd
+  }
+
   /// Set between `stop(then:)`'s terminate and its `onExit`: what to do once the process is
   /// actually gone, rather than once it has been asked to go. Deleting the transcript is the one
   /// such act — see `stop(then:)`.
@@ -991,11 +1032,13 @@ final class AgentSession {
 
   /// A wrap-up read off the transcript — the whole history, its tail, a rollback's or a fork's
   /// read. One that lands on an archived session lands put away: archiving answered it, and the
-  /// archive is all that is kept of that answer (`dismissNextStep`).
+  /// archive is all that is kept of that answer
+  /// (`dismissNextStep`).
   private func adoptWrapUp(_ replay: TurnWrapUp.Replay) {
     guard replay != wrapUpReplay else { return }
     if replay.shown != wrapUpReplay.shown {
-      nextStepDismissed = replay.shown != nil && isArchivedHere?() == true
+      nextStepDismissed =
+        replay.shown != nil && isArchivedHere?() == true
       boxWasRead = replay.shown != nil
     }
     wrapUpReplay = replay
@@ -1785,128 +1828,7 @@ final class AgentSession {
       }
       self.attachModSurface()
     }
-    session.onExit = { [weak self] status in
-      guard let self else { return }
-      // Read before the runner goes: the tail lives on it.
-      let stderr = self.runner?.lastError
-      self.runner = nil
-      if self.isSideChat {
-        self.hasSideChatEnded = true
-        if !self.deliberateStop {
-          self.append(
-            Transcript.note(
-              "This side chat's engine stopped, and what was said here went with it. Open a new "
-                + "side chat to ask again."))
-        }
-      }
-      // The panes were that engine's, drawn by mods it was running: nothing is left to draw them.
-      // What they last showed stays up, marked as old, until an engine draws them again.
-      if !self.modMemory.isEmpty {
-        self.showsModMemory = true
-        self.onModMemoryChange?()
-      }
-      self.isModSurfaceAttached = false
-      self.setModRoster(ModSurface.Roster())
-      self.modBand = nil
-      self.modStatuses = []
-      self.shownModPane = nil
-      self.toldModPaneFocus = nil
-      self.refusedModFocusRequest = nil
-      self.isRenderingModBand = false
-      self.modBandDirty = false
-      self.modBandWorking = nil
-      self.onModBandChange?()
-      // The bridge was that process's, so it does not survive it: a state kept here would say a
-      // phone can reach a conversation nothing is holding. Availability does survive — it is a
-      // fact about the install rather than about this process, and dropping it would take the
-      // control off the header of a session the user has merely stopped.
-      // Assigned rather than run through `applyBridge`: the engine going is not the bridge being
-      // switched off, and a line saying so on every stop and restart would narrate the process's
-      // life in a conversation that is about something else.
-      self.bridgeState = .off
-      self.remoteControlURL = nil
-      self.announcedRemoteControlURL = nil
-      self.isSettingRemoteControl = false
-      // A run the engine died in the middle of will never be closed by its `assistant`, so what
-      // was sent under it is drawn now rather than held for good.
-      self.streamStart = nil
-      self.releaseHeldUserMessages()
-      // The process is gone, which is the whole of what a deferred stop was waiting for. Run it
-      // before the branches below, because each of those is an exit too and the work is owed
-      // whichever way this one was reached.
-      self.completePendingStop()
-      self.pendingApproval = nil
-      self.pendingQuestion = nil
-      self.declinePendingGrant()
-      // The turn is over and nothing can deliver what was queued, so drop it rather than
-      // firing it into a fresh process on the next start.
-      self.isTurnActive = false
-      // A reset whose new conversation never named itself is not one to wait for any more: the
-      // session stays on the conversation it has.
-      self.pendingReset = nil
-      // Its subagents were the process's; nothing is left to report how they ended.
-      self.backgroundTasks.removeAll()
-      self.queuedMessages.removeAll()
-      self.queueHeldByInterrupt = false
-      // A deliberate respawn of a not-yet-sent session to pick up a launch-only setting (effort):
-      // reset to the un-started state and let the next send bring it back. Crucially NOT detached —
-      // it wrote no transcript, so that next start must be a fresh `--session-id`, not a `--resume`.
-      if self.pendingEffortRestart {
-        self.pendingEffortRestart = false
-        self.state = .idle
-        self.onStateChange?()
-        return
-      }
-      // A deliberate restart: the engine we just tore down comes straight back, resuming from the
-      // transcript it flushed on the way out. Detached (unlike the effort restart) precisely
-      // because there is a transcript now, so the respawn must `--resume` rather than open a fresh
-      // id on top of it.
-      if self.pendingRestart {
-        self.pendingRestart = false
-        self.state = .idle
-        // Resume only if there is a transcript to resume onto. A New Session cycled before its
-        // first send wrote none, so it must come back as a fresh id, not `--resume` a file that
-        // does not exist.
-        if let url = self.lastKnownWorktree {
-          self.isDetached = ClaudeSessionStore.isResumable(id: self.id, worktree: url)
-        }
-        self.onStateChange?()
-        self.onNeedsStart?()
-        return
-      }
-      // A signed-out session exits right after the init error; keep that state and its note
-      // rather than overwriting them with a generic "claude exited", which explains nothing.
-      if self.state == .signedOut {
-        self.onStateChange?()
-        return
-      }
-      self.state = .idle
-      // The process is gone, so the next send must `--resume` this conversation rather than
-      // open a fresh `--session-id` on top of an id that already has a transcript — but only if
-      // there is one. An engine that died before writing anything (it could not be launched, it
-      // exited on its own first flag) wrote no file, and `--resume` against a file that is not
-      // there fails with a different error than the one that actually happened, so the session
-      // would go on failing after its cause was fixed. Same question `pendingRestart` asks
-      // above, for the same reason. (The signed-out branch already returned — it never
-      // initialized, so there is nothing to resume either.)
-      if let url = self.lastKnownWorktree {
-        self.isDetached = ClaudeSessionStore.isResumable(id: self.id, worktree: url)
-      } else {
-        self.isDetached = true
-      }
-      // A non-zero status is worth surfacing only when the engine died on its own — a stop we
-      // asked for exits with SIGTERM/SIGKILL (143/137), which is not a crash to report. What it
-      // wrote to stderr on the way out is the only place the reason ever appears, so it rides
-      // along; without it a status number is the whole of what a failure says.
-      if status != 0 && !self.deliberateStop {
-        var message = "claude exited (status \(status))"
-        if let reason = stderr, !reason.isEmpty { message += "\n\(reason)" }
-        self.append(Transcript.error(message))
-        self.onEngineFailed?(message)
-      }
-      self.deliberateStop = false
-      self.onStateChange?()
-    }
+    session.onExit = { [weak self] status in self?.engineExited(status: status) }
     // Made here and not only when a side session is started: a family the person formed by hand
     // never had one, and the system may clear the caches it lives in.
     let notesFolder = origin.map { SideSessionReports.notesFolder(family: $0.familyID) }
@@ -1934,6 +1856,7 @@ final class AgentSession {
       forkOrigin = nil
       rollbackAnchor = nil
       isDetached = false
+      downReason = nil
       if !holdIdle { state = .running }
       onStateChange?()
       // Asked here rather than off the engine's `system/init`, which is a *turn* starting and so
@@ -1944,6 +1867,8 @@ final class AgentSession {
       refreshContextUsage()
     } catch {
       append(Transcript.error("Could not launch claude: \(error.localizedDescription)"))
+      // What the dot said before — a stop of the person's, say — is not why it is down now.
+      downReason = .launchFailed
       onStateChange?()
     }
   }
@@ -3152,14 +3077,168 @@ final class AgentSession {
     onStateChange?()
   }
 
-  func stop() {
-    deliberateStop = true
+  /// The engine's process is gone: what it held goes with it, and (b) says why, unless the exit
+  /// was asked for. Internal rather than private so a test can end an engine without one.
+  func engineExited(status: Int32) {
+    // Whether this exit was asked for — the person's stop or a teardown of hukan's own. Taken
+    // and cleared here, once, so it cannot outlive this engine into the next.
+    let asked = self.deliberateStop
+    self.deliberateStop = false
+    // Read before the runner goes: the tail lives on it.
+    let stderr = self.runner?.lastError
+    self.runner = nil
+    if self.isSideChat {
+      self.hasSideChatEnded = true
+      if !asked {
+        self.append(
+          Transcript.note(
+            "This side chat's engine stopped, and what was said here went with it. Open a new "
+              + "side chat to ask again."))
+      }
+    }
+    // The panes were that engine's, drawn by mods it was running: nothing is left to draw them.
+    // What they last showed stays up, marked as old, until an engine draws them again.
+    if !self.modMemory.isEmpty {
+      self.showsModMemory = true
+      self.onModMemoryChange?()
+    }
+    self.isModSurfaceAttached = false
+    self.setModRoster(ModSurface.Roster())
+    self.modBand = nil
+    self.modStatuses = []
+    self.shownModPane = nil
+    self.toldModPaneFocus = nil
+    self.refusedModFocusRequest = nil
+    self.isRenderingModBand = false
+    self.modBandDirty = false
+    self.modBandWorking = nil
+    self.onModBandChange?()
+    // The bridge was that process's, so it does not survive it: a state kept here would say a
+    // phone can reach a conversation nothing is holding. Availability does survive — it is a
+    // fact about the install rather than about this process, and dropping it would take the
+    // control off the header of a session the user has merely stopped.
+    // Assigned rather than run through `applyBridge`: the engine going is not the bridge being
+    // switched off, and a line saying so on every stop and restart would narrate the process's
+    // life in a conversation that is about something else.
+    self.bridgeState = .off
+    self.remoteControlURL = nil
+    self.announcedRemoteControlURL = nil
+    self.isSettingRemoteControl = false
+    // A run the engine died in the middle of will never be closed by its `assistant`, so what
+    // was sent under it is drawn now rather than held for good.
+    self.streamStart = nil
+    self.releaseHeldUserMessages()
+    // The process is gone, which is the whole of what a deferred stop was waiting for. Run it
+    // before the branches below, because each of those is an exit too and the work is owed
+    // whichever way this one was reached.
+    self.completePendingStop()
+    self.pendingApproval = nil
+    self.pendingQuestion = nil
+    self.declinePendingGrant()
+    // The turn is over and nothing can deliver what was queued, so drop it rather than
+    // firing it into a fresh process on the next start.
+    self.isTurnActive = false
+    // An interrupt still waiting on its turn's `result` waits for good: the next engine's first
+    // turn is not the one that was cut, and must not end as `.cutByYou`.
+    self.interruptedTurn = false
+    self.subagentHandoff = false
+    // A reset whose new conversation never named itself is not one to wait for any more: the
+    // session stays on the conversation it has.
+    self.pendingReset = nil
+    // Its subagents were the process's; nothing is left to report how they ended.
+    self.backgroundTasks.removeAll()
+    self.queuedMessages.removeAll()
+    self.queueHeldByInterrupt = false
+    // A deliberate respawn of a not-yet-sent session to pick up a launch-only setting (effort):
+    // reset to the un-started state and let the next send bring it back. Crucially NOT detached —
+    // it wrote no transcript, so that next start must be a fresh `--session-id`, not a `--resume`.
+    if self.pendingEffortRestart {
+      self.pendingEffortRestart = false
+      self.state = .idle
+      self.onStateChange?()
+      return
+    }
+    // A deliberate restart: the engine we just tore down comes straight back, resuming from the
+    // transcript it flushed on the way out. Detached (unlike the effort restart) precisely
+    // because there is a transcript now, so the respawn must `--resume` rather than open a fresh
+    // id on top of it.
+    if self.pendingRestart {
+      self.pendingRestart = false
+      self.state = .idle
+      // Resume only if there is a transcript to resume onto. A New Session cycled before its
+      // first send wrote none, so it must come back as a fresh id, not `--resume` a file that
+      // does not exist.
+      if let url = self.lastKnownWorktree {
+        self.isDetached = ClaudeSessionStore.isResumable(id: self.id, worktree: url)
+      }
+      self.onStateChange?()
+      self.onNeedsStart?()
+      return
+    }
+    // A signed-out session exits right after the init error; keep that state and its note
+    // rather than overwriting them with a generic "claude exited", which explains nothing.
+    if self.state == .signedOut {
+      // (b): it never came up. Kept for the dot past a relaunch, which forgets the state — unless
+      // a stop was asked of it meanwhile, which already said why.
+      if !asked { self.downReason = .launchFailed }
+      self.onStateChange?()
+      return
+    }
+    self.state = .idle
+    // The process is gone, so the next send must `--resume` this conversation rather than
+    // open a fresh `--session-id` on top of an id that already has a transcript — but only if
+    // there is one. An engine that died before writing anything (it could not be launched, it
+    // exited on its own first flag) wrote no file, and `--resume` against a file that is not
+    // there fails with a different error than the one that actually happened, so the session
+    // would go on failing after its cause was fixed. Same question `pendingRestart` asks
+    // above, for the same reason. (The signed-out branch already returned — it never
+    // initialized, so there is nothing to resume either.)
+    if let url = self.lastKnownWorktree {
+      self.isDetached = ClaudeSessionStore.isResumable(id: self.id, worktree: url)
+    } else {
+      self.isDetached = true
+    }
+    // A non-zero status is worth surfacing only when the engine died on its own — a stop we
+    // asked for exits with SIGTERM/SIGKILL (143/137), which is not a crash to report. What it
+    // wrote to stderr on the way out is the only place the reason ever appears, so it rides
+    // along; without it a status number is the whole of what a failure says.
+    // (b): an exit nobody asked for is the engine's own. An asked one records nothing here —
+    // the person's stop said so when it was asked, and hukan's own teardowns say nothing.
+    if !asked { self.downReason = .exited }
+    if status != 0 && !asked {
+      var message = "claude exited (status \(status))"
+      if let reason = stderr, !reason.isEmpty { message += "\n\(reason)" }
+      self.append(Transcript.error(message))
+      self.onEngineFailed?(message)
+    }
+    self.onStateChange?()
+  }
+
+  /// Take the engine down. `reason` is (b) for the rail's dot, recorded now, when the stop is asked
+  /// for, so a quit before the exit lands still saves it: the person's stop unless the caller
+  /// says otherwise, and nil for a teardown hukan makes only to start the engine again
+  /// (`swapEngine`). The next-step box is not touched — it is (d), and stays the person's.
+  func stop(as reason: DownReason? = .stopped) {
     // A stop is the last word on a cycle asked for a moment earlier: without this the engine
     // being stopped comes straight back through `onExit`, which on a session being deleted is
     // the deleted conversation starting itself up again.
     pendingRestart = false
-    runner?.terminate()
+    // So does a respawn for a launch-only setting: its `onExit` would return before the stop is
+    // recorded, and leave the stop's flag on for whatever engine came next.
+    pendingEffortRestart = false
+    if let reason, downReason != reason {
+      downReason = reason
+      onStateChange?()
+    }
+    guard let runner else { return }
+    deliberateStop = true
+    runner.terminate()
   }
+
+  /// Take the engine down to start another in its place — the reconnect after `/login`. Records
+  /// nothing on the dot: the session is not down for any reason worth showing, only between two
+  /// engines.
+  func swapEngine() { stop(as: nil) }
 
   /// Stop, and act only once the engine's process is actually gone.
   ///
@@ -3702,6 +3781,9 @@ final class AgentSession {
       // predates the field and on a turn the loop never ran (a local slash command), so the
       // subtype is what it falls back to.
       let reason = event.payload["terminal_reason"] as? String
+      // (c), its one place.
+      lastTurnEnd = interruptedTurn ? .cutByYou : failed ? .failed : .done
+      subagentHandoff = false
       if interruptedTurn {
         // We asked for this: the engine ends the turn it cut with an error result. That is
         // not a failure to report — a redirect's next turn (if any) follows immediately.
@@ -3873,8 +3955,12 @@ final class AgentSession {
       // The last one has reported with no turn in flight. The engine is about to open a turn to
       // hand the model its result, and that turn's `result` is what ends this; going idle here
       // would flash the check in between. Only if no turn follows is the session done now.
+      subagentHandoff = true
       DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-        guard let self, !self.isWorking, self.state == .running, self.runner != nil else {
+        guard let self, self.subagentHandoff else { return }
+        self.subagentHandoff = false
+        guard !self.isWorking, self.state == .running, self.runner != nil else {
+          self.onStateChange?()
           return
         }
         self.state = .idle

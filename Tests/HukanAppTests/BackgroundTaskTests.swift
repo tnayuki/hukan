@@ -40,11 +40,13 @@ final class BackgroundTaskTests: XCTestCase {
     session.apply(result)
     session.apply(notified("a1"))
     XCTAssertEqual(session.state, .running, "no check flashed between report and turn")
+    XCTAssertTrue(session.dotWorks, "nor on the dot")
     session.apply(system("init"))
     XCTAssertTrue(session.isTurnActive, "the engine's own turn is a turn in flight")
     session.apply(result)
     XCTAssertEqual(session.state, .idle)
     XCTAssertFalse(session.isWorking)
+    XCTAssertFalse(session.dotWorks)
   }
 
   /// A backgrounded shell is often a server meant to run until someone stops it.

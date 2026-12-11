@@ -174,6 +174,34 @@ and the reasoning behind it; read the file before changing the area it covers.
   window: its right-click offers only what reads it (the copy items), and selecting it is what
   brings it here, where the rest applies. Every rail redraws when a window's scratch sessions or
   its selection change, and only then.
+- **A row's dot is drawn from four facts and nothing else, each set in one place.** (a) Whether
+  a `claude` process is up: the fill. (b) If not, why: the person stopped it (Stop, Archive, a
+  scripted stop, closing its repository with it up — recorded when the stop is asked for, not when
+  the engine has gone), hukan took it down (up when the window last saved, or its worktree left),
+  it exited on its own, it never came up (the launch threw, or it answered signed out), or nothing
+  is known. (c) How the last turn ended — done, failed, cut by you — set where the turn's `result`
+  arrives. (d) Whether a decision waits on the person: a next-step box, read back off the
+  transcript, or a card, which lives only as long as its engine. **With an engine up the shape is
+  (d), then the turn under way, then (c)**: ! filled, ● (the one that pulses), ✓, ✕, ■, or a grey
+  ● before any turn. **With none up the shape is (b)**: ■ stopped by you, ⏸ taken down by hukan,
+  ✕ exited, ⚠ never came up, a dashed ring for nothing known — outlined, and orange while a box
+  still waits, since a box outlives its engine and is still the person's to answer. A teardown
+  hukan makes only to start the engine again — a restart, an effort respawn, the reconnect after
+  `/login` — records nothing, and an engine coming up clears (b). **This replaced a design that
+  put (b) and (c) into one shape**: a down session showed its last turn's shape outlined unless
+  something else outranked it, and every review turned up another pair that read the same (a
+  turn cut then a quit against a stop by you, a failed turn then a quit against a crash) and
+  another path that set the shape from somewhere new (a stop, a quit, a crash, a reconnect, a
+  respawn, each with a box surviving it or not). Before that, a down session was a plain grey ring
+  whatever had happened. **The window saves (a), (b) and (c)**, never (d), and reading them back
+  makes an engine that was up one hukan took down unless the person's stop was already on it —
+  quitting stops every engine without a word to the sessions, and a crash takes them anyway — so
+  after a relaunch ⏸ marks the sessions that were running, until they are started or stopped. A
+  repository closed keeps its sessions' facts for when it opens again, and the launch's are applied
+  once, so they never come back over what happened since. Starting every engine again at launch
+  was weighed and refused: every engine and its MCP servers coming up at once is a spike for
+  sessions nobody may speak to that day, and ⏸ already says which ones to pick up. Read back by the
+  scripting dictionary's `dot`, in the words VoiceOver gets.
 - **A session leaves the rail by being archived, not by getting old.** The rail carried time
   buckets — Today, Yesterday, Last 7 days, Older, the last folded — and the proxy was wrong in
   both directions: a one-shot finished twenty minutes ago sat in Today all day, while a session
