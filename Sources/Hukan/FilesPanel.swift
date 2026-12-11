@@ -11,6 +11,26 @@ private final class FilesOutlineView: NSOutlineView {
   var onRename: (() -> Void)?
   var onQuickLook: (() -> Void)?
 
+  /// Every disclosure triangle the outline was handed. AppKit makes a new one for each row it
+  /// builds and never lets the old one go: the notification observer `NSView` registers on
+  /// waking holds the button strongly. A tree redrawn on every FSEvents batch ran a long-lived
+  /// window to tens of thousands of them, and each one answered every key-window change, which
+  /// is where the seconds of main thread went. So a triangle no row holds any more is handed out
+  /// again, and the outline makes at most as many as it ever showed at once.
+  private var disclosureButtons: [NSView] = []
+
+  override func makeView(withIdentifier identifier: NSUserInterfaceItemIdentifier, owner: Any?)
+    -> NSView?
+  {
+    guard identifier == NSOutlineView.disclosureButtonIdentifier else {
+      return super.makeView(withIdentifier: identifier, owner: owner)
+    }
+    if let idle = disclosureButtons.first(where: { $0.superview == nil }) { return idle }
+    let made = super.makeView(withIdentifier: identifier, owner: owner)
+    if let made { disclosureButtons.append(made) }
+    return made
+  }
+
   override func keyDown(with event: NSEvent) {
     let command = event.modifierFlags.contains(.command)
     let isReturn = event.keyCode == 36 || event.keyCode == 76
