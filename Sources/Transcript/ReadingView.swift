@@ -121,11 +121,11 @@ public final class ReadingView: NSView {
   /// Where a real link goes. Left unset, a click hands the URL to the default browser.
   public var onOpenURL: ((URL) -> Bool)?
 
-  /// The file a token under a right-click names, or nil when it names none. The view finds the
+  /// The file a Markdown destination or a token under a right-click names. The view finds the
   /// token — by the double-click's rule, so what is offered is what a double-click would have
   /// selected — and the owner decides what it is relative to, since a relative path means the
   /// checkout the conversation stands in and this view does not know what a checkout is. Left
-  /// unset, a right-click offers no file at all.
+  /// unset, the owner handles its own destinations (for example a Markdown file preview).
   public var resolvePath: ((String) -> URL?)?
   /// Where Open takes the file `resolvePath` found.
   public var onOpenFile: ((URL) -> Void)?
@@ -799,8 +799,7 @@ public final class ReadingView: NSView {
     }
   }
 
-  /// The text the selection copies: the runs of the transcript with every table attachment
-  /// replaced by its markdown, which is what a table reads as in prose.
+  /// Copy tables and linked images as their original Markdown.
   public func selectedText() -> String? {
     guard selectedRange.length > 0 else { return nil }
     let attributed = attributedSubstring(selectedRange)
@@ -811,6 +810,8 @@ public final class ReadingView: NSView {
     ) { value, range, _ in
       if let table = value as? TableAttachment {
         result += table.markdown
+      } else if let image = value as? MarkdownImageAttachment {
+        result += image.markdown
       } else {
         result += string.substring(with: range)
       }
@@ -876,7 +877,9 @@ public final class ReadingView: NSView {
     let url = link(at: point)?.url ?? tableLink(at: point)
     let linked = url == Transcript.toolCallLinkURL ? nil : url
     let pressed = linked ?? codeURL(at: point)
-    let file = pressed == nil ? file(at: point) : nil
+    let destination = pressed.flatMap(linkDestination)
+    let localLink = resolvePath != nil && destination?.isFileURL == true
+    let file = localLink ? destination : (pressed == nil ? file(at: point) : nil)
     let selected = selectedRange.length > 0 || selectedTable?.table.selectedText() != nil
     guard pressed != nil || file != nil || selected else { return nil }
     let menu = NSMenu()
@@ -912,16 +915,21 @@ public final class ReadingView: NSView {
       menu.addItem(reveal)
     }
     if let pressed {
-      for (title, action) in [
-        ("Open Link", #selector(openLink(_:))),
-        ("Open Link in Default Browser", #selector(openLinkInDefaultBrowser(_:))),
-        ("Copy Link", #selector(copyLink(_:))),
-      ] {
+      func add(_ title: String, _ action: Selector, _ url: URL) {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
-        item.representedObject = pressed
+        item.representedObject = url
         menu.addItem(item)
       }
+      if let destination, !localLink {
+        add("Open Link", #selector(openLink(_:)), destination)
+        if destination.scheme != nil, !destination.isFileURL {
+          add(
+            "Open Link in Default Browser", #selector(openLinkInDefaultBrowser(_:)), destination)
+        }
+      }
+      // What was written, not what it resolved to: a fragment or a relative path survives.
+      add("Copy Link", #selector(copyLink(_:)), pressed)
     }
     if selected {
       if pressed != nil || file != nil { menu.addItem(.separator()) }
@@ -945,7 +953,7 @@ public final class ReadingView: NSView {
   /// The click's own road, so the owner decides where a link opens here as it does for a click.
   @objc func openLink(_ sender: NSMenuItem) {
     guard let url = sender.representedObject as? URL else { return }
-    if let onOpenURL { _ = onOpenURL(url) } else { NSWorkspace.shared.open(url) }
+    follow(url, at: 0, event: nil)
   }
 
   /// The file named by the token under `point`. Nothing is coloured for it ahead of time — a
@@ -1109,13 +1117,34 @@ public final class ReadingView: NSView {
     }
   }
 
-  /// A link was clicked: the fold link toggles its block, anything else goes to whoever asked
-  /// for URLs — and to the default browser if nobody did.
+  /// Resolve files at the click. A conversation's checkout can change between rendering
+  /// and following a link. A document preview has its own base and handles paths itself.
+  private func linkDestination(_ url: URL) -> URL? {
+    if url.scheme != nil && !url.isFileURL && !url.isFilenameAndLine { return url }
+    if resolvePath == nil, onOpenURL != nil { return url }
+    guard let path = url.markdownFilePath else { return nil }
+    if let resolvePath { return resolvePath(path) }
+    guard path.hasPrefix("/") else { return nil }
+    return URL(fileURLWithPath: path)
+  }
+
+  /// A normal click opens a local file on the desk. Command-click hands the file URL
+  /// to the system through the same route as an external link.
   @discardableResult
   func follow(_ url: URL, at offset: Int, event: NSEvent?) -> Bool {
     if url == Transcript.toolCallLinkURL { return toggleFold(at: offset) }
-    if let onOpenURL { return onOpenURL(url) }
-    return NSWorkspace.shared.open(url)
+    guard let destination = linkDestination(url) else {
+      NSSound.beep()
+      return false
+    }
+    if destination.isFileURL, !destination.hasDirectoryPath, let onOpenFile,
+      event?.modifierFlags.contains(.command) != true
+    {
+      onOpenFile(destination)
+      return true
+    }
+    if let onOpenURL { return onOpenURL(destination) }
+    return NSWorkspace.shared.open(destination)
   }
 
   // MARK: Folding tool calls

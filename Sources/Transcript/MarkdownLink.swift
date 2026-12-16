@@ -1,0 +1,134 @@
+import AppKit
+
+/// The same destination can be a path on a conversation's desk or a path relative
+/// to a Markdown document. Leave that choice to the reader that owns the link.
+struct MarkdownLink {
+  let label: Substring
+  let url: URL?
+  let isImage: Bool
+  let end: String.Index
+
+  init?(_ text: Substring) {
+    guard text.first == "[" || text.hasPrefix("![") else { return nil }
+    let image = text.first == "!"
+    let body = text.dropFirst(image ? 2 : 1)
+    guard let close = Self.closing("]", for: "[", in: body), body[close...].hasPrefix("](")
+    else { return nil }
+    let target = body[close...].dropFirst(2)
+    guard let last = Self.closing(")", for: "(", in: target) else { return nil }
+    label = body[..<close]
+    url = URL(string: String(target[..<last]))
+    isImage = image
+    end = target.index(after: last)
+  }
+
+  /// Brackets in the label and parentheses in the filename belong to the link. An escaped
+  /// delimiter, or one inside a code span, is literal, as the inline renderer reads it.
+  private static func closing(_ close: Character, for open: Character, in text: Substring)
+    -> String.Index?
+  {
+    var depth = 0
+    var index = text.startIndex
+    while index < text.endIndex {
+      let character = text[index]
+      if character == "\\" {
+        index = text.index(after: index)
+        if index < text.endIndex { index = text.index(after: index) }
+        continue
+      }
+      if character == "`",
+        let end = text[text.index(after: index)...].firstIndex(of: "`")
+      {
+        index = text.index(after: end)
+        continue
+      }
+      if character == open { depth += 1 }
+      if character == close {
+        if depth == 0 { return index }
+        depth -= 1
+      }
+      index = text.index(after: index)
+    }
+    return nil
+  }
+}
+
+extension URL {
+  /// URL.path already decodes percent escapes. A network authority must never
+  /// turn into a path on this Mac merely because its scheme is absent.
+  var markdownFilePath: String? {
+    if isFilenameAndLine { return absoluteString.removingPercentEncoding ?? absoluteString }
+    guard scheme == nil || isFileURL, (host ?? "").isEmpty || (isFileURL && host == "localhost"),
+      !path.isEmpty
+    else { return nil }
+    return path
+  }
+
+  /// `README.md:120` parses with `README.md` as its scheme. A scheme with a dot followed by
+  /// nothing but a line (and column) is a filename at the root of the checkout, not a link.
+  var isFilenameAndLine: Bool {
+    guard let scheme, scheme.contains("."), host == nil else { return false }
+    let rest = absoluteString.dropFirst(scheme.count + 1)
+    let parts = rest.split(separator: ":", omittingEmptySubsequences: false)
+    return (1...2).contains(parts.count)
+      && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
+  }
+}
+
+/// A stand-alone local image in a message. Keep the original markup for Copy
+/// and a bounded bitmap for layout, even when the source is a full-screen capture.
+final class MarkdownImageAttachment: NSTextAttachment {
+  private static let maxSide: CGFloat = 360
+  let markdown: String
+  let file: URL
+
+  /// `line` is what is recognized; `source` is the line as written, which Copy gives back.
+  init?(_ line: String, source: String) {
+    guard let link = MarkdownLink(line[...]), link.isImage, link.end == line.endIndex,
+      let path = link.url?.markdownFilePath, path.hasPrefix("/")
+    else { return nil }
+    let file = URL(fileURLWithPath: path, isDirectory: false)
+    guard let thumbnail = Self.thumbnail(at: file) else { return nil }
+    self.file = file
+    markdown = source
+    super.init(data: nil, ofType: nil)
+    let bitmap = NSImage(cgImage: thumbnail, size: .zero)
+    bitmap.accessibilityDescription =
+      link.label.isEmpty ? file.lastPathComponent : String(link.label)
+    image = bitmap
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// A streaming message is rendered again on every flush, so a picture is decoded once per
+  /// version of the file, not once per render.
+  private static let cache = NSCache<NSString, CGImage>()
+
+  private static func thumbnail(at file: URL) -> CGImage? {
+    // Not `URL.resourceValues`: a URL keeps the values it read, so a deleted or rewritten file
+    // would still answer with its old date and hit the cache.
+    guard let info = try? FileManager.default.attributesOfItem(atPath: file.path),
+      let modified = info[.modificationDate] as? Date, let size = info[.size] as? Int
+    else { return nil }
+    let key = "\(file.path)\u{0}\(modified.timeIntervalSinceReferenceDate)\u{0}\(size)" as NSString
+    if let cached = cache.object(forKey: key) { return cached }
+    guard let image = ImageFile.thumbnail(at: file, maxPixelSize: Int(maxSide * 2)) else {
+      return nil
+    }
+    cache.setObject(image, forKey: key)
+    return image
+  }
+
+  override func attachmentBounds(
+    for attributes: [NSAttributedString.Key: Any], location: any NSTextLocation,
+    textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect, position: CGPoint
+  ) -> CGRect {
+    guard let image else { return .zero }
+    let width = Self.availableWidth(
+      textContainer, paragraph: attributes[.paragraphStyle] as? NSParagraphStyle,
+      proposedLineFragment: lineFrag)
+    let scale = min(
+      1, min(width, Self.maxSide) / image.size.width, Self.maxSide / image.size.height)
+    return CGRect(x: 0, y: 0, width: image.size.width * scale, height: image.size.height * scale)
+  }
+}

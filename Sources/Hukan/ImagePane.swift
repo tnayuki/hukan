@@ -25,6 +25,38 @@ enum ImageFile {
   private static let byteCap = 128 << 20
   private static let pixelCap = 32_000_000
 
+  private static func dimensions(of source: CGImageSource, at index: Int) -> (
+    width: Int, height: Int
+  )? {
+    guard
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+      let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0
+    else { return nil }
+    return (width, height)
+  }
+
+  /// A message can show a picture without a click. Only read a local, regular file,
+  /// and apply the pane's size limits before asking ImageIO for a smaller bitmap.
+  static func thumbnail(at url: URL, maxPixelSize: Int) -> CGImage? {
+    guard url.isFileURL, covers(path: url.path),
+      let info = try? url.resourceValues(forKeys: [
+        .isRegularFileKey, .volumeIsLocalKey, .fileSizeKey,
+      ]),
+      info.isRegularFile == true, info.volumeIsLocal == true,
+      let bytes = info.fileSize, bytes <= byteCap,
+      let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let size = dimensions(of: source, at: 0), size.width <= pixelCap / size.height
+    else { return nil }
+    return CGImageSourceCreateThumbnailAtIndex(
+      source, 0,
+      [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+      ] as CFDictionary)
+  }
+
   struct Loaded {
     /// One bitmap, named rather than left to `NSImage` to choose. A file may hold several — an
     /// `.icns` here holds ten, 1024 down to 16, and `NSImage.size` answers 512, which is neither
@@ -80,13 +112,7 @@ enum ImageFile {
     let count = CGImageSourceGetCount(source)
     var largest: (index: Int, width: Int, height: Int)?
     for index in 0..<count {
-      guard
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil)
-          as? [CFString: Any],
-        let width = properties[kCGImagePropertyPixelWidth] as? Int,
-        let height = properties[kCGImagePropertyPixelHeight] as? Int,
-        width > 0, height > 0
-      else { continue }
+      guard let (width, height) = dimensions(of: source, at: index) else { continue }
       if width * height > (largest.map { $0.width * $0.height } ?? 0) {
         largest = (index, width, height)
       }

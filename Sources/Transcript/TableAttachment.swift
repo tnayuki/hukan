@@ -107,7 +107,9 @@ final class TableAttachment: NSTextAttachment {
     case .text, nil: return nil
     }
   }
+}
 
+extension NSTextAttachment {
   /// The width a full-bleed block gets: the container's, less the line-fragment padding on each
   /// side and less whatever the paragraph holds back. Falls back to the proposed fragment when
   /// there is no container (rare).
@@ -116,7 +118,7 @@ final class TableAttachment: NSTextAttachment {
   /// block: measured against the pane instead, it was laid out as wide as the column and drawn
   /// from the block's indent, so it ran out past the tint on its right — the one thing a table
   /// fitted to its pane is there not to do.
-  private static func availableWidth(
+  static func availableWidth(
     _ container: NSTextContainer?, paragraph: NSParagraphStyle?, proposedLineFragment: CGRect
   ) -> CGFloat {
     var usable = max(1, proposedLineFragment.width)

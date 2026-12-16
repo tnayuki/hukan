@@ -48,6 +48,59 @@ final class AutolinkTests: XCTestCase {
     XCTAssertEqual(found.first?.1, URL(string: "https://example.com"))
   }
 
+  func testMarkdownImagesFallBackToReadableLinksWithoutFetchingThem() {
+    let web = "https://example.com/a_(b).png"
+    let rendered = Transcript.markdown("![プレビュー](\(web))\n![](folder/shot.png)\n")
+    XCTAssertEqual(rendered.string, "プレビュー\nshot.png\n")
+    XCTAssertEqual(links(rendered).map { $0.1.absoluteString }, [web, "folder/shot.png"])
+    XCTAssertNil(rendered.attribute(.attachment, at: 0, effectiveRange: nil))
+    XCTAssertEqual(Transcript.markdown("![Gone](/missing/shot.png)").string, "Gone\n")
+    XCTAssertEqual(Transcript.markdown("![Incomplete](").string, "![Incomplete](\n")
+    XCTAssertNil(URL(string: "//example.com/image.png")?.markdownFilePath)
+    XCTAssertNil(URL(string: "file://example.com/image.png")?.markdownFilePath)
+    XCTAssertNil(URL(string: web)?.markdownFilePath)
+  }
+
+  func testInlineImageAndFileNameLabelsStayClickable() {
+    let rendered = Transcript.markdown(
+      "See ![Card [2]](/tmp/card_(2).png) or [`Model.swift`](Sources/Model.swift#L3).")
+    XCTAssertEqual(rendered.string, "See Card [2] or Model.swift.\n")
+    XCTAssertEqual(links(rendered).map { $0.0 }, ["Card [2]", "Model.swift"])
+    XCTAssertEqual(links(rendered).map { $0.1.path }, ["/tmp/card_(2).png", "Sources/Model.swift"])
+  }
+
+  /// A badge wrapped in a link goes where the outer link goes.
+  func testAnImageInsideALinkKeepsTheOuterDestination() {
+    let rendered = Transcript.markdown("[![Build](badge.png)](https://example.com/build)")
+    XCTAssertEqual(rendered.string, "Build\n")
+    XCTAssertEqual(links(rendered).map { $0.1.absoluteString }, ["https://example.com/build"])
+  }
+
+  /// An escaped bracket or one inside code is part of the label, not its end.
+  func testLiteralBracketsInALabelDoNotCloseIt() {
+    let escaped = Transcript.markdown("[a \\] b](notes.md)")
+    XCTAssertEqual(links(escaped).map { $0.1.absoluteString }, ["notes.md"])
+    let code = Transcript.markdown("[`a]`](notes.md)")
+    XCTAssertEqual(code.string, "a]\n")
+    XCTAssertEqual(links(code).map { $0.1.absoluteString }, ["notes.md"])
+  }
+
+  func testAFilenameAndLineIsNotAScheme() {
+    XCTAssertEqual(URL(string: "README.md:120")?.markdownFilePath, "README.md:120")
+    XCTAssertEqual(URL(string: "README.md:12:3")?.markdownFilePath, "README.md:12:3")
+    XCTAssertNil(URL(string: "mailto:a@example.com")?.markdownFilePath)
+    XCTAssertNil(URL(string: "x-man.page:ls")?.markdownFilePath)
+  }
+
+  func testQuotedImageSyntaxStaysLiteral() {
+    let syntax = "![preview](/tmp/a.png)"
+    for text in ["`\(syntax)`", "```\n\(syntax)\n```"] {
+      let rendered = Transcript.markdown(text)
+      XCTAssertTrue(rendered.string.contains(syntax))
+      XCTAssertTrue(links(rendered).isEmpty)
+    }
+  }
+
   /// Code is quoted, not followed. A URL in a snippet is text being discussed.
   func testCodeIsNotLinked() {
     XCTAssertTrue(links(Transcript.markdown("Run `curl https://example.com/a` now\n")).isEmpty)

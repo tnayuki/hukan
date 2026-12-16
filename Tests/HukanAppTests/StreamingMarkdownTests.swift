@@ -33,6 +33,8 @@ final class StreamingMarkdownTests: XCTestCase {
     "# Title\n\nSome text.\n\n---\n\n- one\n- two\n  - nested\n1. first\n2. second\n\n## Sub\ntail\n",
     // Fence markers as content: a fence whose body contains pipes and quote markers.
     "```\n| not | a | table |\n> not a quote\n```\ndone\n",
+    // A filename can include the same character that closes the destination.
+    "![preview](https://example.org/shot_(1).png)\n[Source](Sources/Model.swift#L1)\n",
     // No trailing newline at all.
     "single line without newline",
     // Ends exactly at a newline.

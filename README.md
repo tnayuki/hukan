@@ -311,7 +311,11 @@ typed instead, or to open it in Safari. A link in the transcript opens here rath
 default browser, ⌘-click sends it out, and a bare URL is a link (code, quoted or fenced, is not).
 Right-clicking one offers both of those and copying its address, and so does right-clicking a
 URL inside code, which a click still does not follow.
-A path in the transcript is not coloured as a link, but right-clicking one — in a code span or
+A Markdown link to a local file opens it on the desk. A Markdown image on a line of its
+own shows a clickable thumbnail when it names a local picture by absolute path or file URL.
+Other images show a link with the description or filename. Web images load only when you
+follow the link.
+A bare path stays plain text. Right-clicking one — in a code span or
 on a tool call's line, what a double-click selects, `:120` and all — offers to open the file in
 a tab here, to open it with another application, to look at it in Quick Look, or to reveal it
 in the Finder; a file the editor cannot show is not offered to it, and a directory offers only

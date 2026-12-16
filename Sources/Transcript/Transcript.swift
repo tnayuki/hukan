@@ -294,6 +294,21 @@ public enum Transcript {
       // line between two of them into a real empty paragraph doubles every gap.
       if trimmed.isEmpty { continue }
 
+      // A document's absolute paths are rooted at its worktree. Only a message
+      // can name a local image directly. All other images keep a clickable label.
+      if !document, trimmed.hasPrefix("!["),
+        let image = MarkdownImageAttachment(trimmed, source: line)
+      {
+        let block = NSMutableAttributedString(attachment: image)
+        block.addAttribute(
+          .link, value: image.file, range: NSRange(location: 0, length: block.length))
+        block.append(NSAttributedString(string: "\n", attributes: [.font: base]))
+        applyBlock(
+          BlockStyle(indent: 0, spacingBefore: 0, spacingAfter: 6, lineHeight: 1), to: block)
+        emit(block, from: first)
+        continue
+      }
+
       // A run of `>` lines is one quote, with a bar down its left edge.
       if trimmed.hasPrefix(">") {
         var body = [String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)]
@@ -798,13 +813,15 @@ public enum Transcript {
         let start = text.index(after: index)
         if let end = close("`", from: start) {
           flush()
+          var attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: base.pointSize - 1, weight: .regular),
+            .foregroundColor: style.link == nil ? NSColor.systemTeal : NSColor.linkColor,
+          ]
+          // Code can be the label of an explicit link. Its contents are still literal.
+          if let link = style.link { attributes[.link] = link }
           result.append(
             NSAttributedString(
-              string: String(text[start..<end.lowerBound]),
-              attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: base.pointSize - 1, weight: .regular),
-                .foregroundColor: NSColor.systemTeal,
-              ]))
+              string: String(text[start..<end.lowerBound]), attributes: attributes))
           index = end.upperBound
           continue
         }
@@ -854,17 +871,18 @@ public enum Transcript {
         }
       }
 
-      if rest.hasPrefix("["),
-        let labelEnd = close("](", from: text.index(after: index)),
-        let urlEnd = close(")", from: labelEnd.upperBound)
-      {
+      if text[index] == "[" || text[index] == "!", let link = MarkdownLink(rest) {
         flush()
         var inner = style
-        inner.link = URL(string: String(text[labelEnd.upperBound..<urlEnd.lowerBound]))
-        render(
-          text[text.index(after: index)..<labelEnd.lowerBound],
-          base: base, style: inner, into: result)
-        index = urlEnd.upperBound
+        // A badge wrapped in a link goes where the outer link goes, not to the picture.
+        inner.link = style.link ?? link.url
+        if link.isImage && link.label.isEmpty {
+          let name = link.url?.lastPathComponent ?? ""
+          result.append(attributed(name.isEmpty ? "Image" : name, base: base, style: inner))
+        } else {
+          render(link.label, base: base, style: inner, into: result)
+        }
+        index = link.end
         continue
       }
 

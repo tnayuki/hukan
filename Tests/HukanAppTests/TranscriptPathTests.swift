@@ -49,6 +49,126 @@ final class TranscriptPathTests: XCTestCase {
     XCTAssertNil(TranscriptPath.file(named: "maximumSpan", relativeTo: root))
   }
 
+  @MainActor
+  func testMarkdownImagePreviewsAndOpensTheOriginalFile() throws {
+    let original = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("Snapshots/links.png")
+    let file = root.appendingPathComponent("許可カード (2).png")
+    try FileManager.default.copyItem(at: original, to: file)
+    let source = "![許可カードのプレビュー](\(file.path))"
+    let content = Transcript.markdown(source)
+    let image = try XCTUnwrap(
+      content.attribute(.attachment, at: 0, effectiveRange: nil) as? MarkdownImageAttachment)
+    XCTAssertEqual(image.image?.accessibilityDescription, "許可カードのプレビュー")
+    XCTAssertFalse(content.string.contains("!"))
+    let url = try XCTUnwrap(content.attribute(.link, at: 0, effectiveRange: nil) as? URL)
+    XCTAssertTrue(url.isFileURL)
+    XCTAssertEqual(url.path, file.path)
+    let encoded = Transcript.markdown("![](\(file.absoluteString))")
+    let thumbnail = try XCTUnwrap(
+      encoded.attribute(.attachment, at: 0, effectiveRange: nil) as? MarkdownImageAttachment)
+    XCTAssertEqual(thumbnail.file, file)
+    XCTAssertEqual(thumbnail.image?.accessibilityDescription, file.lastPathComponent)
+
+    let (scroll, view) = makeReadingView()
+    scroll.frame = NSRect(x: 0, y: 0, width: 300, height: 400)
+    view.frame = scroll.frame
+    view.resolvePath = { [root] in TranscriptPath.file(named: $0, relativeTo: root) }
+    view.setContent(content)
+    let rect = try XCTUnwrap(view.rects(for: NSRange(location: 0, length: 1)).first)
+    XCTAssertGreaterThan(rect.width, 100)
+    XCTAssertLessThanOrEqual(rect.width, 300)
+    let menu = try XCTUnwrap(view.menu(at: CGPoint(x: rect.midX, y: rect.midY)))
+    XCTAssertEqual(menu.items.first?.title, "Open “許可カード (2).png”")
+    XCTAssertTrue(menu.items.contains { $0.title == "Quick Look" })
+    XCTAssertFalse(menu.items.contains { $0.title.contains("Browser") })
+    var opened: [URL] = []
+    view.onOpenFile = { opened.append($0) }
+    view.onOpenURL = { _ in
+      XCTFail("The desk owns a file click")
+      return false
+    }
+    XCTAssertTrue(view.follow(url, at: 0, event: nil))
+    view.openFile(menu.items[0])
+    XCTAssertEqual(opened, [file.standardizedFileURL, file.standardizedFileURL])
+    view.setSelectedRange(NSRange(location: 0, length: 1))
+    XCTAssertEqual(view.selectedText(), source)
+
+    // In a Markdown file, the leading slash means the checkout root.
+    let document = Transcript.markdown(source, document: true)
+    XCTAssertNil(document.attribute(.attachment, at: 0, effectiveRange: nil))
+    XCTAssertEqual(document.string, "許可カードのプレビュー\n")
+  }
+
+  @MainActor
+  func testAnUnreadablePictureLeavesALabelAndADeletedFileStaysClosed() throws {
+    let file = root.appendingPathComponent("失敗 #100%20.png")
+    try Data("invalid".utf8).write(to: file)
+    let content = Transcript.markdown("![image](\(file.absoluteString))")
+    XCTAssertEqual(content.string, "image\n")
+    let link = try XCTUnwrap(content.attribute(.link, at: 0, effectiveRange: nil) as? URL)
+    XCTAssertEqual(link.markdownFilePath, file.path)
+    try FileManager.default.removeItem(at: file)
+    let (_, view) = makeReadingView()
+    view.resolvePath = { [root] in TranscriptPath.file(named: $0, relativeTo: root) }
+    view.onOpenURL = { _ in
+      XCTFail("No file to hand off")
+      return false
+    }
+    view.onOpenFile = { _ in XCTFail("No file to open") }
+    XCTAssertFalse(view.follow(link, at: 0, event: nil))
+  }
+
+  @MainActor
+  func testDocumentPreviewReceivesItsOwnPaths() throws {
+    let (_, view) = makeReadingView()
+    var links: [URL] = []
+    view.onOpenURL = {
+      links.append($0)
+      return true
+    }
+    for target in ["../intro.md", "/README.md", "#heading"] {
+      let url = try XCTUnwrap(URL(string: target))
+      XCTAssertTrue(view.follow(url, at: 0, event: nil))
+      XCTAssertEqual(links.last, url)
+    }
+  }
+
+  @MainActor
+  func testExplicitMarkdownFileLinksUseTheConversationCheckout() throws {
+    let (_, view) = makeReadingView()
+    var opened: [URL] = []
+    var external: [URL] = []
+    view.resolvePath = { [root] in TranscriptPath.file(named: $0, relativeTo: root) }
+    view.onOpenFile = { opened.append($0) }
+    view.onOpenURL = {
+      external.append($0)
+      return true
+    }
+    try "# r\n".write(
+      to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+    let readme = try XCTUnwrap(URL(string: "README.md:1"))
+    XCTAssertTrue(view.follow(readme, at: 0, event: nil))
+    XCTAssertEqual(opened.popLast(), root.appendingPathComponent("README.md").standardizedFileURL)
+    for destination in [model.path, model.absoluteString, "Sources/Hukan/Model.swift#L1"] {
+      let text = Transcript.markdown("[実装](\(destination))")
+      let url = try XCTUnwrap(text.attribute(.link, at: 0, effectiveRange: nil) as? URL)
+      XCTAssertTrue(view.follow(url, at: 0, event: nil))
+      XCTAssertEqual(opened.last, model)
+    }
+    XCTAssertEqual(opened.count, 3)
+    let missing = try XCTUnwrap(URL(string: "missing.png"))
+    XCTAssertFalse(view.follow(missing, at: 0, event: nil))
+    XCTAssertTrue(external.isEmpty)
+    XCTAssertEqual(opened.count, 3)
+    let command = try XCTUnwrap(
+      NSEvent.mouseEvent(
+        with: .leftMouseDown, location: .zero, modifierFlags: .command, timestamp: 0,
+        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    XCTAssertTrue(view.follow(try XCTUnwrap(URL(string: model.path)), at: 0, event: command))
+    XCTAssertEqual(external, [model])
+  }
+
   /// A directory is answered as one, so the menu can offer it to the Finder and nothing else.
   @MainActor
   func testADirectoryOffersOnlyTheFinder() throws {

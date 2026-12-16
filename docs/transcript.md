@@ -54,6 +54,14 @@ and the reasoning behind it; read the file before changing the area it covers.
   drag that starts on one a selection; a click is the drag that never left the character it began
   on. The pointer turns to a hand over it for the same reason the code mark's turns to an arrow —
   the column's I-beam is the one thing that would say this text is there only to be selected.
+- **A Markdown path in a conversation opens on the desk.** A click resolves the destination
+  against the session's current checkout, using the same lookup as a right-click on a path.
+  An absolute path also works outside the checkout. A Command-click sends the file URL to
+  macOS. A Markdown file preview keeps its own rules for paths relative to that document.
+  A standalone Markdown image with an absolute local path or file URL can show a thumbnail.
+  The thumbnail fits the column and copies as the original Markdown. Inline images, missing
+  files and remote images use the label or filename. Rendering a message never fetches a
+  web image.
 - **A table in the transcript is selected in, and what it copies is tab-separated.** It is drawn
   rather than laid out — the cells are fitted to the pane, and the pane's width is known to
   nothing but the layout — so no range in the storage can name a cell, and the selection is the
