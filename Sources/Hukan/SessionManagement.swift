@@ -30,6 +30,17 @@ extension WorkspaceWindowController {
     done: @escaping (HukanMCP.Outcome) -> Void
   ) {
     typealias Tool = SessionManagementMCP
+    if caller.engine == .codex {
+      guard CodexTools.allowed(call, sandbox: caller.codexTurnSandbox) else {
+        return done(.error("This action is unavailable in the read-only sandbox."))
+      }
+      switch call.name {
+      case Tool.setModelTool, Tool.setPermissionModeTool, Tool.setEffortTool:
+        return changeCodexSetting(call, from: caller, done: done)
+      case Tool.setRemoteControlTool: return done(.error("Remote Control requires Claude Code."))
+      default: break
+      }
+    }
     switch call.name {
     case Tool.listSessionsTool: done(listSessions(call, from: caller))
     case Tool.getSessionTool: done(getSession(call, from: caller))
@@ -76,10 +87,11 @@ extension WorkspaceWindowController {
       repositories = Set(group.repositoryIDs)
     }
     let family = linkedFamily(of: caller)
-    let owners = ClaudeSessionStore.liveProcessOwners(in: agentRegistry)
+    let owners =
+      caller.engine == .codex ? [:] : ClaudeSessionStore.liveProcessOwners(in: agentRegistry)
     let rows = workspace.sessions
       .filter { session in
-        guard session !== caller else { return false }
+        guard session !== caller, session.engine == caller.engine else { return false }
         if !includeArchived, workspace.isArchived(session) { return false }
         if linkedOnly, !family.contains(where: { $0 === session }) { return false }
         if let repositories {
@@ -103,18 +115,26 @@ extension WorkspaceWindowController {
     }
     var row = sessionRow(
       target, for: caller, family: linkedFamily(of: caller),
-      owners: ClaudeSessionStore.liveProcessOwners(in: agentRegistry))
-    let home = workspace.transcriptHome(of: target)
-    if let home,
-      let created = try? FileManager.default.attributesOfItem(
-        atPath: ClaudeSessionStore.transcriptURL(id: target.id, worktree: home).path)[
-          .creationDate] as? Date
+      owners: caller.engine == .codex
+        ? [:] : ClaudeSessionStore.liveProcessOwners(in: agentRegistry))
+    let path =
+      target.engine == .codex
+      ? target.codexThread?.path
+      : workspace.transcriptHome(of: target).map {
+        ClaudeSessionStore.transcriptURL(id: target.id, worktree: $0).path
+      }
+    if let path,
+      let created = try? FileManager.default.attributesOfItem(atPath: path)[
+        .creationDate] as? Date
     {
       row["createdAt"] = Self.stamp(created)
     }
-    row["model"] = target.reportedModel ?? target.model
+    row["model"] = target.currentModel
     row["effort"] = target.effort
-    if target === caller { row["permissionMode"] = target.permissionMode.rawValue }
+    if target === caller {
+      row["permissionMode"] =
+        target.engine == .codex ? target.codexSandbox.rawValue : target.permissionMode.rawValue
+    }
     var worktree: [String: Any] = [:]
     if let gone = target.goneWorktree {
       worktree["path"] = gone.url.path
@@ -131,7 +151,10 @@ extension WorkspaceWindowController {
       row["parentSessionId"] = ClaudeSessionStore.name(origin.parentID)
       row["detached"] = origin.detached
     }
-    row["previousConversationIds"] = target.previousConversationIDs.map(ClaudeSessionStore.name)
+    row["previousConversationIds"] =
+      target.engine == .codex
+      ? target.previousCodexThreads.map(\.id)
+      : target.previousConversationIDs.map(ClaudeSessionStore.name)
     return .text(Self.json(row))
   }
 
@@ -154,11 +177,30 @@ extension WorkspaceWindowController {
         "totalTokens": usage.totalTokens, "maxTokens": usage.maxTokens,
       ]
     }
+    if caller.engine == .codex {
+      let pools = caller.codexUsage.pools.values.sorted { $0.id < $1.id }
+      let windows = pools.flatMap { pool -> [[String: Any]] in
+        [pool.primary, pool.secondary].compactMap { window -> [String: Any]? in
+          guard let window else { return nil }
+          var row: [String: Any] = ["label": pool.name ?? pool.id, "percent": window.percent]
+          row["minutes"] = window.minutes
+          row["resetsAt"] = window.resetsAt.map(Self.stamp)
+          return row
+        }
+      }
+      var answer: [String: Any] = ["context": context, "plan": NSNull()]
+      if !windows.isEmpty { answer["plan"] = ["windows": windows] }
+      answer["threadTotalTokens"] = target.codexTotalTokens
+      caller.refreshCodexUsage()
+      return done(.text(Self.json(answer)))
+    }
     // The figure moves only when a turn ends, so a reading taken now is the next answer's.
     target.refreshContextUsage()
     // The plan's figures are the account's, so whichever engine is up answers for all of them —
     // the caller's own, which is running since it is calling.
-    let asker = caller.isRunning ? caller : workspace.sessions.first { $0.isRunning }
+    let asker =
+      caller.isRunning
+      ? caller : workspace.sessions.first { $0.engine == caller.engine && $0.isRunning }
     guard let asker else {
       return done(.text(Self.json(["plan": NSNull(), "context": context])))
     }
@@ -195,8 +237,8 @@ extension WorkspaceWindowController {
       "title": session.title ?? "New session",
       "isArchived": workspace.archivedSessionIDs.contains(session.id),
       "isRunning": session.isWorking,
-      "live": session.isRunning || session.heldByPID != nil,
-      "heldElsewhere": session.heldByPID != nil,
+      "live": session.isRunning || session.isHeldElsewhere,
+      "heldElsewhere": session.isHeldElsewhere,
       "tags": session.tags,
       "pullRequests": session.pullRequests,
     ]
@@ -225,7 +267,10 @@ extension WorkspaceWindowController {
     if let newest = session.pullRequests.last.flatMap(PullRequestLink.parse) {
       row["prNumber"] = newest.number
     }
-    if isStarted(session, by: caller) { row["permissionMode"] = session.permissionMode.rawValue }
+    if isStarted(session, by: caller) {
+      row["permissionMode"] =
+        session.engine == .codex ? session.codexSandbox.rawValue : session.permissionMode.rawValue
+    }
     if let origin = session.origin, family.contains(where: { $0 === session }) {
       row["startedBy"] = ClaudeSessionStore.name(origin.parentID)
       if let name = origin.name { row["name"] = name }
@@ -237,7 +282,7 @@ extension WorkspaceWindowController {
   /// process holds, whose turns this window does not hear. The app's `unread` has no counterpart:
   /// hukan keeps no record of which turns have been read.
   static func state(of session: AgentSession) -> String? {
-    guard session.heldByPID == nil else { return nil }
+    guard !session.isHeldElsewhere else { return nil }
     switch session.railState {
     case .needsAttention, .signedOut: return "needs_input"
     case .failed: return session.isWorking ? "working" : "failed"
@@ -261,7 +306,7 @@ extension WorkspaceWindowController {
       top = familyID(ofTop: caller)
     }
     return workspace.sessions.filter { session in
-      guard session !== caller else { return false }
+      guard session !== caller, session.engine == caller.engine else { return false }
       if let origin = session.origin, !origin.detached, origin.familyID == top { return true }
       return session.answers(to: top)
     }
@@ -320,7 +365,7 @@ extension WorkspaceWindowController {
     case .success(let session): target = session
     case .failure(let refusal): return done(.error(refusal.message))
     }
-    if target.heldByPID != nil { return done(.error(Self.heldRefusal(name(target, caller)))) }
+    if target.isHeldElsewhere { return done(.error(Self.heldRefusal(name(target, caller)))) }
     guard workspace.archivedSessionIDs.contains(target.id) else {
       return done(.text("\(Self.capitalized(name(target, caller))) is not archived."))
     }
@@ -331,7 +376,7 @@ extension WorkspaceWindowController {
       detail: "Its row comes back out of Archived. Nothing is started.", confirm: "Unarchive")
     ask(caller, consent, card: card, about: target, done: done) { [weak self, weak target] finish in
       guard let self, let target else { return finish(.error("the session is gone")) }
-      if target.heldByPID != nil {
+      if target.isHeldElsewhere {
         return finish(.error(Self.heldRefusal(self.name(target, caller))))
       }
       guard self.workspace.setArchived(false, for: [target]) else {
@@ -387,13 +432,16 @@ extension WorkspaceWindowController {
       ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1]
     var detail =
       listed + " will be deleted for good — this cannot be undone. Worktrees and branches stay."
+    if targets.contains(where: { !$0.previousCodexThreads.isEmpty }) {
+      detail += " Earlier Codex conversations are kept."
+    }
     if targets.count > 1 { detail += " " + names.joined(separator: ", ") + "." }
     let consent = SessionConsent(
       act: targets.count == 1 ? "delete \(names[0])" : "delete \(targets.count) sessions",
       detail: Self.withReason(call, detail), confirm: "Delete", destructive: true)
     // The conversations the card names, as they are now: one a reset moves on while the card is
     // open is a conversation the person was never shown, so it is left alone.
-    let agreed = targets.map { ($0, $0.id) }
+    let agreed = targets.map { ($0, $0.id, $0.codexThread?.id) }
     // Asked in every mode: no permission mode answers whether a conversation may go for good.
     ask(caller, consent, card: true, about: nil, done: done) { [weak self] finish in
       guard let self else { return finish(.error("the window is gone")) }
@@ -413,13 +461,13 @@ extension WorkspaceWindowController {
           deleted.isEmpty
             ? .error(lines.joined(separator: "\n")) : .text(lines.joined(separator: "\n")))
       }
-      for (target, agreedID) in agreed {
+      for (target, agreedID, threadID) in agreed {
         let id = ClaudeSessionStore.name(agreedID)
         guard self.workspace.sessions.contains(where: { $0 === target }) else {
           skipped.append("\(id): already gone")
           continue
         }
-        guard target.id == agreedID else {
+        guard target.id == agreedID, target.codexThread?.id == threadID else {
           skipped.append(
             "\(id): it moved on to a new conversation (\(ClaudeSessionStore.name(target.id))) "
               + "while the user was being asked, so neither was deleted")
@@ -434,6 +482,7 @@ extension WorkspaceWindowController {
         // is the conversation gone, so the answer waits for it.
         let accepted = self.workspace.deleteSession(target) { unlinked in
           if unlinked {
+            if target.engine == .codex { self.files.desk.deleteMachines(ofSession: agreedID) }
             deleted.append(id)
           } else {
             skipped.append(
@@ -446,7 +495,7 @@ extension WorkspaceWindowController {
           settle()
           continue
         }
-        self.files.desk.deleteMachines(ofSession: target.id)
+        if target.engine == .claude { self.files.desk.deleteMachines(ofSession: target.id) }
       }
       self.reload()
       settle()
@@ -491,7 +540,7 @@ extension WorkspaceWindowController {
     guard (1...SessionManagementMCP.titleLimit).contains(asked.count) else {
       return done(.error("title must be 1 to \(SessionManagementMCP.titleLimit) characters"))
     }
-    if target.heldByPID != nil { return done(.error(Self.heldRefusal(name(target, caller)))) }
+    if target.isHeldElsewhere { return done(.error(Self.heldRefusal(name(target, caller)))) }
     guard target.hasLiveEngine else {
       return done(
         .error(
@@ -504,12 +553,17 @@ extension WorkspaceWindowController {
       return done(.text("\(Self.capitalized(name(target, caller))) is already named that."))
     }
     // A name someone chose is theirs; one the engine drew up is replaced without asking.
-    let chosen = workspace.transcriptHome(of: target).flatMap {
-      ClaudeSessionStore.chosenTitle(id: target.id, worktree: $0)
-    }
+    let chosen =
+      target.engine == .codex
+      ? target.title
+      : workspace.transcriptHome(of: target).flatMap {
+        ClaudeSessionStore.chosenTitle(id: target.id, worktree: $0)
+      }
     let consent = SessionConsent(
       act: "rename \(name(target, caller)) to \u{201C}\(title)\u{201D}",
-      detail: "Replaces a name that was chosen by hand.", confirm: "Rename")
+      detail: target.engine == .codex
+        ? "Updates the saved Codex thread name." : "Replaces a name that was chosen by hand.",
+      confirm: "Rename")
     let card = chosen != nil && caller.permissionMode != .bypassPermissions
     ask(caller, consent, card: card, about: target, done: done) { [weak self, weak target] finish in
       guard let self, let target else { return finish(.error("the session is gone")) }
@@ -525,6 +579,68 @@ extension WorkspaceWindowController {
     }
   }
 
+  /// The three Codex pickers take effect at the next turn. Check the actual
+  /// model roster and ask on every change, even for a nested session.
+  private func changeCodexSetting(
+    _ call: HukanMCP.Call, from caller: AgentSession, done: @escaping (HukanMCP.Outcome) -> Void
+  ) {
+    let target: AgentSession
+    switch sessionTarget(call, for: caller, allowSelf: false) {
+    case .success(let session): target = session
+    case .failure(let refusal): return done(.error(refusal.message))
+    }
+    if let refusal = settingsRefusal(target, caller: caller) { return done(.error(refusal)) }
+    let name: String
+    let value: String
+    let apply: (AgentSession) -> Void
+    switch call.name {
+    case SessionManagementMCP.setModelTool:
+      let roster = target.availableModels.isEmpty ? caller.availableModels : target.availableModels
+      guard let model = call.string("model"),
+        model == "default" || roster.contains(where: { $0.value == model })
+      else {
+        return done(.error("Choose a model from the Codex model picker."))
+      }
+      name = "model"
+      value = model
+      apply = { $0.setModel(model) }
+    case SessionManagementMCP.setEffortTool:
+      let model = target.currentModel
+      let supported =
+        target.supportedEfforts(for: model) ?? caller.supportedEfforts(for: model) ?? []
+      guard let effort = call.string("effort"), effort == "default" || supported.contains(effort)
+      else {
+        return done(.error("Choose an effort supported by the current Codex model."))
+      }
+      name = "reasoning effort"
+      value = effort
+      apply = { $0.setEffort(effort) }
+    default:
+      guard let raw = call.string("mode"), let mode = CodexSandbox(rawValue: raw) else {
+        return done(.error("Choose read-only or workspace-write."))
+      }
+      name = "sandbox"
+      value = mode.label
+      apply = { $0.codexSandbox = mode }
+    }
+    let consent = SessionConsent(
+      act: "change \(self.name(target, caller))'s \(name) to \(value)",
+      detail: "Applies to its next Codex turn. Escalations still need approval.", confirm: "Change")
+    let model = target.currentModel
+    ask(caller, consent, card: true, about: target, done: done) { [weak self, weak target] finish in
+      guard let self, let target, target.currentModel == model
+      else {
+        return finish(.error("The conversation or model changed while waiting."))
+      }
+      if let refusal = self.settingsRefusal(target, caller: caller) {
+        return finish(.error(refusal))
+      }
+      apply(target)
+      self.reload()
+      finish(.text("Changed \(name) to \(value) for the next Codex turn."))
+    }
+  }
+
   private func setSessionModel(
     _ call: HukanMCP.Call, from caller: AgentSession, done: @escaping (HukanMCP.Outcome) -> Void
   ) {
@@ -536,13 +652,13 @@ extension WorkspaceWindowController {
     guard let model = call.string("model")?.trimmingCharacters(in: .whitespacesAndNewlines),
       !model.isEmpty
     else { return done(.error("model is required: a model id or alias")) }
-    if target.heldByPID != nil { return done(.error(Self.heldRefusal(name(target, caller)))) }
+    if target.isHeldElsewhere { return done(.error(Self.heldRefusal(name(target, caller)))) }
     if model == target.model, target.reportedModel == nil {
       return done(.text("\(Self.capitalized(name(target, caller))) is already on \(model)."))
     }
     let card =
       !isStarted(target, by: caller)
-      || !Self.isSameOrCheaper(model, than: target.reportedModel ?? target.model, in: target)
+      || !Self.isSameOrCheaper(model, than: target.currentModel, in: target)
     let consent = SessionConsent(
       act: "switch \(name(target, caller)) to \(model)",
       detail: "Its model picker changes, live if it is running, and its next start keeps it.",
@@ -550,7 +666,7 @@ extension WorkspaceWindowController {
     ask(caller, consent, card: card, about: target, done: done) { [weak self, weak target] finish in
       guard let self, let target else { return finish(.error("the session is gone")) }
       // Again at the yes, as unarchive does: another process may have opened it meanwhile.
-      if target.heldByPID != nil {
+      if target.isHeldElsewhere {
         return finish(.error(Self.heldRefusal(self.name(target, caller))))
       }
       target.setModel(model)
@@ -713,7 +829,9 @@ extension WorkspaceWindowController {
     done: @escaping (HukanMCP.Outcome) -> Void,
     act: @escaping (@escaping (HukanMCP.Outcome) -> Void) -> Void
   ) {
-    guard card else { return act(done) }
+    // A Codex sandbox has no Claude Auto / Bypass mode.
+    guard card || caller.engine == .codex else { return act(done) }
+    let threadID = target?.codexThread?.id
     caller.requestGrant(
       tabID: UUID(), title: consent.act, url: "", level: .drive, consent: consent
     ) { [weak self, weak target] level in
@@ -722,6 +840,16 @@ extension WorkspaceWindowController {
           .text(
             "The user declined: they did not let you \(consent.act), so nothing was done. Do not "
               + "ask again unless they bring it up."))
+      }
+      if caller.engine == .codex {
+        // Clearing or rolling back retains the row. Consent was for the thread
+        // named on the card, and only while the caller may still act.
+        guard caller.codexTurnSandbox == .workspaceWrite else {
+          return done(.error("This action is unavailable in the read-only sandbox."))
+        }
+        guard target?.codexThread?.id == threadID, target?.changingCodexConversation != true else {
+          return done(.error("The Codex conversation changed while waiting."))
+        }
       }
       if let self, let target, !self.workspace.sessions.contains(where: { $0 === target }) {
         return done(
@@ -754,7 +882,7 @@ extension WorkspaceWindowController {
       session = caller
     } else {
       guard let id = UUID(uuidString: text),
-        let found = workspace.sessions.first(answering: id)
+        let found = workspace.sessions.first(answering: id), found.engine == caller.engine
       else {
         return .failure(
           .init(message: "No session \(text) in this window; list_sessions gives the ids."))
@@ -777,7 +905,7 @@ extension WorkspaceWindowController {
   /// it, it waits on the person, or it is at work.
   private func busyRefusal(_ session: AgentSession, caller: AgentSession) -> String? {
     let subject = name(session, caller)
-    if session.heldByPID != nil { return Self.heldRefusal(subject) }
+    if session.isHeldElsewhere { return Self.heldRefusal(subject) }
     // The rail's state, not the engine's: a turn that ended blocked on the person's answer
     // (`wrap_up`) leaves the engine idle, and archiving or deleting would take the question away.
     if session.railState == .needsAttention { return Self.waitingRefusal(subject) }
@@ -794,7 +922,7 @@ extension WorkspaceWindowController {
     guard workspace.sessions.contains(where: { $0 === session }) else {
       return "\(Self.capitalized(subject)) is no longer in this window."
     }
-    if session.heldByPID != nil { return Self.heldRefusal(subject) }
+    if session.isHeldElsewhere { return Self.heldRefusal(subject) }
     if session !== caller, session.state == .needsAttention { return Self.waitingRefusal(subject) }
     return nil
   }
@@ -810,7 +938,7 @@ extension WorkspaceWindowController {
 
   private func stopRefusal(_ session: AgentSession, caller: AgentSession) -> HukanMCP.Outcome? {
     let subject = name(session, caller)
-    if session.heldByPID != nil { return .error(Self.heldRefusal(subject)) }
+    if session.isHeldElsewhere { return .error(Self.heldRefusal(subject)) }
     if session.state == .needsAttention { return .error(Self.waitingRefusal(subject)) }
     guard session.isWorking else {
       let archived = workspace.archivedSessionIDs.contains(session.id) ? "archived" : "idle"
@@ -823,7 +951,7 @@ extension WorkspaceWindowController {
     _ session: AgentSession, caller: AgentSession, enabled: Bool
   ) -> HukanMCP.Outcome? {
     let subject = name(session, caller)
-    if session.heldByPID != nil { return .error(Self.heldRefusal(subject)) }
+    if session.isHeldElsewhere { return .error(Self.heldRefusal(subject)) }
     guard session.hasLiveEngine else {
       return .error(
         "\(Self.capitalized(subject)) has no engine running, and Remote Control is the engine's; "

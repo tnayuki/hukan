@@ -87,6 +87,9 @@ enum Scratch {
   /// A store directory that is there but cannot be listed counts as holding one: what this answers
   /// decides whether a directory is removed, files and all, and a failed read proves nothing.
   static func hasTranscripts(_ url: URL) -> Bool {
+    if !SessionNotesStore.shared.codexSessions(inRepository: url.standardizedFileURL.path).isEmpty {
+      return true
+    }
     let store = ClaudeSessionStore.directory(for: url).path
     guard FileManager.default.fileExists(atPath: store) else { return false }
     guard (try? FileManager.default.contentsOfDirectory(atPath: store)) != nil else { return true }

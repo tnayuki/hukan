@@ -25,6 +25,16 @@ struct SessionNote: Codable, Equatable {
   /// person; these are what its going back reaches, and what discovery does not list as rows of
   /// their own.
   var previousConversations: [UUID]?
+  /// Codex files threads under its own account, not under the checkout. The reference is
+  /// sufficient to reopen a row. Only an unsent draft has no native thread yet.
+  var codex: Codex?
+
+  struct Codex: Codable, Equatable {
+    let directory: String
+    let thread: CodexThread?
+    var sandbox: String?
+    var previous: [CodexThread]?
+  }
 
   /// `SessionOrigin` as stored: everything but `wakeParent`, which is about a turn in flight.
   struct Origin: Codable, Equatable {
@@ -45,7 +55,8 @@ struct SessionNote: Codable, Equatable {
       instructedAt: instructedAt ?? other.instructedAt, origin: origin ?? other.origin,
       permissionMode: permissionMode ?? other.permissionMode, effort: effort ?? other.effort,
       model: model ?? other.model,
-      previousConversations: previousConversations ?? other.previousConversations)
+      previousConversations: previousConversations ?? other.previousConversations,
+      codex: codex ?? other.codex)
   }
 
   /// The previous conversations once the session's conversation `old` has given way to `new`:
@@ -202,6 +213,10 @@ final class SessionNotesStore {
     Set(load(repository).values.flatMap { $0.previousConversations ?? [] })
   }
 
+  func codexSessions(inRepository repository: String) -> [UUID: SessionNote.Codex] {
+    load(repository).compactMapValues(\.codex)
+  }
+
   func remove(_ session: UUID, inRepository repository: String) {
     var stored = load(repository)
     guard stored.removeValue(forKey: session) != nil else { return }
@@ -216,7 +231,7 @@ final class SessionNotesStore {
   func prune(repository: String, keeping live: Set<UUID>, exists: (UUID) -> Bool) {
     guard pruned.insert(repository).inserted else { return }
     let stored = load(repository)
-    let kept = stored.filter { live.contains($0.key) || exists($0.key) }
+    let kept = stored.filter { $0.value.codex != nil || live.contains($0.key) || exists($0.key) }
     if kept.count != stored.count { store(kept, for: repository) }
   }
 

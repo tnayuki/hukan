@@ -41,8 +41,8 @@ final class SessionLifecycleTests: XCTestCase {
     XCTAssertEqual(instructions, 1)
   }
 
-  /// `/login` is handed to a terminal rather than to the engine, and a signed-out session drops
-  /// the line outright. Neither is an instruction, so neither may unarchive anything — the same
+  /// `/login` is handed to a terminal rather than to the engine, and a signed-out session holds
+  /// the line on its queue for an explicit send. Neither is an instruction, so neither may unarchive anything — the same
   /// rule that keeps them from reordering the rail.
   func testLoginAndASignedOutDropAreNotInstructions() {
     let session = AgentSession(worktreeID: UUID())
@@ -57,5 +57,23 @@ final class SessionLifecycleTests: XCTestCase {
     session.state = .signedOut
     session.send("hello")
     XCTAssertEqual(instructions, 0)
+    // Held, not dropped: the composer has already let go of it.
+    XCTAssertEqual(session.queuedMessages.map(\.text), ["hello"])
+    XCTAssertEqual(session.queuedMessages.first?.requiresExplicitSend, true)
+  }
+
+  /// A Claude Code session whose engine could not come up keeps the line, as a Codex one does.
+  func testASendThatCannotStartIsHeld() {
+    let session = AgentSession(worktreeID: UUID())
+    session.onNeedsStart = {}
+    session.send("hello")
+    XCTAssertEqual(session.queuedMessages.map(\.text), ["hello"])
+    XCTAssertEqual(session.queuedMessages.first?.requiresExplicitSend, true)
+    // Send now on it tries the start again rather than drawing it and sending it nowhere.
+    var starts = 0
+    session.onNeedsStart = { starts += 1 }
+    session.sendQueuedNow(at: 0)
+    XCTAssertEqual(starts, 1)
+    XCTAssertEqual(session.queuedMessages.count, 1)
   }
 }

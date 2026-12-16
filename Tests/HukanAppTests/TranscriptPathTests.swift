@@ -58,7 +58,7 @@ final class TranscriptPathTests: XCTestCase {
     let source = "![許可カードのプレビュー](\(file.path))"
     let content = Transcript.markdown(source)
     let image = try XCTUnwrap(
-      content.attribute(.attachment, at: 0, effectiveRange: nil) as? MarkdownImageAttachment)
+      content.attribute(.attachment, at: 0, effectiveRange: nil) as? LocalImageAttachment)
     XCTAssertEqual(image.image?.accessibilityDescription, "許可カードのプレビュー")
     XCTAssertFalse(content.string.contains("!"))
     let url = try XCTUnwrap(content.attribute(.link, at: 0, effectiveRange: nil) as? URL)
@@ -66,7 +66,7 @@ final class TranscriptPathTests: XCTestCase {
     XCTAssertEqual(url.path, file.path)
     let encoded = Transcript.markdown("![](\(file.absoluteString))")
     let thumbnail = try XCTUnwrap(
-      encoded.attribute(.attachment, at: 0, effectiveRange: nil) as? MarkdownImageAttachment)
+      encoded.attribute(.attachment, at: 0, effectiveRange: nil) as? LocalImageAttachment)
     XCTAssertEqual(thumbnail.file, file)
     XCTAssertEqual(thumbnail.image?.accessibilityDescription, file.lastPathComponent)
 
@@ -98,6 +98,67 @@ final class TranscriptPathTests: XCTestCase {
     let document = Transcript.markdown(source, document: true)
     XCTAssertNil(document.attribute(.attachment, at: 0, effectiveRange: nil))
     XCTAssertEqual(document.string, "許可カードのプレビュー\n")
+  }
+
+  @MainActor
+  func testCodexImageViewShowsOnePreviewInTheLiveAndRestoredTranscript() throws {
+    let original = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("Snapshots/links.png")
+    let file = root.appendingPathComponent("画像 #1 (100%).png")
+    try FileManager.default.copyItem(at: original, to: file)
+    let item = ["id": "i1", "type": "imageView", "path": file.path]
+    let session = AgentSession(worktreeID: UUID(), engine: .codex)
+    session.applyCodex("turn/started", ["turnId": "turn1"])
+    session.applyCodex("item/completed", ["item": item])
+    let history = CodexHistory.snapshot(turns: [
+      ["id": "turn1", "status": "completed", "items": [item]]
+    ])
+    XCTAssertNil(history.lastAnswer)
+    for text in [session.transcript, Transcript.render(history.records)] {
+      XCTAssertTrue(text.string.contains("View image"))
+      XCTAssertEqual(text.string.filter { $0 == "\u{fffc}" }.count, 1)
+      let offset = (text.string as NSString).range(of: "\u{fffc}").location
+      guard offset != NSNotFound else { return }
+      let (scroll, view) = makeReadingView()
+      scroll.frame = NSRect(x: 0, y: 0, width: 280, height: 400)
+      view.frame = scroll.frame
+      view.resolvePath = { [root] in TranscriptPath.file(named: $0, relativeTo: root) }
+      view.setContent(text)
+      let image = try XCTUnwrap(view.attribute(.attachment, at: offset) as? LocalImageAttachment)
+      XCTAssertTrue(image.opensQuickLook)
+      XCTAssertEqual(image.file, file)
+      XCTAssertEqual(view.attribute(.link, at: offset) as? URL, file)
+      let range = NSRange(location: offset, length: 1)
+      let rect = try XCTUnwrap(view.rects(for: range).first)
+      XCTAssertGreaterThan(rect.width, 0)
+      XCTAssertLessThanOrEqual(rect.width, 240)
+      let menu = try XCTUnwrap(view.menu(at: CGPoint(x: rect.midX, y: rect.midY)))
+      XCTAssertEqual(menu.items.first?.title, "Open “\(file.lastPathComponent)”")
+      XCTAssertTrue(menu.items.contains { $0.title == "Quick Look" })
+      var opened: URL?
+      view.onOpenFile = { opened = $0 }
+      view.openFile(menu.items[0])
+      XCTAssertEqual(opened, file.standardizedFileURL)
+      view.setSelectedRange(range)
+      XCTAssertEqual(view.selectedText(), file.path)
+    }
+    try FileManager.default.removeItem(at: file)
+    let missing = Transcript.render(history.records).string
+    XCTAssertTrue(missing.contains("View image"))
+    XCTAssertFalse(missing.contains("\u{fffc}"))
+  }
+
+  func testOnlyNativeImageViewsMayPreviewALocalFile() throws {
+    for path in ["relative.png", "//server/share/img.png", "https://example.com/pic.png"] {
+      let item = ["type": "imageView", "path": path]
+      let record = try XCTUnwrap(CodexHistory.record(item))
+      XCTAssertNil(record.viewedImage)
+    }
+    let tool = try XCTUnwrap(
+      CodexHistory.record([
+        "type": "dynamicToolCall", "tool": "View image", "arguments": ["path": model.path],
+      ]))
+    XCTAssertNil(tool.viewedImage)
   }
 
   @MainActor

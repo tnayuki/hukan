@@ -75,48 +75,75 @@ extension URL {
   }
 }
 
-/// A stand-alone local image in a message. Keep the original markup for Copy
-/// and a bounded bitmap for layout, even when the source is a full-screen capture.
-final class MarkdownImageAttachment: NSTextAttachment {
-  private static let maxSide: CGFloat = 360
-  let markdown: String
+/// Local pictures in a message and files viewed by an agent share a bounded
+/// bitmap. Keep the source text for Copy and the original URL for opening.
+final class LocalImageAttachment: NSTextAttachment {
+  private let maxSide: CGFloat
+  let copyText: String
   let file: URL
+  let opensQuickLook: Bool
 
   /// `line` is what is recognized; `source` is the line as written, which Copy gives back.
-  init?(_ line: String, source: String) {
+  convenience init?(_ line: String, source: String) {
     guard let link = MarkdownLink(line[...]), link.isImage, link.end == line.endIndex,
       let path = link.url?.markdownFilePath, path.hasPrefix("/")
     else { return nil }
     let file = URL(fileURLWithPath: path, isDirectory: false)
-    guard let thumbnail = Self.thumbnail(at: file) else { return nil }
+    self.init(file: file, label: String(link.label), markdown: source)
+  }
+
+  convenience init?(viewing file: URL) {
+    self.init(file: file, label: file.lastPathComponent, markdown: nil)
+  }
+
+  private init?(file: URL, label: String, markdown: String?) {
+    maxSide = markdown == nil ? 240 : 360
+    guard let thumbnail = Self.thumbnail(at: file, maxPixelSize: Int(maxSide * 2)) else {
+      return nil
+    }
     self.file = file
-    markdown = source
+    copyText = markdown ?? file.path
+    opensQuickLook = markdown == nil
     super.init(data: nil, ofType: nil)
     let bitmap = NSImage(cgImage: thumbnail, size: .zero)
-    bitmap.accessibilityDescription =
-      link.label.isEmpty ? file.lastPathComponent : String(link.label)
+    bitmap.accessibilityDescription = label.isEmpty ? file.lastPathComponent : label
     image = bitmap
   }
 
   required init?(coder: NSCoder) { fatalError() }
 
   /// A streaming message is rendered again on every flush, so a picture is decoded once per
-  /// version of the file, not once per render.
+  /// version of the file and size, not once per render.
   private static let cache = NSCache<NSString, CGImage>()
 
-  private static func thumbnail(at file: URL) -> CGImage? {
+  private static func thumbnail(at file: URL, maxPixelSize: Int) -> CGImage? {
     // Not `URL.resourceValues`: a URL keeps the values it read, so a deleted or rewritten file
     // would still answer with its old date and hit the cache.
     guard let info = try? FileManager.default.attributesOfItem(atPath: file.path),
       let modified = info[.modificationDate] as? Date, let size = info[.size] as? Int
     else { return nil }
-    let key = "\(file.path)\u{0}\(modified.timeIntervalSinceReferenceDate)\u{0}\(size)" as NSString
+    let key =
+      "\(file.path)\u{0}\(modified.timeIntervalSinceReferenceDate)\u{0}\(size)\u{0}\(maxPixelSize)"
+      as NSString
     if let cached = cache.object(forKey: key) { return cached }
-    guard let image = ImageFile.thumbnail(at: file, maxPixelSize: Int(maxSide * 2)) else {
+    guard let image = ImageFile.thumbnail(at: file, maxPixelSize: maxPixelSize) else {
       return nil
     }
     cache.setObject(image, forKey: key)
     return image
+  }
+
+  func block(font: NSFont) -> NSAttributedString {
+    let block = NSMutableAttributedString(attachment: self)
+    let range = NSRange(location: 0, length: block.length)
+    block.addAttribute(.link, value: file, range: range)
+    if opensQuickLook {
+      block.addAttribute(.toolTip, value: "Quick Look “\(file.lastPathComponent)”", range: range)
+    }
+    block.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+    Transcript.applyBlock(
+      .init(indent: 0, spacingBefore: 0, spacingAfter: 6, lineHeight: 1), to: block)
+    return block
   }
 
   override func attachmentBounds(
@@ -128,7 +155,7 @@ final class MarkdownImageAttachment: NSTextAttachment {
       textContainer, paragraph: attributes[.paragraphStyle] as? NSParagraphStyle,
       proposedLineFragment: lineFrag)
     let scale = min(
-      1, min(width, Self.maxSide) / image.size.width, Self.maxSide / image.size.height)
+      1, min(width, maxSide) / image.size.width, maxSide / image.size.height)
     return CGRect(x: 0, y: 0, width: image.size.width * scale, height: image.size.height * scale)
   }
 }

@@ -3,6 +3,10 @@
 Settled decisions, moved out of CLAUDE.md so it stays loadable. Each bullet is a decision
 and the reasoning behind it; read the file before changing the area it covers.
 
+For Codex sessions, [engine choice and native thread identity](codex.md) explains which
+parts of the model are shared and how the CLI's history is addressed. The Claude Code
+protocol details below apply to Claude sessions.
+
 - **Buffer identity is `(Worktree, relative path)` — never the absolute path.** Keying on the
   path splits the same file in two worktrees into two unrelated buffers, and "put main and
   feature side by side" stops working. Practically impossible to retrofit.
@@ -98,13 +102,13 @@ and the reasoning behind it; read the file before changing the area it covers.
   engine stopped (see the repository bullet). That is why the exit had to be followed at all — an
   `ExitWorktree` with `remove` is git ceasing to list a worktree while the session in it lives on,
   and until the session had gone home first, the reconcile stopped the one process that had just
-  finished its task. **The person moves a session the same way, through the engine**: *Move To*
-  is the desktop app's move, which it does by asking the engine — `set_cwd`, the headless twin of
-  `/cd` — and hukan asks the same. The engine changes directory, carries the transcript into the
-  new folder's project slot, re-homes plugins and MCP servers, and after a turn tells the model it
-  moved; hukan moves nothing on disk and writes no transcript, and follows the answer as it
-  follows `EnterWorktree`: the row goes to the checkout, the desk's file tabs as they do between
-  worktrees, the note to the new repository's file. **Only into a checkout already open**, in any
+  finished its task. **The person moves a session through the engine.** *Move To* asks
+  Claude Code to `set_cwd`, the headless twin of `/cd`. It carries the transcript into the new
+  folder's project slot, re-homes plugins and MCP servers, and after a turn tells the model it
+  moved. [Codex](codex.md#moving-a-thread) changes the working directory of its existing thread
+  through `thread/settings/update`. Once the engine confirms the change, hukan follows the
+  answer as it follows `EnterWorktree`. The row and its desk's file tabs go to the checkout,
+  and the note goes to the new repository's file. **Only into a checkout already open**, in any
   window: opening a repository is Open's act, and a move that also opened one would be two acts
   in one; work begun in scratch goes into a project by opening the project and then moving the
   session. *Move to Scratch* is the way back out, into a new scratch directory made for the move
@@ -117,7 +121,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   the window it is in — detached, it goes. Whatever was checked when the move was chosen is
   checked again when it is sent, since a trust card may have stood in between. **It needs the
   engine up and does not bring it up**: nothing but a send and Start starts an engine — Rename is
-  greyed the same way — so a stopped session is started first, by the person. A folder the engine
+  greyed the same way — so a stopped session is started first, by the person. A folder Claude Code
   has not been told to trust is answered `needs_trust` with nothing changed, and the question goes
   on a card above the composer — a decision put to the person, never modal — before the move is
   asked again with the answer. Refused where the app refuses: under a turn or a decision,
@@ -210,7 +214,11 @@ and the reasoning behind it; read the file before changing the area it covers.
   the order's kind, groups, the tabs, drafts and type-ahead, and what a session's mods last drew —
   UI state of the same kind as its last-seen model roster, a picture of the engine's answer shown
   until the engine answers again and never read back as a source (`docs/mods.md`).
-- **A session's id is its conversation's, and follows the engine's reset.** `/clear` (and its
+  Each roster is stored as a single JSON string with its session id. That keeps each
+  model's label, resolved id and [reasoning levels](codex.md#running-a-thread) together.
+  The window can still read the separate arrays saved by earlier versions.
+- **A Claude Code session's id follows the engine's reset.** A [Codex reset](codex.md#clearing-and-rolling-back)
+  swaps the native thread reference and keeps the row id. In Claude Code, `/clear` (and its
   `/reset` and `/new`), leaving plan mode with the clear-context option, a fresh session for an
   approved plan and onboarding re-run all replace the conversation under a running engine: it
   writes a `conversation_reset` frame, a new transcript from then on, and leaves the old one on
@@ -448,12 +456,14 @@ and the reasoning behind it; read the file before changing the area it covers.
   sessions nobody asked for; a proposal still goes through. **Detaching** moves it to top level: no
   longer nested, no longer reporting, no longer archived with its starter, which archives the side
   sessions with nothing left to do and no other process holding them.
-- **Scope decides where a reading goes.** The toolbar's trailing edge carries the account's plan
-  usage and the app's own footprint, because both are true of the whole window; **how full a
-  session's context window is goes in that session's header, beside its cost estimate**, because
-  both are that one conversation's consumption and would be a lie anywhere the selection can
-  change under them. It lands next to the model picker, which is also what you reach for when the
-  window is filling up. A dial and a percentage, no words — the same icon-and-digits idiom the
+- **Scope decides where a reading goes.** The toolbar's trailing edge carries the app's
+  footprint and both agents' account usage. Each reading keeps its place as you switch
+  sessions. The two CLIs answer independently (see [Plan usage](codex.md#plan-usage)).
+  **Each session's header shows its context gauge and [cost](codex.md#session-cost)**.
+  Both follow the selected conversation. The figure's tooltip explains where it came
+  from and breaks down the token counts by model. The gauge sits next to the model
+  picker so you can change models as the window fills. A dial and a percentage,
+  no words — the same icon-and-digits idiom the
   toolbar uses for the other budget being spent, with the breakdown in the tooltip. **Amber past
   three quarters, red past nine tenths**, because this is not a limit you are warned about and
   then stopped at: the window compacts, and a compaction is the agent forgetting the middle of

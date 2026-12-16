@@ -4,8 +4,7 @@ import XCTest
 
 /// Round-trips `Workspace.encodeState`/`decodeState` through a real keyed archiver, the way
 /// AppKit's restorable state machinery drives them. The per-session model roster is the fragile
-/// part — nested parallel arrays with hand-written index fallbacks — so these tests pin both the
-/// round trip and the raw key strings: renaming a key silently drops what last session stored.
+/// part. Pin both the current round trip and the parallel arrays older windows stored.
 final class RestorableStateTests: XCTestCase {
   private func roundTrip(_ workspace: Workspace) throws -> Workspace {
     let archiver = NSKeyedArchiver(requiringSecureCoding: true)
@@ -56,8 +55,8 @@ final class RestorableStateTests: XCTestCase {
     return session
   }
 
-  private func model(_ value: String, name: String? = nil, resolved: String? = nil) -> ClaudeModel {
-    ClaudeModel(value: value, displayName: name ?? value, resolvedModel: resolved ?? value)
+  private func model(_ value: String, name: String? = nil, resolved: String? = nil) -> AgentModel {
+    AgentModel(value: value, displayName: name ?? value, resolvedModel: resolved ?? value)
   }
 
   /// Archiving is a decision of yours with no owner on disk, so it is the one piece of the rail's
@@ -96,6 +95,74 @@ final class RestorableStateTests: XCTestCase {
     XCTAssertTrue(revived(blank.id, by: restored).availableModels.isEmpty)
     // A stale id — a session gone from disk between runs — is simply ignored.
     XCTAssertTrue(revived(UUID(), by: restored).availableModels.isEmpty)
+  }
+
+  func testRestoredEffortsBelongToOneSessionAndOneModel() throws {
+    let workspace = Workspace()
+    let first = AgentSession(worktreeID: UUID(), engine: .codex)
+    let second = AgentSession(worktreeID: UUID(), engine: .codex)
+    func entry(_ value: String, _ efforts: [String]) -> AgentModel {
+      AgentModel(value: value, displayName: value, resolvedModel: value, supportedEfforts: efforts)
+    }
+    first.seedModels([
+      entry("one", ["medium", "high"]), entry("two", ["low", "high"]),
+      entry("three", ["low"]), entry("fixed", []),
+    ])
+    first.reportedModel = "one"
+    second.seedModels([entry("one", ["low"])])
+    second.reportedModel = "one"
+    workspace.sessions = [first, second]
+    let restored = try roundTrip(workspace)
+
+    func row(_ source: AgentSession, model: String = "default") -> AgentSession {
+      let session = AgentSession(
+        id: source.id, worktreeID: source.worktreeID, isDetached: true, engine: .codex)
+      session.model = model
+      restored.applyRestoredPrefs(to: session)
+      return session
+    }
+    let session = row(first)
+    XCTAssertEqual(session.availableModels, first.availableModels)
+    XCTAssertEqual(session.model, "default")
+    XCTAssertEqual(session.currentModel, "one")
+    XCTAssertEqual(session.codexEffortChoices, ["medium", "high"])
+    XCTAssertEqual(row(second).codexEffortChoices, ["low"])
+    // The note may be newer than the window's last snapshot.
+    XCTAssertEqual(row(first, model: "two").codexEffortChoices, ["low", "high"])
+    session.setEffort("high")
+    session.setModel("two")
+    XCTAssertEqual(session.effort, "high")
+    // A resume reply for the earlier selection can arrive after the pick.
+    session.reportedModel = "three"
+    XCTAssertEqual(session.currentModel, "two")
+    XCTAssertEqual(session.codexEffortChoices, ["low", "high"])
+    session.setModel("three")
+    XCTAssertEqual(session.effort, "default")
+    session.setEffort("low")
+    session.setModel("fixed")
+    XCTAssertEqual(session.effort, "default")
+    XCTAssertFalse(CodexCommand.effort.available(in: session))
+  }
+
+  func testLegacyRosterKeepsAnExplicitEffortUntilSupportIsKnown() throws {
+    let row = AgentSession(worktreeID: UUID(), isDetached: true, engine: .codex)
+    row.model = "one"
+    row.effort = "high"
+    let archiver = NSKeyedArchiver(requiringSecureCoding: true)
+    archiver.encode([row.id.uuidString] as NSArray, forKey: "roster.ids")
+    archiver.encode([["one", "two"] as NSArray] as NSArray, forKey: "roster.values")
+    archiver.finishEncoding()
+    let workspace = Workspace()
+    workspace.decodeState(from: try NSKeyedUnarchiver(forReadingFrom: archiver.encodedData))
+    workspace.applyRestoredPrefs(to: row)
+    XCTAssertEqual(row.availableModels.map(\.value), ["one", "two"])
+    XCTAssertNil(row.supportedEfforts(for: "one"))
+    XCTAssertEqual(row.codexEffortChoices, ["high"])
+    XCTAssertTrue(CodexCommand.effort.available(in: row))
+    row.setModel("two")
+    XCTAssertEqual(row.effort, "high")
+    row.setEffort("default")
+    XCTAssertFalse(CodexCommand.effort.available(in: row))
   }
 
   func testBrowserTabsRoundTripWithTheirState() throws {

@@ -174,6 +174,9 @@ final class ArrowCursorView: LayerSurface {
 /// ceiling, then scrolls, so a long paragraph never swallows the transcript above it.
 final class ComposerInput: LayerSurface {
   var onSend: ((String, [Attachment]) -> Void)?
+  /// Resolve a local action before clearing the field, then perform it afterwards.
+  /// Opening a new session can synchronously put a different draft in this view.
+  var localCommand: ((String) -> (() -> Void)?)?
   /// Return on an empty field, nothing attached. There is no message to send, so the press
   /// means the one thing left for it to mean — a second Return after the one that queued a line
   /// is that line asked for now (see `AgentSession.sendLastQueuedNow`).
@@ -210,7 +213,7 @@ final class ComposerInput: LayerSurface {
   /// some engine in the window has reported its list, and a field with an empty list simply
   /// never opens one.
   var commands: [ClaudeCommand] = [] {
-    didSet { updateCompletion() }
+    didSet { if oldValue != commands { updateCompletion() } }
   }
 
   /// Where the past prompts come from when the field is completing one. A source rather than a
@@ -246,6 +249,7 @@ final class ComposerInput: LayerSurface {
     didSet {
       textView.isEditable = isEnabled
       textView.isSelectable = isEnabled
+      if !isEnabled { completionPanel.dismiss() }
     }
   }
 
@@ -327,7 +331,6 @@ final class ComposerInput: LayerSurface {
     attachmentsStack.orientation = .horizontal
     attachmentsStack.spacing = 6
     attachmentsStack.alignment = .centerY
-    attachmentsStack.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 0, right: 8)
     attachmentsStack.translatesAutoresizingMaskIntoConstraints = false
     attachmentsStack.clipsToBounds = true
     addSubview(attachmentsStack)
@@ -411,9 +414,13 @@ final class ComposerInput: LayerSurface {
       completionPanel.dismiss()
       return
     }
-    if !commands.isEmpty, let query = CommandCompletion.query(in: textView.string) {
+    let skillsOnly = textView.string.hasPrefix("$") && commands.contains(where: \.isCodexSkill)
+    if !commands.isEmpty,
+      let query = CommandCompletion.query(in: textView.string, skills: skillsOnly)
+    {
+      let roster = skillsOnly ? commands.filter(\.isCodexSkill) : commands
       completionPanel.present(
-        CommandCompletion.matches(query, in: commands).map(CompletionItem.command), below: self)
+        CommandCompletion.matches(query, in: roster).map(CompletionItem.command), below: self)
       return
     }
     let prompts = promptSource?() ?? []
@@ -451,7 +458,11 @@ final class ComposerInput: LayerSurface {
   /// Scripting seam: put text in the field the way a keystroke does — through the text view's
   /// own change path, so the list opens, filters and closes exactly as it would for a person
   /// rather than through a shortcut only a script can take.
-  func typeForScripting(_ text: String) {
+  func typeForScripting(_ text: String) { replaceText(text) }
+
+  func browseSkills() { replaceText("$") }
+
+  private func replaceText(_ text: String) {
     let all = NSRange(location: 0, length: (textView.string as NSString).length)
     guard textView.shouldChangeText(in: all, replacementString: text) else { return }
     textView.replaceCharacters(in: all, with: text)
@@ -478,6 +489,7 @@ final class ComposerInput: LayerSurface {
 
   private func commit() {
     completionPanel.dismiss()
+    guard isEnabled else { return }
     let text = textView.string
     // A message may be attachments alone (a screenshot with no words), so empty text is not a
     // bar to sending when something is attached.
@@ -486,11 +498,13 @@ final class ComposerInput: LayerSurface {
       onSendEmpty?()
       return
     }
-    onSend?(text, attachments)
+    let action = attachments.isEmpty ? localCommand?(text) : nil
+    if action == nil { onSend?(text, attachments) }
     textView.string = ""
     clearAttachments()
     recomputeHeight()
     onChange?()
+    action?()
   }
 
   private func recomputeHeight() {
@@ -501,8 +515,10 @@ final class ComposerInput: LayerSurface {
     let attach = attachments.isEmpty ? 0 : attachmentRowHeight
     let target = text + attach
     if abs(heightConstraint.constant - target) > 0.5 { heightConstraint.constant = target }
-    if abs(attachmentsHeightConstraint.constant - attach) > 0.5 {
-      attachmentsHeightConstraint.constant = attach
+    if attachments.isEmpty && attachmentsHeightConstraint.constant > 0 {
+      // AppKit treats even an empty stack's vertical insets as a minimum height.
+      attachmentsStack.edgeInsets = NSEdgeInsets()
+      attachmentsHeightConstraint.constant = 0
     }
     scroll.hasVerticalScroller = content > maxHeight
   }
@@ -517,6 +533,10 @@ final class ComposerInput: LayerSurface {
       // loads a `.pdf` too, and an image block of one is its first page as pixels — no text and
       // no other page. A PDF goes as its path, which the agent's Read opens whole.
       let image = ImageFile.covers(path: path) ? NSImage(contentsOfFile: path) : nil
+      if attachments.isEmpty {
+        attachmentsHeightConstraint.constant = attachmentRowHeight
+        attachmentsStack.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 0, right: 8)
+      }
       attachments.append(Attachment(path: path, isImage: image != nil))
       attachmentsStack.addArrangedSubview(makeChip(path: path, image: image))
     }
@@ -526,6 +546,11 @@ final class ComposerInput: LayerSurface {
   private func clearAttachments() {
     attachments.removeAll()
     for view in attachmentsStack.arrangedSubviews { view.removeFromSuperview() }
+  }
+
+  func replaceAttachments(with paths: [String]) {
+    clearAttachments()
+    attach(paths)
   }
 
   @objc private func removeAttachmentClicked(_ sender: NSButton) {

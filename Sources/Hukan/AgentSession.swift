@@ -19,6 +19,7 @@ struct AgentQuestion {
   /// Whether more than one option may be chosen. The picks come back as one comma-joined
   /// answer, so the line the model reads is the same shape either way.
   let multiSelect: Bool
+  var allowsOther = true
 
   /// The ticked options' labels, in the order the agent offered them rather than the order they
   /// were ticked, so the answer reads the way the question did. Shared by the card's own Done
@@ -58,6 +59,13 @@ struct PendingApproval {
   let toolName: String
   let title: String
   let detail: String
+  var showsFullDetail = false
+  /// Keep the question visible to readers of the approval outside the card, too.
+  var report: String {
+    let text =
+      showsFullDetail ? [title, detail].filter { !$0.isEmpty }.joined(separator: "\n") : detail
+    return text.isEmpty ? toolName : "\(toolName): \(text)"
+  }
   /// Echoed back verbatim on allow. The protocol allows editing the call before it runs,
   /// which is where an "edit and allow" affordance would attach.
   let input: [String: Any]
@@ -124,6 +132,10 @@ struct SessionConsent {
 struct QueuedMessage {
   let text: String
   let attachments: [Attachment]
+  /// The server went away or declined this input. Only an explicit send may retry it.
+  var requiresExplicitSend = false
+  /// Whose line it is, which becomes whose turn it opens — the person's, or another session's.
+  var input: TurnInput = .person
 
   /// Text with the attachment paths appended — the lossy form, and the only place it is still
   /// used: restorable state keeps strings, so a line that has to survive a quit carries its
@@ -136,7 +148,7 @@ struct QueuedMessage {
   }
 }
 
-/// One agent running under `claude -p`.
+/// One conversation, with its engine fixed when the row is created.
 final class AgentSession {
   /// The permission mode a fresh session launches in. `auto` lets the engine decide per tool,
   /// which is what keeps parallel agents moving without a card for every step; it degrades to
@@ -279,6 +291,9 @@ final class AgentSession {
   /// the hold lifts on its own) or on a successful start of our own. The rail and scripting read
   /// it; they never set it.
   private(set) var heldByPID: pid_t?
+  /// The macOS lock used by Codex reports whether there is a writer, with no PID.
+  var codexWriterPresent = false
+  var isHeldElsewhere: Bool { heldByPID != nil || codexWriterPresent }
   /// Fired whenever `heldByPID` changes, so the rail can re-grey the row. Distinct from
   /// `onStateChange`, which is wired only on a session the window has attached — the held state
   /// must show on a session nobody has selected, so this is wired on every session.
@@ -297,20 +312,17 @@ final class AgentSession {
   /// since the engine answers from what it holds.
   private var titleAsked = false
 
-  /// Estimated USD spent by this session, summed from the transcript's recorded token `usage`
-  /// via `Pricing`. Nil until history loads or a turn ends with priceable usage. On a
-  /// subscription no dollars are actually billed — this is the "if it were API-metered" figure,
-  /// shown in the conversation header. Set from `history.costUSD` on load and recomputed from
-  /// disk at each turn's `result` (the engine writes usage per assistant record as it goes).
-  var costUSD: Double?
-  /// True when the estimate omitted a real message whose model `Pricing` couldn't price, so the
-  /// figure is a floor — shown with a `~` prefix. False in the common all-known-models case.
-  var costApproximate = false
-  /// Token counts behind the cost, shown in the header's tooltip. Nil until history loads.
-  var costTokens: ClaudeSessionStore.TokenTotals?
-  /// The same counts split by the model that produced them (resolved id → totals), for the
-  /// tooltip's per-model breakdown. Empty until history loads.
-  var costTokensByModel: [String: ClaudeSessionStore.TokenTotals] = [:]
+  /// Both engines keep an API estimate and its per-model token breakdown.
+  /// A Codex account can also report the thread's own usage in dollars or credits.
+  private(set) var cost = CostEstimate()
+  private(set) var codexCostReport: CodexCostReport?
+  var costUSD: Double? { codexCostReport?.usd ?? cost.usd }
+  /// One meaning on either agent: the total left out usage it could put no price on. That a
+  /// figure is an estimate rather than a bill is said in its tooltip, since nearly every figure
+  /// is one.
+  var costApproximate: Bool {
+    codexCostReport?.usd != nil ? false : cost.approximate
+  }
 
   /// The checkout this session's transcript is filed under in Claude Code's store, kept so the
   /// reads of that file — the cost, the subagents, the title, and whether a stopped engine left
@@ -332,21 +344,35 @@ final class AgentSession {
   var permissionMode: PermissionMode = AgentSession.defaultPermissionMode {
     didSet { if permissionMode != oldValue { onNoteChange?() } }
   }
-  /// The model the engine reported running (a resolved id like `claude-sonnet-5`), from
-  /// system/init. Drives the picker's display so it shows what is actually running — in
-  /// particular the model the engine remembered across a resume, which our default would not.
+  /// The last model the engine reported running. A restored Codex row can show
+  /// its resolved default without sending that id as an explicit model choice.
   var reportedModel: String? {
     didSet { if reportedModel != oldValue { onNoteChange?() } }
   }
-  /// Reasoning effort passed as `--effort`. Launch-only (no runtime control), so a change lands
-  /// the next time the session starts — which the app's restart makes easy.
+  /// Codex sends an explicit selection with the next turn. A late resume
+  /// reply can describe the model from before the user changed that selection.
+  var currentModel: String {
+    if engine == .codex, model != "default" { return model }
+    return reportedModel ?? model
+  }
+
+  /// Applied at the next Claude Code launch or the next Codex turn.
   var effort = "default" {
     didSet { if effort != oldValue { onNoteChange?() } }
   }
 
-  /// The models the engine advertised for this session (from its initialize reply). Empty until
-  /// the session has connected; the picker falls back to a small fixed list until then.
-  private(set) var availableModels: [ClaudeModel] = []
+  /// This session's last advertised models, including any per-model effort choices.
+  private(set) var availableModels: [AgentModel] = []
+
+  func supportedEfforts(for model: String) -> [String]? {
+    availableModels.first { $0.value == model }?.supportedEfforts
+  }
+
+  /// Older windows saved the chosen effort but no options. Until the CLI
+  /// answers, let the person see that choice and return it to Default.
+  var codexEffortChoices: [String] {
+    supportedEfforts(for: currentModel) ?? (effort == "default" ? [] : [effort])
+  }
 
   /// The slash commands the engine advertised for this session, from the same reply — its
   /// built-ins and every skill and user command it found, in one list. Empty until the session
@@ -401,12 +427,25 @@ final class AgentSession {
   /// Type-ahead held while the agent is mid-turn. Writing a `user` message into a turn the
   /// engine is still working would race it; instead these queue and flush one at a time as
   /// each turn ends. Shown above the composer so a queued line is never invisible.
-  private(set) var queuedMessages: [QueuedMessage] = []
+  private(set) var queuedMessages: [QueuedMessage] = [] {
+    didSet {
+      if engine == .codex, codexThread == nil, queuedMessages.isEmpty != oldValue.isEmpty {
+        onNoteChange?()
+      }
+    }
+  }
 
+  /// Attachment chips belong to the composer that received them. Keep them in memory across
+  /// row changes so that quoting text in another conversation cannot carry a private file.
+  var draftAttachments: [String] = []
   /// The composer's unsent text, held per session so switching conversations swaps the draft
   /// with the transcript and a restart puts it back. The controller owns the field and mirrors
   /// every edit here; the session only stores it (and it rides the same disk path as the queue).
-  var draft: String = ""
+  var draft: String = "" {
+    didSet {
+      if engine == .codex, codexThread == nil, draft.isEmpty != oldValue.isEmpty { onNoteChange?() }
+    }
+  }
 
   /// The session that started this one through `start_session`, if one did (see `SessionOrigin`).
   /// Kept with the session's notes like the tags, since nothing on disk outside hukan knows of it.
@@ -423,6 +462,10 @@ final class AgentSession {
   /// A turn ended: what its final message said (the `result` the engine closes it with), and
   /// whether it failed. The window passes the report to the session that started this one.
   var onTurnEnded: ((_ report: String?, _ failed: Bool) -> Void)?
+
+  /// A child that outlives its turn can be the last thing holding a family
+  /// report back. Its exit releases that wait without reporting the turn twice.
+  var onSubagentsSettled: (() -> Void)?
 
   /// What the sessions this one started reported while it could not be told — mid-turn, or with
   /// one of them still working. Delivered in one message when it next can be (see
@@ -444,6 +487,7 @@ final class AgentSession {
 
   /// The engine went away on its own, with what it said on the way out.
   var onEngineFailed: ((String) -> Void)?
+  var onCodexMissing: (() -> Void)?
 
   /// What the session is labelled with on the rail — `kind: value` strings, set by the agent
   /// through the hosted `set_tags` or by hand from the rail (see `SessionTags`). Kept with the
@@ -527,7 +571,7 @@ final class AgentSession {
 
   /// Read the subagents' records again, off the main thread.
   func refreshSubagents() {
-    guard !isSideChat, let home = lastKnownWorktree else { return }
+    guard engine == .claude, !isSideChat, let home = lastKnownWorktree else { return }
     let id = self.id
     DispatchQueue.global(qos: .utility).async { [weak self] in
       let worktrees = ClaudeSessionStore.subagents(of: id, worktree: home).compactMap(\.worktree)
@@ -600,7 +644,7 @@ final class AgentSession {
   /// The dot, from (a) `runner`, (b), (c) and (d) `railState`.
   var dot: SessionDot {
     SessionDot.make(
-      live: runner != nil, held: heldByPID != nil, waiting: railState == .needsAttention,
+      live: runner != nil, held: isHeldElsewhere, waiting: railState == .needsAttention,
       working: dotWorks, turnEnd: lastTurnEnd, down: downReason,
       signedOut: state == .signedOut)
   }
@@ -893,6 +937,12 @@ final class AgentSession {
   /// Whether the tail read below has been asked for, so a discovery pass reads each transcript's
   /// tail once.
   var hasAskedForWrapUpPreview = false
+  private(set) var codexPreviewGeneration = 0
+
+  var needsCodexPreview: Bool {
+    engine == .codex && !hasLoadedHistory && !hasLiveEngine && !isDeleting
+      && !hasAskedForWrapUpPreview && codexThread?.path != nil
+  }
 
   /// Take the last turn's wrap-up off the end of the transcript, for the rail, before the
   /// session has been opened (`ClaudeSessionStore.wrapUpTail`). Ignored once anything fuller has
@@ -1087,7 +1137,7 @@ final class AgentSession {
   /// makes it safe to call from the same paths `onStateChange` drives: the change would
   /// otherwise reload the column, which reads the session again, which reads the store again.
   func refreshTasks() {
-    guard !isSideChat else { return }
+    guard engine == .claude, !isSideChat else { return }
     let latest = ClaudeSessionStore.tasks(id: id)
     guard latest != tasks else { return }
     tasks = latest
@@ -1205,12 +1255,131 @@ final class AgentSession {
   /// correlates a result back to the call it belongs to.
   private var pendingTools: [String: String] = [:]
 
-  private var runner: ClaudeSession?
+  let engine: SessionEngine
+  private var runner: SessionRunner?
+  private var claude: ClaudeSession? { runner as? ClaudeSession }
+  private var codex: CodexSession? { runner as? CodexSession }
+  var codexThread: CodexThread? {
+    didSet { if oldValue != codexThread { onNoteChange?() } }
+  }
+  /// Resetting a Codex conversation leaves the row, desk and note id alone.
+  /// Keep native references only, oldest first. Codex owns the actual history.
+  var previousCodexThreads: [CodexThread] = [] {
+    didSet { if oldValue != previousCodexThreads { onNoteChange?() } }
+  }
+  private(set) var changingCodexConversation = false
+  private var codexRollback: CodexSession?
+  var canChangeCodexConversation: Bool {
+    engine == .codex && !isSideChat && !isWorking && !isDeleting && !isHeldElsewhere
+      && !readingCodex && !changingCodexConversation && queuedMessages.isEmpty
+      && (codex?.isThreadIdle ?? true) && pendingStop == nil
+  }
+  var canClearCodex: Bool { canChangeCodexConversation && codexThread != nil }
+  var codexFork: CodexSession.Fork?
+  var codexSideFork: CodexSession.Fork? { codex?.sideFork }
+  var canCompactCodex: Bool {
+    canClearCodex && codex != nil
+  }
+
+  func compactCodex() {
+    guard canCompactCodex, let codex else { return }
+    isTurnActive = true
+    state = .running
+    codex.compact()
+    onStateChange?()
+  }
+  var codexInitialTitle: String?
+  private var openingThread: CodexThread?
+  /// A just-opened thread must also count when matching a newly listed conversation.
+  var codexListingID: String? { codexThread?.id ?? openingThread?.id }
+  weak var codexReader: CodexServer?
+  private var readingCodex = false
+  private var codexUsageCursor: CodexHistory.UsageCursor?
+  private var historyCostRead: UUID?
+  private var codexHistoryDirty = false
+  private var codexFollowAnchor: String?
+  private var codexTailStart: Int?
+  /// The plan at the last stable turn. A growing external turn is re-read
+  /// wholesale, so its incremental advances must be replayed from here.
+  private var codexPlanBase: (plan: TurnPlan?, wrapUp: TurnWrapUp.Replay)?
+  var codexSkills: [CodexSkill] = [] {
+    didSet { codex?.skills = codexSkills }
+  }
+  /// The server may issue several approvals and host calls in parallel. Only
+  /// one can own the composer's card. Keep their wire order, including cancels.
+  private enum CodexRequest {
+    case decision(CodexDecision)
+    case tool(String, HukanMCP.Call, (HukanMCP.Outcome) -> Void)
+
+    var key: String {
+      switch self {
+      case .decision(let decision): return decision.key
+      case .tool(let key, _, _): return key
+      }
+    }
+  }
+  private var codexRequests: [CodexRequest] = []
+  private var activeCodexTool: UUID?
+  private var codexStreamID: String?
+  private var isOfflinePreview = false
+  private var codexTurnsSeen = Set<String>()
+  private var codexTurnAnswer: String?
+  var codexSandbox = CodexSandbox.workspaceWrite {
+    didSet {
+      guard codexSandbox != oldValue else { return }
+      codex?.sandbox = codexSandbox
+      onNoteChange?()
+      onStateChange?()
+    }
+  }
+  /// The sandbox host tools are held to. The picker may change mid-turn, taking effect on the next
+  /// turn; until then the running turn keeps the one it started with, here as in Codex.
+  var codexTurnSandbox: CodexSandbox {
+    guard isTurnActive, let codex else { return codexSandbox }
+    return codex.turnSandbox
+  }
+  private(set) var lastAnswer: String?
+  var isDeleting = false
+  var canStart: Bool {
+    !isDeleting && !changingCodexConversation && !codexWriterPresent
+      && (hasLiveEngine || engine.unavailableReason == nil)
+  }
+  var canRestart: Bool {
+    !isDeleting && !changingCodexConversation && !codexWriterPresent
+      && engine.unavailableReason == nil
+  }
+  var canDelete: Bool {
+    guard !isDeleting, !changingCodexConversation, !codexWriterPresent else { return false }
+    if engine == .claude { return true }
+    // Until the first acknowledgement there is no id to send to thread/delete.
+    return codexThread == nil ? !isTurnActive : engine.unavailableReason == nil
+  }
+  /// Why Start, Restart or Delete is greyed on this row, for the menu item's tooltip. Each row
+  /// answers for itself, so a batch says what holds back the row that holds it back.
+  var lifecycleUnavailableReason: String? {
+    if isDeleting { return "The session is being deleted." }
+    if changingCodexConversation { return "The session is switching conversations." }
+    if codexWriterPresent { return "Another process is writing to this conversation." }
+    if engine == .codex, codexThread == nil, isTurnActive {
+      return "Codex has not started this conversation yet."
+    }
+    return engine.unavailableReason
+  }
+  var nativeID: String? { engine == .codex ? codexThread?.id : id.uuidString.lowercased() }
+  var resumable: Bool {
+    if engine == .codex { return codexThread != nil }
+    guard let lastKnownWorktree else { return isDetached }
+    return ClaudeSessionStore.isResumable(id: id, worktree: lastKnownWorktree)
+  }
   /// The engine's pid while one is running, for the footprint gauge's split.
   var enginePID: pid_t? { runner?.processID }
   var isRunning: Bool { runner?.isRunning ?? false }
 
-  init(id: UUID = UUID(), worktreeID: UUID, isDetached: Bool = false, sideChatOf: UUID? = nil) {
+  init(
+    id: UUID = UUID(), worktreeID: UUID, isDetached: Bool = false, sideChatOf: UUID? = nil,
+    engine: SessionEngine = .claude
+  ) {
+    self.engine = engine
     self.id = id
     self.worktreeID = worktreeID
     self.isDetached = isDetached
@@ -1321,6 +1490,7 @@ final class AgentSession {
   func loadHistoryIfNeeded(at worktreeURL: URL) {
     lastKnownWorktree = worktreeURL
     guard !isSideChat else { return }
+    if engine == .codex { return loadCodexHistory(at: worktreeURL) }
     // Every open, like the task list: a subagent may have reported while nobody was looking.
     refreshSubagents()
     guard !hasLoadedHistory else { return }
@@ -1352,11 +1522,9 @@ final class AgentSession {
         // case the streamed span just moved down by the insertion.
         self.transcript.insert(rendered, at: 0)
         if let start = self.streamStart { self.streamStart = start + rendered.length }
+        if self.lastAnswer == nil { self.lastAnswer = Self.lastAssistantText(in: records) }
         if let title = history.title { self.title = title }
-        self.costUSD = history.cost.usd
-        self.costApproximate = history.cost.approximate
-        self.costTokens = history.cost.tokens
-        self.costTokensByModel = history.cost.byModel
+        self.cost = history.cost
         self.adoptPlan(read: history.planEvents)
         // Only when nothing live has happened yet, or this would drag the clock
         // backwards and suppress the separator the next message deserves.
@@ -1439,6 +1607,13 @@ final class AgentSession {
     noteUserMessageUUIDs(in: records)
   }
 
+  static func lastAssistantText(in records: [HistoryRecord]) -> String? {
+    records.reversed().lazy.compactMap { record -> String? in
+      if case .assistantText(let body) = record.kind { return body }
+      return nil
+    }.first
+  }
+
   /// Read the conversation again from the top, replacing what is on screen. Only for the
   /// rollback case above — everything else extends what is there.
   private func reloadHistory(at worktreeURL: URL) {
@@ -1451,6 +1626,8 @@ final class AgentSession {
     lastStamp = nil
     historyCursor = nil
     lastRecordUUID = nil
+    // The read that follows answers it again, off the branch now on disk.
+    lastAnswer = nil
     hasLoadedHistory = false
     // The plan is the branch's too, and the read that follows replays it.
     forgetPlan()
@@ -1464,6 +1641,10 @@ final class AgentSession {
   /// the one it went back to.
   private func startOver() {
     historyGeneration += 1
+    codexHistoryDirty = false
+    codexFollowAnchor = nil
+    codexTailStart = nil
+    codexPlanBase = nil
     transcript.deleteCharacters(in: NSRange(location: 0, length: transcript.length))
     pendingPrefix = []
     // A slice still rendering is dropped when it lands (the generation), so it holds nothing up.
@@ -1475,15 +1656,17 @@ final class AgentSession {
     historyCursor = nil
     lastRecordUUID = nil
     pendingTools = [:]
+    lastAnswer = nil
     // The engine resets its own cached name with the conversation, and the row reads the new
     // one's name once it has one — a name someone chose comes back (`carryChosenName`).
     title = nil
     titleAsked = false
-    costUSD = nil
-    costApproximate = false
-    costTokens = nil
-    costTokensByModel = [:]
+    cost = CostEstimate()
+    codexCostReport = nil
+    codexUsageCursor = nil
+    historyCostRead = nil
     contextUsage = nil
+    codexTotalTokens = nil
     tasks = []
     // `update_plan`'s plan was this conversation's; the next one has its own calls.
     forgetPlan()
@@ -1533,7 +1716,8 @@ final class AgentSession {
   /// is under way that the swap would cut — a turn, a subagent, a reset still settling, another
   /// process holding the session.
   var canResumePreviousConversation: Bool {
-    !previousConversationIDs.isEmpty && !isWorking && pendingReset == nil && heldByPID == nil
+    if engine == .codex { return canChangeCodexConversation && !previousCodexThreads.isEmpty }
+    return !previousConversationIDs.isEmpty && !isWorking && pendingReset == nil && heldByPID == nil
   }
 
   /// Go back to the newest previous conversation — the desktop app's "Resume previous session".
@@ -1541,6 +1725,10 @@ final class AgentSession {
   /// to it; nothing is deleted, and nothing is asked. A running engine is restarted onto the
   /// conversation gone back to (`--resume`); a stopped one resumes it on the next send.
   func resumePreviousConversation() {
+    if engine == .codex {
+      guard canResumePreviousConversation, let target = previousCodexThreads.last else { return }
+      return switchCodexConversation(to: target)
+    }
     guard canResumePreviousConversation, let target = previousConversationIDs.last else { return }
     startOver()
     hasLoadedHistory = false
@@ -1548,6 +1736,85 @@ final class AgentSession {
     changeConversation(to: target)
     if isRunning { restart() }
     if let home = lastKnownWorktree { loadHistoryIfNeeded(at: home) }
+  }
+
+  func clearCodexConversation() {
+    guard canClearCodex else { return }
+    switchCodexConversation(to: nil)
+  }
+
+  private func switchCodexConversation(to next: CodexThread?) {
+    changingCodexConversation = true
+    onStateChange?()
+    stop { [weak self] in
+      guard let self else { return }
+      let previous = self.codexThread
+      self.previousCodexThreads.removeAll { $0.id == next?.id || $0.id == previous?.id }
+      if let previous { self.previousCodexThreads.append(previous) }
+      self.startOver()
+      self.codexThread = next
+      self.title = next?.title
+      self.openingThread = nil
+      self.codexFork = nil
+      self.codexInitialTitle = nil
+      self.codexTurnsSeen.removeAll()
+      self.codexTurnAnswer = nil
+      self.codexPreviewGeneration += 1
+      self.hasAskedForWrapUpPreview = false
+      self.isOfflinePreview = false
+      self.hasLoadedHistory = false
+      self.hasSent = false
+      self.hasEndedTurn = false
+      self.lastTurnEnd = nil
+      self.downReason = nil
+      self.reportedModel = nil
+      self.isDetached = next != nil
+      self.state = .idle
+      self.changingCodexConversation = false
+      if next != nil, let home = self.lastKnownWorktree { self.loadHistoryIfNeeded(at: home) }
+      self.onStateChange?()
+    }
+  }
+
+  /// Ask a second server for a persistent fork through the selected turn. The
+  /// existing writer and transcript stay intact until the fork has succeeded
+  /// and released its lock. Resume Previous Conversation can undo the cut.
+  func rollBackCodex(to anchor: String, process: Process = Process()) {
+    guard canRollBack, engine == .codex, let source = codexThread, let home = lastKnownWorktree,
+      !anchor.isEmpty
+    else { return }
+    changingCodexConversation = true
+    let branch = CodexSession(directory: home, process: process)
+    codexRollback = branch
+    branch.sandbox = codexSandbox
+    branch.model = model
+    var fork: CodexThread?
+    var failure = "Codex could not create the rollback point."
+    branch.onLoginRequired = { failure = "Sign in to Codex to roll back this conversation." }
+    branch.onFailure = { failure = $0 }
+    branch.onReady = { [weak branch] thread, _ in
+      fork = thread
+      branch?.terminate()
+    }
+    branch.onExit = { [weak self] _ in
+      guard let self else { return }
+      self.codexRollback = nil
+      guard let fork, self.codexThread?.id == source.id, !self.isHeldElsewhere else {
+        self.changingCodexConversation = false
+        self.note("Rollback left your conversation unchanged. \(failure)")
+        self.onStateChange?()
+        return
+      }
+      self.switchCodexConversation(to: fork)
+    }
+    do {
+      try branch.start(resume: nil, fork: .init(threadID: source.id, through: anchor))
+    } catch {
+      codexRollback = nil
+      changingCodexConversation = false
+      append(Transcript.error("Could not launch Codex: \(error.localizedDescription)"))
+    }
+    onStateChange?()
   }
 
   /// Whether a `user` event is a prompt someone typed rather than the engine answering its own
@@ -1656,6 +1923,7 @@ final class AgentSession {
         self.isLoadingEarlier = false
         self.transcript.insert(rendered, at: 0)
         // The reader is scrolled up, but the agent may still be streaming below them.
+        if let start = self.codexTailStart { self.codexTailStart = start + rendered.length }
         if let start = self.streamStart { self.streamStart = start + rendered.length }
         self.onPrepend?(rendered)
       }
@@ -1668,22 +1936,35 @@ final class AgentSession {
     pendingPrefix = source.pendingPrefix
   }
 
-  /// Re-read the transcript's estimated cost after a turn ends. Off the main thread (a full-file
-  /// scan), and only fires `onStateChange` when the figure actually moved, so a no-op turn does
-  /// not churn the UI. The engine has flushed this turn's assistant usage to disk by `result`.
+  /// Claude flushes usage to disk at the end of each turn. Codex usually
+  /// supplies everything live, except when a send beats the first history read.
   private func refreshCostEstimate() {
     guard !isSideChat, let worktree = lastKnownWorktree else { return }
+    let thread = codexThread
+    if engine == .codex {
+      guard thread?.path != nil, codexUsageCursor == nil, codexTotalTokens != cost.tokens.total
+      else { return }
+    }
     let id = self.id
+    let generation = historyGeneration
     DispatchQueue.global(qos: .utility).async { [weak self] in
-      let estimate = ClaudeSessionStore.cost(id: id, worktree: worktree)
+      let saved = thread.flatMap { CodexHistory.usage($0) }
+      guard thread == nil || saved != nil else { return }
+      let estimate = saved?.cost ?? ClaudeSessionStore.cost(id: id, worktree: worktree)
       DispatchQueue.main.async {
-        guard let self,
-          estimate.usd != self.costUSD || estimate.approximate != self.costApproximate
+        guard let self, self.id == id, self.historyGeneration == generation,
+          self.codexThread?.id == thread?.id
         else { return }
-        self.costUSD = estimate.usd
-        self.costApproximate = estimate.approximate
-        self.costTokens = estimate.tokens
-        self.costTokensByModel = estimate.byModel
+        if let saved {
+          guard let total = saved.total, total >= (self.codexTotalTokens ?? 0),
+            estimate.tokens.total >= self.cost.tokens.total
+          else { return }
+          self.codexUsageCursor = saved
+          self.codexTotalTokens = total
+          if let context = saved.context { self.contextUsage = context }
+        }
+        guard self.cost != estimate else { return }
+        self.cost = estimate
         self.onStateChange?()
       }
     }
@@ -1699,7 +1980,7 @@ final class AgentSession {
   /// the conversation's opening message, which for a new one is the message being sent and for
   /// a resumed one has to be read back off the transcript.
   private func askForTitle(opening: String?) {
-    guard let runner, !titleAsked, !isSideChat else { return }
+    guard let runner = claude, !titleAsked, !isSideChat else { return }
     titleAsked = true
     let ask = { [weak self, weak runner] (description: String?) in
       guard let description, let runner else { return }
@@ -1723,6 +2004,7 @@ final class AgentSession {
     let title = ClaudeSessionStore.titleLine(from: named)
     guard !title.isEmpty, title != self.title else { return }
     self.title = title
+    codexThread?.title = title
     onStateChange?()
   }
 
@@ -1747,8 +2029,22 @@ final class AgentSession {
   /// starting point, never kept unless the person keeps it. Drawn from the opening message and the
   /// latest few, since a session's subject drifts: the opening is what it was started for, and
   /// the latest are what it has become. Nil when there is no engine, or no answer.
+  var canSuggestTitle: Bool {
+    if engine == .claude { return claude != nil }
+    return canChangeCodexConversation && lastRecordUUID != nil && codex != nil
+  }
+
   func suggestTitle(done: @escaping (String?) -> Void) {
-    guard let runner, let worktree = lastKnownWorktree else {
+    if engine == .codex {
+      guard canSuggestTitle, let codex, let last = lastRecordUUID else { return done(nil) }
+      return codex.suggestTitle(through: last) { [weak self, weak codex] title in
+        guard let self, let codex, self.codex === codex, self.lastRecordUUID == last,
+          self.canSuggestTitle
+        else { return done(nil) }
+        done(title)
+      }
+    }
+    guard let runner = claude, let worktree = lastKnownWorktree else {
       done(nil)
       return
     }
@@ -1770,8 +2066,10 @@ final class AgentSession {
   /// `holdIdle` starts the process without flipping to `.running`, for a New Session brought up
   /// only to read the roster: no turn exists yet, so the rail row stays idle until the first send.
   func start(at url: URL, tools: [String]? = nil, holdIdle: Bool = false) {
+    guard !isDeleting else { return }
     lastKnownWorktree = goneWorktree?.url ?? url
     guard runner == nil else { return }
+    if engine == .codex { return startCodex(at: url) }
     // `runner == nil` only guards this process. The registry Claude Code itself maintains
     // (~/.claude/sessions/<pid>.json) also sees a terminal `claude --resume`, a second window
     // on the same repository, and an orphan left by a crash — any of which plus a fresh spawn
@@ -1794,10 +2092,7 @@ final class AgentSession {
     clearHeldElsewhere()
     let session = ClaudeSession(id: id, worktree: url)
     session.onEvent = { [weak self] event in self?.apply(event) }
-    session.onModels = { [weak self] models in
-      self?.availableModels = models
-      self?.onStateChange?()
-    }
+    session.onModels = { [weak self] in self?.takeModels($0) }
     session.onCommands = { [weak self] commands in self?.takeCommands(commands) }
     session.onRemoteControl = { [weak self] availability in
       // A side chat is not a conversation to put on a phone: nothing of it is kept to come back to.
@@ -1866,7 +2161,7 @@ final class AgentSession {
       // the way full of system prompt and tool schemas before a word is typed.
       refreshContextUsage()
     } catch {
-      append(Transcript.error("Could not launch claude: \(error.localizedDescription)"))
+      append(Transcript.error("Could not launch Claude Code: \(error.localizedDescription)"))
       // What the dot said before — a stop of the person's, say — is not why it is down now.
       downReason = .launchFailed
       onStateChange?()
@@ -1877,9 +2172,10 @@ final class AgentSession {
   /// its own terminal state with an actionable note, rather than the silent dead pane a bare
   /// log leaves. The only way out is `/login`, which the composer intercepts.
   private func handleSignedOut() {
-    // Nothing is running, and anything queued would sit in an outbox that never drains.
+    // Either agent can turn out signed out while the person is typing ahead. Keep those lines
+    // for review after login, held, alongside the one a signed-out send already held.
     isTurnActive = false
-    queuedMessages.removeAll()
+    for index in queuedMessages.indices { queuedMessages[index].requiresExplicitSend = true }
     queueHeldByInterrupt = false
     pendingApproval = nil
     pendingQuestion = nil
@@ -1982,7 +2278,7 @@ final class AgentSession {
   private func askMod(
     _ subtype: String, _ request: [String: Any], completion: @escaping ([String: Any]?) -> Void
   ) {
-    guard let runner else { return completion(nil) }
+    guard let runner = claude else { return completion(nil) }
     runner.ask(subtype, request) { [weak self, weak runner] reply in
       guard let self, let runner, self.runner === runner else { return completion(nil) }
       completion(reply)
@@ -2250,34 +2546,44 @@ final class AgentSession {
   /// typed it: the transcript gets `shown` as a note, and the engine the text written for it.
   /// Only when the turn is free; a send would cut one, and the window waits for it to end.
   func deliverReports(_ text: String, shown: String) {
-    guard !isTurnActive, state != .signedOut else { return }
+    guard !isTurnActive, state != .signedOut, !changingCodexConversation else { return }
     if runner == nil {
       onNeedsStart?()
       guard runner != nil else { return }
     }
     turnInput = .reports
     append(Transcript.note(shown))
-    runner?.send(text)
+    if let codex {
+      notePrompted()
+      codex.sendReport(text)
+    } else {
+      claude?.send(text)
+    }
     state = .running
     isTurnActive = true
     onStateChange?()
   }
 
-  /// Ask the engine to move this session to `path` (`ClaudeSession.setWorkingDirectory`): the move
-  /// is the engine's, since the transcript goes with it, so it needs the engine up — and does not
-  /// bring it up, which only a send and Start do. The completion runs on the main thread, nil when
-  /// no answer came — no engine, or one that did not take the request. Where the session stands in
-  /// the window is the caller's to move once the answer says it moved.
+  /// The process can be running while Codex is still opening or moving the thread.
+  var engineReadyToMove: Bool { !changingCodexConversation && (codex?.isThreadIdle ?? isRunning) }
+
+  /// Only a live engine can move a conversation. Once it confirms the new directory,
+  /// keep the reference in sync before the window moves the row and saves its note.
   func moveFolder(
     to path: String, trustedDirectory: String? = nil,
-    completion: @escaping (ClaudeSession.WorkingDirectoryChange?) -> Void
+    completion: @escaping (WorkingDirectoryChange?) -> Void
   ) {
     guard let runner else { return completion(nil) }
     runner.setWorkingDirectory(path, trustedDirectory: trustedDirectory) { [weak self] change in
-      // Where the transcript is now, as an `EnterWorktree` result says it: what an exit's
-      // resume check and the next history read go by, whether or not a pane is attached.
-      if case .moved(let path, true, true) = change {
-        self?.lastKnownWorktree = URL(fileURLWithPath: path)
+      if let self, case .moved(let path, true, true) = change {
+        self.lastKnownWorktree = URL(fileURLWithPath: path)
+        if self.engine == .codex {
+          // New threads become durable only when their first turn starts.
+          self.openingThread?.cwd = path
+          self.codexThread?.cwd = path
+          self.codexSkills = []
+          self.codexReader = nil
+        }
       }
       completion(change)
     }
@@ -2301,6 +2607,7 @@ final class AgentSession {
   /// `input` says whose message it is: a side session's brief is another session's, not the
   /// person's, whatever path it takes in (see `TurnInput`).
   func send(_ text: String, attachments: [Attachment] = [], from input: TurnInput = .person) {
+    guard !codexWriterPresent else { return }
     // `/login` and `/logout` are interactive built-in commands: their OAuth/browser flow needs
     // a real TTY, so sending them over stream-json would just hang on a turn that never ends.
     // Hand the bare verb to the window to run in a terminal instead — this is the one path out
@@ -2310,20 +2617,28 @@ final class AgentSession {
       onLoginRequested?(String(command.dropFirst()))
       return
     }
-    // A signed-out session cannot take a turn — the engine is gone. Drop the line rather than
-    // opening a turn that would never be answered; the note already says to run /login.
-    if state == .signedOut { return }
+    // The composer has already let go of the text, so a send that cannot go out is held on
+    // the queue for you to send again, not dropped — whichever engine it was meant for.
+    if state == .signedOut {
+      queuedMessages.append(
+        QueuedMessage(
+          text: text, attachments: attachments, requiresExplicitSend: true, input: input))
+      onStateChange?()
+      return
+    }
+    if !canStart { return }
     // A side chat whose engine went has nothing left to say this to (see `hasSideChatEnded`).
     if hasSideChatEnded { return }
     // The send is the instruction that orders the rail. Stamp it here — for the immediate
     // deliver, a queued type-ahead line, and a redirect alike — so ordering tracks when you
-    // last engaged this session, not the agent's own chatter. `/login` and the signed-out drop
+    // last engaged this session, not the agent's own chatter. `/login` and the signed-out hold
     // returned above, so neither reorders anything.
     // And it is your decision about this session, not just a timestamp: a send is what takes an
     // archived one back out of the fold. Fired before the start below, so the row is already out
     // when the engine's first state change reloads the rail.
     noteInstruction()
-    turnInput = input
+    // Whose turn this opens is set when the line opens it (`deliver`), not here: a line that
+    // only joins the queue must not make the running turn the person's.
     if input == .person { wakesSincePerson = 0 }
     // Start is deferred to the first send, so a new or merely-viewed session spawns no `claude`
     // until you actually talk to it. Bring the process up now; bail if it could not start —
@@ -2331,7 +2646,13 @@ final class AgentSession {
     // holds this turn's text until it finishes initializing, so delivering right after is safe.
     if runner == nil {
       onNeedsStart?()
-      guard runner != nil else { return }
+      guard runner != nil else {
+        queuedMessages.append(
+          QueuedMessage(
+            text: text, attachments: attachments, requiresExplicitSend: true, input: input))
+        onStateChange?()
+        return
+      }
     }
     if isTurnActive {
       // The turn is only truly waiting on you once the agent has asked — a permission prompt
@@ -2348,15 +2669,16 @@ final class AgentSession {
       // were then one act apart with nothing saying which was which; now the box holding the
       // focus answers and the one you have to move to interrupts.
       if pendingApproval != nil || pendingQuestion != nil || pendingGrant != nil {
-        queuedMessages.insert(QueuedMessage(text: text, attachments: attachments), at: 0)
+        queuedMessages.insert(
+          QueuedMessage(text: text, attachments: attachments, input: input), at: 0)
         interrupt(resending: true)
         return
       }
-      queuedMessages.append(QueuedMessage(text: text, attachments: attachments))
+      queuedMessages.append(QueuedMessage(text: text, attachments: attachments, input: input))
       onStateChange?()
       return
     }
-    deliver(text, attachments: attachments)
+    deliver(text, attachments: attachments, input: input)
   }
 
   /// Record a message in the transcript and hand it to the engine. Shared by the paths that
@@ -2381,14 +2703,16 @@ final class AgentSession {
       Transcript.userMessage(
         said,
         images: attachments.filter(\.isImage).compactMap { NSImage(contentsOfFile: $0.path) },
-        forkAnchor: lastRecordUUID))
+        forkAnchor: engine == .codex && isTurnActive ? nil : lastRecordUUID))
+    if engine == .codex { codexThread?.title = title }
     runner?.send(text, attachments: attachments)
     askForTitle(opening: opens ? said : nil)
   }
 
   /// Actually hand a message to the engine and open a turn. Only reached when no turn is in
   /// flight — from `send` directly, or from `flushQueue` as each turn ends.
-  private func deliver(_ text: String, attachments: [Attachment] = []) {
+  private func deliver(_ text: String, attachments: [Attachment] = [], input: TurnInput = .person) {
+    turnInput = input
     recordAndSend(text, attachments: attachments)
     state = .running
     isTurnActive = true
@@ -2405,7 +2729,12 @@ final class AgentSession {
   /// conversation hukan had already stopped showing, and would then, whenever that process
   /// finally exited, throw away everything it had done in between. Forking is unaffected: it
   /// only reads the source, which is why the two verbs differ here.
-  var canRollBack: Bool { heldByPID == nil }
+  var canRollBack: Bool {
+    if engine == .codex {
+      return canClearCodex && engine.unavailableReason == nil && lastKnownWorktree != nil
+    }
+    return heldByPID == nil
+  }
 
   /// Cut this conversation back to just before one of its messages, and bring the engine with it.
   ///
@@ -2423,12 +2752,13 @@ final class AgentSession {
   /// rather than gone.
   func rollBack(to anchor: String, keeping prefixLength: Int) {
     guard canRollBack else { return }
+    if engine == .codex { return rollBackCodex(to: anchor) }
     // A running engine is asked to cut its own conversation, which it does in place. Only when
     // there is nobody to ask — the engine is down, or hukan never learned the message's uuid —
     // does the cut have to ride in on a relaunch instead.
     if isRunning, let target = userMessages.last(where: { $0.anchor == anchor })?.uuid {
       let lastSeen = lastUserMessageUUID
-      runner?.rewindConversation(to: target, lastSeen: lastSeen) { [weak self] response in
+      claude?.rewindConversation(to: target, lastSeen: lastSeen) { [weak self] response in
         guard let self else { return }
         guard response?["rewound"] as? Bool == true else {
           // The engine kept the conversation, so hukan must keep it too: cutting the pane here
@@ -2470,6 +2800,9 @@ final class AgentSession {
     if let index = userMessages.lastIndex(where: { $0.anchor == anchor }) {
       userMessages.removeSubrange(index...)
     }
+    // The last answer may have been past the cut; quoting it would quote a reply the
+    // conversation no longer holds. The branch read below finds the one it does.
+    lastAnswer = nil
     onReload?()
     onStateChange?()
     // The conversation just got shorter, which is the other thing that moves the context figure.
@@ -2484,9 +2817,12 @@ final class AgentSession {
     guard let home = lastKnownWorktree else { return }
     let conversation = id
     DispatchQueue.global(qos: .userInitiated).async {
-      let events = ClaudeSessionStore.planEvents(id: conversation, worktree: home, through: anchor)
+      let (events, answer) = ClaudeSessionStore.branch(
+        id: conversation, worktree: home, through: anchor)
       DispatchQueue.main.async { [weak self] in
         guard let self, self.id == conversation else { return }
+        // Only if the cut is still the latest word: a reply since then is the newer answer.
+        if reads == self.planReads, self.lastAnswer == nil { self.lastAnswer = answer }
         self.landPlanRead(events, reads: reads)
       }
     }
@@ -2516,15 +2852,25 @@ final class AgentSession {
   /// `anchor` becomes this session's branch point in turn, so a second fork taken before the
   /// first reply still has somewhere to cut.
   func seedForkedConversation(_ inherited: NSAttributedString, anchor: String) {
+    if engine == .codex { hasLoadedHistory = true }
     transcript.setAttributedString(inherited)
     lastRecordUUID = anchor
     onReload?()
   }
 
   /// What was saved is `flattened` text, so a restored line's files are the paths inside it.
+  /// Held, on either agent: the turn these lines were typed ahead of is gone, so the next one's
+  /// end must not send them on its own.
   func restoreQueue(_ messages: [String]) {
     guard queuedMessages.isEmpty, !messages.isEmpty else { return }
-    queuedMessages = messages.map { QueuedMessage(text: $0, attachments: []) }
+    queuedMessages = messages.map {
+      QueuedMessage(text: $0, attachments: [], requiresExplicitSend: true)
+    }
+  }
+
+  /// A line queued behind the running turn, as a send typed mid-turn is — sent when the turn ends.
+  func queueTypeAhead(_ text: String, from input: TurnInput = .person) {
+    queuedMessages.append(QueuedMessage(text: text, attachments: [], input: input))
   }
 
   /// One turn ended. Send the next queued line if there is one, which opens the next turn;
@@ -2537,9 +2883,13 @@ final class AgentSession {
       queueHeldByInterrupt = false
       return
     }
-    guard !queuedMessages.isEmpty else { return }
-    let next = queuedMessages.removeFirst()
-    deliver(next.text, attachments: next.attachments)
+    // The first line that may go on its own, past any held ahead of it: a held line waits for
+    // your send, and must not hold back type-ahead queued after it.
+    guard let first = queuedMessages.firstIndex(where: { !$0.requiresExplicitSend }) else {
+      return
+    }
+    let next = queuedMessages.remove(at: first)
+    deliver(next.text, attachments: next.attachments, input: next.input)
   }
 
   // MARK: - Queue controls (the buttons on each type-ahead line)
@@ -2548,8 +2898,37 @@ final class AgentSession {
   /// engine takes it into its own input queue and runs it after the current turn, so it jumps
   /// ahead of everything still held here without a mid-turn write racing the active turn.
   func sendQueuedNow(at index: Int) {
-    guard queuedMessages.indices.contains(index) else { return }
+    guard queuedMessages.indices.contains(index), canStart, codex?.isCompacting != true,
+      !hasSideChatEnded
+    else {
+      return
+    }
+    // While a card waits, Send now does what a line typed into the composer then does, on
+    // either agent: the decision is dropped, the turn is cut, and this line opens the next one.
+    if pendingApproval != nil || pendingQuestion != nil || pendingGrant != nil {
+      var message = queuedMessages.remove(at: index)
+      if message.requiresExplicitSend { noteInstruction() }
+      message.requiresExplicitSend = false
+      // The press is the person's, whoever's line it was.
+      message.input = .person
+      queuedMessages.insert(message, at: 0)
+      interrupt(resending: true)
+      return
+    }
+    // A stopped session — a restored queue, a held line — is brought up first, and an idle one
+    // opens a turn: handing the line to an engine with no turn running would draw it and send
+    // it nowhere.
+    guard state != .signedOut else { return }
+    if runner == nil { onNeedsStart?() }
+    guard runner != nil else { return }
     let message = queuedMessages.remove(at: index)
+    // A held line was never counted as an instruction when it was typed — it could not go out
+    // then — so sending it now is the instruction, with what that does to the rail's order and
+    // the archive.
+    if message.requiresExplicitSend { noteInstruction() }
+    if !isTurnActive {
+      return deliver(message.text, attachments: message.attachments, input: .person)
+    }
     recordAndSend(message.text, attachments: message.attachments)
     onStateChange?()
   }
@@ -2585,15 +2964,18 @@ final class AgentSession {
   func setModel(_ model: String) {
     self.model = model
     // The user's explicit pick supersedes what the engine last reported, so the picker follows
-    // the choice rather than snapping back to the reported model on the next refresh.
-    reportedModel = nil
-    if let runner {
+    // the choice rather than snapping back to the reported model on the next refresh. Codex's
+    // Default is a model of its own, which the effort is then checked against.
+    reportedModel = engine == .codex && model == "default" ? codex?.defaultModel : nil
+    if let codex {
+      codex.model = model
+    } else if let runner = claude {
       runner.setModel(model)
       modelPickedWhileDown = nil
     } else {
       modelPickedWhileDown = model
     }
-    onStateChange?()
+    refreshModelChoice()
   }
 
   /// A model picked while no engine was running, for the next start to send. A fresh engine is
@@ -2603,12 +2985,27 @@ final class AgentSession {
   /// reported its old model on the first turn and the picker snapped back to it.
   private(set) var modelPickedWhileDown: String?
 
-  /// Ask this session's engine for the account's plan usage. The figures are account-wide, not
+  /// A Codex thread can choose its own provider. Keep the last reading with its
+  /// source so a background reply cannot replace another account's figures.
+  private(set) var codexUsage = CodexUsage()
+  var onCodexUsageChange: (() -> Void)?
+
+  private func takeCodexUsage(_ usage: CodexUsage) {
+    guard usage != codexUsage else { return }
+    codexUsage = usage
+    onCodexUsageChange?()
+  }
+
+  func refreshCodexUsage(force: Bool = false) {
+    codex?.refreshUsage(force: force)
+  }
+
+  /// Ask Claude Code for the account's plan usage. The figures are account-wide, not
   /// this session's, so any running session answers for all of them — which is why the caller
   /// picks whichever one happens to be up rather than tracking a particular one. Nil when the
   /// engine is down or has no plan limits to report; the completion always runs.
   func requestUsage(completion: @escaping (ClaudeUsage.Snapshot?) -> Void) {
-    guard let runner, runner.isRunning else {
+    guard let runner = claude, runner.isRunning else {
       completion(nil)
       return
     }
@@ -2619,6 +3016,7 @@ final class AgentSession {
   /// the last figure rather than blanking while a fresh one is on its way. Nil until the session
   /// has connected and answered once.
   private(set) var contextUsage: ContextUsage?
+  private(set) var codexTotalTokens: Int?
 
   /// Re-read what this session's context window is spent on. A no-op while one is in flight and
   /// while the engine is down — with nothing to ask, the last reading stands.
@@ -2627,7 +3025,7 @@ final class AgentSession {
   /// that moves the figure, and a turn ending is exactly when it has moved. The engine answers
   /// locally, so this costs a line on a stream that is already open.
   func refreshContextUsage() {
-    guard let runner, runner.isRunning, !isContextUsageInFlight else { return }
+    guard let runner = claude, runner.isRunning, !isContextUsageInFlight else { return }
     isContextUsageInFlight = true
     runner.requestContextUsage { [weak self] payload in
       guard let self else { return }
@@ -2642,9 +3040,10 @@ final class AgentSession {
 
   /// Change how much reaches the approval card. Live when running, remembered for next launch.
   func setPermissionMode(_ mode: PermissionMode) {
+    guard engine == .claude else { return }
     guard mode != permissionMode else { return }
     permissionMode = mode
-    runner?.setPermissionMode(mode.rawValue)
+    claude?.setPermissionMode(mode.rawValue)
     onStateChange?()
   }
 
@@ -2661,7 +3060,9 @@ final class AgentSession {
   /// Nothing happens without a live engine: the bridge is the engine's, so there is nothing to
   /// ask when it is not up, and the control is disabled there rather than queuing an intent.
   func setRemoteControl(_ enabled: Bool) {
-    guard let runner, remoteControl?.isAvailable == true, !isSettingRemoteControl else { return }
+    guard let runner = claude, remoteControl?.isAvailable == true, !isSettingRemoteControl else {
+      return
+    }
     guard enabled != bridgeState.isOn else { return }
     isSettingRemoteControl = true
     // Optimistic only as far as "something is happening": the settled state is whatever
@@ -2736,28 +3137,55 @@ final class AgentSession {
     }
   }
 
-  /// Change reasoning effort. Remembered and applied at the next launch (no runtime control),
-  /// so a running session keeps its current effort until it restarts.
+  /// Codex takes effort with each turn. Claude Code reads it at launch.
   func setEffort(_ effort: String) {
     guard effort != self.effort else { return }
     self.effort = effort
-    // Effort is launch-only. A New Session is started eagerly just to read the roster; if nothing
+    // A new Claude Code session starts eagerly just to read the roster. If nothing
     // has been sent yet, tear that process down so the next send respawns it with the new effort
     // (it wrote no transcript, so the respawn is clean). Once a message has gone — or the session
     // is not running — the change simply waits for the next natural start.
-    if runner != nil && !hasSent {
+    if engine == .codex {
+      codex?.effort = effort
+    } else if runner != nil && !hasSent {
       pendingEffortRestart = true
       runner?.terminate()
     }
     onStateChange?()
   }
 
-  /// Show a remembered roster on a session that has not connected yet — a restored one, or a
-  /// freshly created one in the instant before its own initialize returns. Never overwrites a live
-  /// roster: the session's own reply wins the moment it arrives.
-  func seedModels(_ models: [ClaudeModel]) {
-    guard availableModels.isEmpty, !models.isEmpty else { return }
+  var needsCodexEfforts: Bool {
+    engine == .codex && !hasLiveEngine && availableModels.allSatisfy { $0.supportedEfforts == nil }
+  }
+
+  /// A saved roster only bridges the time before this session's own reply.
+  /// The window reader can fill in the missing levels of a legacy roster.
+  func seedModels(_ models: [AgentModel], resolvedDefault: String? = nil) {
+    guard !models.isEmpty, !hasLiveEngine,
+      availableModels.isEmpty
+        || (needsCodexEfforts && models.contains { $0.supportedEfforts != nil })
+    else { return }
     availableModels = models
+    if engine == .codex, model == "default", reportedModel == nil {
+      reportedModel = resolvedDefault
+    }
+  }
+
+  private func takeModels(_ models: [AgentModel]) {
+    availableModels = models
+    refreshModelChoice()
+  }
+
+  /// Only a known list can rule out an override. The user can switch models
+  /// before the first live reply, and that reply can replace a stale list.
+  private func refreshModelChoice() {
+    if engine == .codex, effort != "default",
+      let choices = supportedEfforts(for: currentModel), !choices.contains(effort)
+    {
+      setEffort("default")
+    } else {
+      onStateChange?()
+    }
   }
 
   /// Show a command list this session has not been told yet — the one the window last heard from
@@ -2766,7 +3194,7 @@ final class AgentSession {
   /// seed, since the window's list grows after initialize (a mod registers its commands from
   /// `session.start`) and a session that has not started would otherwise keep the first answer.
   func seedCommands(_ commands: [ClaudeCommand]) {
-    guard !hasOwnCommands, !commands.isEmpty else { return }
+    guard engine == .claude, !hasOwnCommands, !commands.isEmpty else { return }
     availableCommands = commands
   }
 
@@ -2784,7 +3212,7 @@ final class AgentSession {
   /// ask. Never overwrites one this session's own engine gave: that one is current, and it is
   /// also the only one whose `autoOnByDefault` was resolved against this very process.
   func seedRemoteControl(_ availability: ClaudeRemoteControl?) {
-    guard remoteControl == nil, let availability else { return }
+    guard engine == .claude, remoteControl == nil, let availability else { return }
     remoteControl = availability
   }
 
@@ -2798,11 +3226,13 @@ final class AgentSession {
   func resolveApproval(allow: Bool) {
     guard let approval = pendingApproval else { return }
     pendingApproval = nil
-    runner?.respond(requestID: approval.requestID, allow: allow, updatedInput: approval.input)
+    if engine == .codex { answerCodex(approval.requestID, allow: allow) }
+    claude?.respond(requestID: approval.requestID, allow: allow, updatedInput: approval.input)
     // Allow leaves no trace — the tool runs and its result is the record, the way the CLI does
     // it. Deny does: the tool did NOT run, which a bare gap would read as nothing happening.
     if !allow { append(Transcript.note("→ denied \(approval.toolName)")) }
     state = .running
+    presentCodexDecision()
     onStateChange?()
   }
 
@@ -2823,9 +3253,10 @@ final class AgentSession {
       case TurnPlanMCP.serverName: TurnPlanMCP.toolList
       default: nil
       }
-    guard let runner, let server, let tools, let message = request["message"] as? [String: Any]
+    guard let runner = claude, let server, let tools,
+      let message = request["message"] as? [String: Any]
     else {
-      self.runner?.declineControlRequest(id: requestID, cancelled: false)
+      self.claude?.declineControlRequest(id: requestID, cancelled: false)
       return
     }
     HukanMCP.handle(
@@ -2971,9 +3402,17 @@ final class AgentSession {
     // The answer is both sent to the model and shown in the transcript — one text, the way the
     // CLI does it, so what you chose is on the record instead of a bare "answered".
     let answer = Self.answerMessage(question.answers)
-    runner?.respondDeny(requestID: question.requestID, message: answer)
-    append(Transcript.userMessage(answer, forkAnchor: lastRecordUUID))
+    if engine == .codex {
+      answerCodex(
+        question.requestID, allow: true,
+        answers: question.answers.map { $0.label == "(skipped)" ? "" : $0.label })
+    }
+    claude?.respondDeny(requestID: question.requestID, message: answer)
+    // A Codex answer lands inside the running turn, so there is no turn boundary to fork at.
+    append(
+      Transcript.userMessage(answer, forkAnchor: engine == .codex ? nil : lastRecordUUID))
     state = .running
+    presentCodexDecision()
     onStateChange?()
   }
 
@@ -3065,12 +3504,19 @@ final class AgentSession {
     queueHeldByInterrupt = !resending
     isTurnActive = false
     interruptedTurn = true
+    if let codex {
+      cancelCodexDecisions()
+      isTurnActive = true
+      codex.interrupt()
+      onStateChange?()
+      return
+    }
     // Leaving any kind of request unanswered would strand the engine, so reply first.
     if pendingApproval != nil { resolveApproval(allow: false) }
     if pendingGrant != nil { resolveGrant(nil) }
     if let question = pendingQuestion {
       pendingQuestion = nil
-      runner?.respondDeny(
+      claude?.respondDeny(
         requestID: question.requestID, message: "The user dismissed the question.")
     }
     runner?.interrupt()
@@ -3085,6 +3531,12 @@ final class AgentSession {
     let asked = self.deliberateStop
     self.deliberateStop = false
     // Read before the runner goes: the tail lives on it.
+    if engine == .codex {
+      finishCodexStream()
+      codexRequests = []
+      activeCodexTool = nil
+      if status == 127 { CodexAvailability.shared.update(.missing) }
+    }
     let stderr = self.runner?.lastError
     self.runner = nil
     if self.isSideChat {
@@ -3135,8 +3587,8 @@ final class AgentSession {
     self.pendingApproval = nil
     self.pendingQuestion = nil
     self.declinePendingGrant()
-    // The turn is over and nothing can deliver what was queued, so drop it rather than
-    // firing it into a fresh process on the next start.
+    // A stopped session keeps queued input for review, including messages whose delivery the
+    // engine never confirmed.
     self.isTurnActive = false
     // An interrupt still waiting on its turn's `result` waits for good: the next engine's first
     // turn is not the one that was cut, and must not end as `.cutByYou`.
@@ -3147,7 +3599,11 @@ final class AgentSession {
     self.pendingReset = nil
     // Its subagents were the process's; nothing is left to report how they ended.
     self.backgroundTasks.removeAll()
-    self.queuedMessages.removeAll()
+    // What was typed ahead outlives the process, on either agent, and waits for your send: the
+    // turn it was queued behind is gone.
+    for index in self.queuedMessages.indices {
+      self.queuedMessages[index].requiresExplicitSend = true
+    }
     self.queueHeldByInterrupt = false
     // A deliberate respawn of a not-yet-sent session to pick up a launch-only setting (effort):
     // reset to the un-started state and let the next send bring it back. Crucially NOT detached —
@@ -3168,8 +3624,8 @@ final class AgentSession {
       // Resume only if there is a transcript to resume onto. A New Session cycled before its
       // first send wrote none, so it must come back as a fresh id, not `--resume` a file that
       // does not exist.
-      if let url = self.lastKnownWorktree {
-        self.isDetached = ClaudeSessionStore.isResumable(id: self.id, worktree: url)
+      if self.lastKnownWorktree != nil {
+        self.isDetached = resumable
       }
       self.onStateChange?()
       self.onNeedsStart?()
@@ -3193,8 +3649,8 @@ final class AgentSession {
     // would go on failing after its cause was fixed. Same question `pendingRestart` asks
     // above, for the same reason. (The signed-out branch already returned — it never
     // initialized, so there is nothing to resume either.)
-    if let url = self.lastKnownWorktree {
-      self.isDetached = ClaudeSessionStore.isResumable(id: self.id, worktree: url)
+    if self.lastKnownWorktree != nil {
+      self.isDetached = resumable
     } else {
       self.isDetached = true
     }
@@ -3206,10 +3662,11 @@ final class AgentSession {
     // the person's stop said so when it was asked, and hukan's own teardowns say nothing.
     if !asked { self.downReason = .exited }
     if status != 0 && !asked {
-      var message = "claude exited (status \(status))"
+      var message = "\(engine.rawValue) exited (status \(status))"
       if let reason = stderr, !reason.isEmpty { message += "\n\(reason)" }
       self.append(Transcript.error(message))
       self.onEngineFailed?(message)
+      if engine == .codex, status == 127 { onCodexMissing?() }
     }
     self.onStateChange?()
   }
@@ -3275,6 +3732,7 @@ final class AgentSession {
   /// process is truly gone, never two engines on one transcript. A session with no live engine has
   /// nothing to cycle, so this just brings it up.
   func restart() {
+    guard canRestart else { return }
     guard runner != nil else {
       onNeedsStart?()
       return
@@ -3310,9 +3768,18 @@ final class AgentSession {
   /// session on one shared deadline — the background waiters `stop()` spawns would die with
   /// the process before ever escalating. These expose the three ends of that sequence; the
   /// final SIGKILL is what keeps a mid-turn engine from being orphaned to launchd on our exit.
-  func beginStop() { runner?.closeInput() }
-  func forceStop() { runner?.forceTerminate() }
-  func killStop() { runner?.forceKill() }
+  func beginStop() {
+    codexRollback?.closeInput()
+    runner?.closeInput()
+  }
+  func forceStop() {
+    codexRollback?.forceTerminate()
+    runner?.forceTerminate()
+  }
+  func killStop() {
+    codexRollback?.forceKill()
+    runner?.forceKill()
+  }
 
   /// Where an `EnterWorktree` put the session. The result's structured half says it as a field
   /// (`worktreePath`, `tool_use_result` on the stream), and that is read first: the sentence is
@@ -3455,6 +3922,9 @@ final class AgentSession {
     guard NSMaxRange(range) <= transcript.length else { return }
     if let start = streamStart, NSMaxRange(range) <= start {
       streamStart = start + replacement.length - range.length
+    }
+    if let start = codexTailStart, NSMaxRange(range) <= start {
+      codexTailStart = start + replacement.length - range.length
     }
     transcript.replaceCharacters(in: range, with: replacement)
     onEdit?(range, replacement)
@@ -3691,7 +4161,7 @@ final class AgentSession {
       guard request["subtype"] as? String == "can_use_tool" else {
         // `request_user_dialog` and friends have no surface here yet. Cancelling is
         // the reply that lets the agent carry on instead of hanging.
-        runner?.declineControlRequest(id: requestID, cancelled: true)
+        claude?.declineControlRequest(id: requestID, cancelled: true)
         return
       }
       let toolName = request["tool_name"] as? String ?? "tool"
@@ -3700,7 +4170,7 @@ final class AgentSession {
       // asking is the checkout. Anything past that is refused, and the model is told why rather
       // than left to try again.
       if isSideChat {
-        runner?.respondDeny(
+        claude?.respondDeny(
           requestID: requestID,
           message:
             "\(toolName) needs the user's approval, which a side chat cannot ask for. Side chats "
@@ -3722,7 +4192,7 @@ final class AgentSession {
         || toolName.hasPrefix("mcp__\(SessionManagementMCP.serverName)__")
         || toolName.hasPrefix("mcp__\(TurnPlanMCP.serverName)__")
       {
-        runner?.respond(requestID: requestID, allow: true, updatedInput: input)
+        claude?.respond(requestID: requestID, allow: true, updatedInput: input)
         return
       }
       // AskUserQuestion arrives here too (stdio has no dialog channel), but it is a set of
@@ -3817,9 +4287,12 @@ final class AgentSession {
       onStateChange?()
       refreshCostEstimate()
       // A side chat has no transcript to price, but its engine keeps the running total itself.
-      if isSideChat, let total = event.payload["total_cost_usd"] as? Double { costUSD = total }
+      if isSideChat, let total = event.payload["total_cost_usd"] as? Double { cost.usd = total }
       refreshContextUsage()
       hasEndedTurn = true
+      if !failed, let result = event.payload["result"] as? String, !result.isEmpty {
+        lastAnswer = result
+      }
       onTurnEnded?(event.payload["result"] as? String, failed)
 
     case "system" where event.subtype == "commands_changed":
@@ -3996,5 +4469,582 @@ extension Sequence where Element == AgentSession {
   /// that row must reach it, not the row it was cleared from.
   func first(answering id: UUID) -> AgentSession? {
     first { $0.id == id } ?? first { $0.answers(to: id) }
+  }
+}
+
+// MARK: - Codex
+
+extension AgentSession {
+  func startCodex(at url: URL, process: Process = Process()) {
+    guard engine == .codex, runner == nil, !codexWriterPresent, !changingCodexConversation else {
+      return
+    }
+    lastKnownWorktree = url
+    if let reason = engine.unavailableReason {
+      append(Transcript.error(reason))
+      downReason = .launchFailed
+      onStateChange?()
+      return
+    }
+    codexHistoryDirty = false
+    codexFollowAnchor = nil
+    codexTailStart = nil
+    codexPlanBase = nil
+    let session = CodexSession(directory: url, process: process, sideChat: isSideChat)
+    session.sandbox = isSideChat ? .readOnly : codexSandbox
+    session.skills = codexSkills
+    session.model = model
+    session.effort = effort
+    session.onReady = { [weak self, weak session] thread, resolved in
+      guard let self else { return }
+      if self.isSideChat {
+        self.codexFork = nil
+        self.reportedModel = resolved
+        self.onStateChange?()
+        return
+      }
+      // A fresh, empty thread has no history to resume yet. Publish it to the notes only
+      // when Codex acknowledges its first turn. A fork is persistent from the outset.
+      if self.codexThread != nil || self.codexFork != nil {
+        let inherited = self.codexFork != nil && self.hasLoadedHistory
+        self.codexThread = thread
+        self.codexFork = nil
+        if inherited, let session {
+          let reads = self.planReads
+          CodexHistory.read(thread: thread, directory: url, reader: session.server) {
+            [weak self] result in
+            guard let self, self.codexThread?.id == thread.id, case .success(let turns) = result
+            else { return }
+            self.landPlanRead(CodexHistory.planEvents(in: turns), reads: reads)
+          }
+        }
+      } else {
+        self.openingThread = thread
+      }
+      self.adoptEngineTitle(thread.title)
+      self.reportedModel = resolved
+      self.onStateChange?()
+    }
+    session.onModels = { [weak self] in self?.takeModels($0) }
+    // A resumed thread reported its last turn's model, which may be an override; on Default the
+    // next turn runs on the resolved default, so that is what is shown and what the effort is
+    // checked against.
+    // Shown only: the effort is checked when a live roster lands, which comes right after.
+    session.onDefaultModel = { [weak self] resolved in
+      guard let self, self.model == "default" else { return }
+      self.reportedModel = resolved
+      self.onStateChange?()
+    }
+    session.onUsage = { [weak self] usage in self?.takeCodexUsage(usage) }
+    session.onCost = { [weak self, weak session] report in
+      guard let self, let session, self.codex === session else { return }
+      self.takeCodexCost(report)
+    }
+    session.onLoginRequired = { [weak self] in self?.handleSignedOut() }
+    session.onFailure = { [weak self] message in
+      guard let self else { return }
+      self.append(Transcript.error(message))
+      self.onEngineFailed?(message)
+    }
+    session.onRejected = { [weak self] text, attachments, message, steering in
+      guard let self else { return }
+      // A turn that never opened takes the lines queued behind it with it: each was typed for
+      // after that turn — in the checkout a failed move would have reached — so none may go out
+      // on its own behind the next, unrelated turn.
+      if !steering {
+        for index in self.queuedMessages.indices {
+          self.queuedMessages[index].requiresExplicitSend = true
+        }
+      }
+      self.queuedMessages.insert(
+        QueuedMessage(text: text, attachments: attachments, requiresExplicitSend: true), at: 0)
+      if !steering {
+        self.isTurnActive = false
+        self.interruptedTurn = false
+        if self.state != .signedOut { self.state = .failed }
+        self.lastTurnEnd = .failed
+      }
+      self.append(Transcript.error(message))
+      self.onStateChange?()
+    }
+    session.onEvent = { [weak self] method, params in self?.applyCodex(method, params) }
+    session.onSubagents = { [weak self] agents in
+      guard let self else { return }
+      let settled = !self.isTurnActive && !self.backgroundTasks.isEmpty && agents.isEmpty
+      self.backgroundTasks = agents.map {
+        RunningSubagent(id: $0.id, description: $0.description, lastTool: $0.lastTool)
+      }
+      if !self.isTurnActive, self.state == .running, agents.isEmpty { self.state = .idle }
+      self.onStateChange?()
+      if settled { self.onSubagentsSettled?() }
+    }
+    session.onTool = { [weak self] key, call, done in
+      guard let self else { return done(.error("The session has closed.")) }
+      if call.server == TurnPlanMCP.serverName {
+        if call.name == TurnPlanMCP.updatePlanTool {
+          self.applyPlanCall(id: call.toolUseID, input: call.arguments)
+        } else if call.name == TurnPlanMCP.wrapUpTool {
+          self.applyWrapUpCall(id: call.toolUseID, input: call.arguments)
+        }
+      }
+      if call.server == TurnPlanMCP.serverName || call.name == HukanMCP.setTagsTool
+        || call.server == PullRequestMCP.serverName
+      {
+        self.performTool(call, done: done)
+      } else {
+        self.codexRequests.append(.tool(key, call, done))
+        self.presentCodexDecision()
+      }
+    }
+    session.onDecision = { [weak self] decision in
+      guard let self else { return }
+      self.codexRequests.append(.decision(decision))
+      self.presentCodexDecision()
+      self.onStateChange?()
+    }
+    session.onExit = { [weak self] status in
+      self?.openingThread = nil
+      self?.engineExited(status: status)
+    }
+    do {
+      try session.start(resume: codexThread, fork: codexFork)
+      runner = session
+      isDetached = false
+      downReason = nil
+      state = .idle
+    } catch {
+      append(Transcript.error("Could not launch Codex: \(error.localizedDescription)"))
+      downReason = .launchFailed
+      CodexAvailability.shared.refresh()
+    }
+    onStateChange?()
+  }
+
+  private func takeCodexCost(_ report: CodexCostReport?) {
+    guard codexCostReport != report else { return }
+    codexCostReport = report
+    onStateChange?()
+  }
+
+  /// Changes are coalesced while a page is in flight. A row off screen pays nothing
+  /// until its next selection. A writer started here already supplies its own events.
+  func codexHistoryChanged() {
+    guard !hasLiveEngine, !isDeleting, !changingCodexConversation else { return }
+    guard hasLoadedHistory else {
+      codexPreviewGeneration += 1
+      hasAskedForWrapUpPreview = false
+      return
+    }
+    codexHistoryDirty = true
+    if let url = lastKnownWorktree, onReload != nil, codexReader != nil {
+      loadCodexHistory(at: url)
+    }
+  }
+
+  private func finishedCodexRead() {
+    readingCodex = false
+    if codexHistoryDirty { codexHistoryChanged() }
+    if !readingCodex { onStateChange?() }
+  }
+
+  private func loadCodexHistory(at url: URL) {
+    guard !changingCodexConversation else { return }
+    if isOfflinePreview && engine.unavailableReason == nil && codexTurnsSeen.isEmpty {
+      isOfflinePreview = false
+      hasLoadedHistory = false
+      startOver()
+      title = codexThread?.title
+    }
+    // An external send can append a note or even complete a turn before the first open.
+    // Insert saved history above it, excluding turns already rendered from the live stream.
+    guard let thread = codexThread, !readingCodex else { return }
+    guard CodexAvailability.shared.status != .checking else { return }
+    let follow = hasLoadedHistory
+    if follow && (!codexHistoryDirty || hasLiveEngine || codexReader == nil) { return }
+    let anchor = follow ? (codexFollowAnchor ?? lastRecordUUID) : nil
+    let prior = lastStamp
+    readingCodex = true
+    codexHistoryDirty = false
+    hasLoadedHistory = true
+    let offline = engine.unavailableReason != nil
+    isOfflinePreview = offline
+    let generation = historyGeneration
+    let costRead = UUID()
+    historyCostRead = costRead
+    let cursor = codexUsageCursor
+    let render: (Result<[[String: Any]], CodexServer.Failure>) -> Void = { [weak self] result in
+      guard let self else { return }
+      guard self.codexThread?.id == thread.id, self.historyGeneration == generation,
+        !follow || !self.hasLiveEngine
+      else { return self.finishedCodexRead() }
+      switch result {
+      case .failure(let failure):
+        if !follow {
+          self.append(Transcript.error("Could not read Codex history. \(failure.message)"))
+        }
+        self.finishedCodexRead()
+      case .success(let turns):
+        let continuing = anchor != nil && turns.first?["id"] as? String == anchor
+        let seen = follow ? [] : self.codexTurnsSeen
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+          let usage = CodexHistory.usage(thread, after: continuing ? cursor : nil)
+          let history = CodexHistory.snapshot(
+            turns: turns.dropFirst(continuing ? 1 : 0).filter {
+              !seen.contains($0["id"] as? String ?? "")
+            },
+            after: continuing ? anchor : nil)
+          let cut = continuing ? 0 : max(0, history.records.count - Self.historySliceCount)
+          let prefix = Array(history.records.prefix(cut))
+          // Opening a busy thread can land halfway through a turn. Remember the
+          // boundary now so every subsequent write doesn't reload the entire file.
+          // A cut inside that same turn still needs a full refresh of pendingPrefix.
+          let stable = history.completedPrefix.flatMap {
+            history.lastTurn == nil && $0.count >= cut ? $0 : nil
+          }
+          let split = stable?.count ?? history.records.count
+          let before = continuing ? prior : Self.lastStamp(of: prefix)
+          let fixed = Array(history.records[cut..<split])
+          let rendered = NSMutableAttributedString(
+            attributedString: Transcript.render(fixed, previousStamp: before))
+          let fixedLength = rendered.length
+          let fixedStamp = Self.lastStamp(of: fixed) ?? before
+          if stable != nil {
+            rendered.append(
+              Transcript.render(Array(history.records[split...]), previousStamp: fixedStamp))
+          }
+          DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            defer { self.finishedCodexRead() }
+            guard self.codexThread?.id == thread.id, self.historyGeneration == generation,
+              !follow || !self.hasLiveEngine
+            else { return }
+            if continuing {
+              // The last turn may still be growing. Replace only that provisional suffix.
+              let start = self.codexTailStart ?? self.transcript.length
+              let range = NSRange(location: start, length: self.transcript.length - start)
+              if range.length > 0 {
+                self.transcript.replaceCharacters(in: range, with: rendered)
+                self.onReplace?(range, rendered)
+              } else if rendered.length > 0 {
+                self.append(rendered)
+              }
+              self.codexTailStart = history.lastTurn == nil ? start : nil
+              self.codexFollowAnchor = history.lastTurn == nil ? anchor : nil
+            } else {
+              if follow {
+                self.historyGeneration += 1
+                self.isLoadingEarlier = false
+                self.codexFollowAnchor = nil
+                self.codexTailStart = nil
+                self.lastAnswer = nil
+                self.transcript.setAttributedString(rendered)
+              } else {
+                self.transcript.insert(rendered, at: 0)
+              }
+              self.pendingPrefix = prefix
+            }
+            if let stable, !self.hasLiveEngine {
+              self.codexTailStart = (self.codexTailStart ?? 0) + fixedLength
+              self.codexFollowAnchor = stable.id
+              self.lastStamp = fixedStamp
+            }
+            if offline {
+              self.append(
+                Transcript.note(
+                  "Offline preview. Codex CLI is required for full history and tools."))
+            }
+            if let start = self.streamStart { self.streamStart = start + rendered.length }
+            if follow || self.codexTurnsSeen.isEmpty {
+              self.lastRecordUUID = history.lastTurn
+              if let answer = history.lastAnswer { self.lastAnswer = answer }
+              if history.lastTurn != nil, let stamp = fixedStamp {
+                self.lastStamp = stamp
+              }
+            }
+            if (follow || self.codexTurnsSeen.isEmpty) && !self.isTurnActive {
+              let base = self.codexPlanBase ?? (plan: self.turnPlan, wrapUp: self.wrapUpReplay)
+              let previous = continuing ? base.wrapUp : TurnWrapUp.Replay()
+              let priorPlan = continuing ? base.plan : nil
+              if history.lastTurn == nil && (stable != nil || continuing) {
+                let fixed = Array(history.planEvents.prefix(history.completedPlanEventCount))
+                self.codexPlanBase = (
+                  TurnPlan.replay(fixed, from: priorPlan, wrapUps: previous),
+                  TurnWrapUp.replay(fixed, from: previous)
+                )
+              } else {
+                self.codexPlanBase = nil
+              }
+              self.setTurnPlan(
+                TurnPlan.replay(history.planEvents, from: priorPlan, wrapUps: previous))
+              self.adoptWrapUp(TurnWrapUp.replay(history.planEvents, from: previous))
+              if !self.hasLiveEngine || self.contextUsage == nil {
+                let total = usage?.total
+                let advanced = total != self.codexTotalTokens
+                if advanced && self.historyCostRead == costRead { self.codexCostReport = nil }
+                self.codexUsageCursor = usage
+                self.cost = usage?.cost ?? CostEstimate()
+                self.contextUsage = usage?.context
+                self.codexTotalTokens = total
+                if continuing && advanced { self.onStateChange?() }
+              }
+            }
+            if !continuing { self.onReload?() }
+          }
+        }
+      }
+    }
+    if offline {
+      DispatchQueue.global(qos: .utility).async {
+        let turns = CodexHistory.localTurns(thread, includeImageViews: true) ?? []
+        DispatchQueue.main.async { render(.success(turns)) }
+      }
+    } else {
+      CodexHistory.read(
+        thread: thread, directory: url, reader: codexReader, through: anchor,
+        onUsage: { [weak self] usage in
+          guard let self, self.codexThread?.id == thread.id, self.historyGeneration == generation,
+            !self.hasLiveEngine, self.isDetached
+          else { return }
+          self.takeCodexUsage(usage)
+        },
+        onCost: { [weak self] report in
+          guard let self, self.historyCostRead == costRead,
+            self.codexThread?.id == thread.id, !self.hasLiveEngine
+          else { return }
+          self.historyCostRead = nil
+          self.takeCodexCost(report)
+        }, done: render)
+    }
+  }
+
+  private func presentCodexDecision() {
+    guard let request = codexRequests.first, pendingApproval == nil, pendingQuestion == nil,
+      pendingGrant == nil, activeCodexTool == nil
+    else {
+      return
+    }
+    if case .tool(let key, let call, let reply) = request {
+      let token = UUID()
+      activeCodexTool = token
+      let finish: (HukanMCP.Outcome) -> Void = { [weak self] outcome in
+        guard let self, self.activeCodexTool == token, self.codexRequests.first?.key == key else {
+          return
+        }
+        self.activeCodexTool = nil
+        self.codexRequests.removeFirst()
+        reply(outcome)
+        self.presentCodexDecision()
+        self.onStateChange?()
+      }
+      guard CodexTools.allowed(call, sandbox: codexTurnSandbox) else {
+        return finish(.error("This action is unavailable in the read-only sandbox."))
+      }
+      return performTool(call, done: finish)
+    }
+    guard case .decision(let decision) = request else { return }
+    if decision.questions.isEmpty {
+      pendingApproval = PendingApproval(
+        requestID: decision.key, toolName: decision.toolName, title: decision.title,
+        detail: decision.detail, showsFullDetail: true, input: [:])
+    } else {
+      let questions = decision.questions.map { item in
+        let options = (item["options"] as? [[String: Any]] ?? []).compactMap {
+          option -> QuestionOption? in
+          guard let label = option["label"] as? String else { return nil }
+          return QuestionOption(
+            label: label, description: option["description"] as? String ?? "", preview: "")
+        }
+        return AgentQuestion(
+          header: item["header"] as? String ?? "Codex", question: item["question"] as? String ?? "",
+          options: options, multiSelect: false,
+          allowsOther: options.isEmpty || item["isOther"] as? Bool == true)
+      }
+      pendingQuestion = PendingQuestion(requestID: decision.key, questions: questions)
+    }
+    state = .needsAttention
+    touch()
+  }
+
+  private func answerCodex(_ key: String, allow: Bool, answers: [String] = []) {
+    guard case .decision(let decision) = codexRequests.first, decision.key == key else { return }
+    codexRequests.removeFirst()
+    codex?.server.respond(to: decision.id, result: decision.reply(allow: allow, answers: answers))
+  }
+
+  private func cancelCodexDecisions() {
+    // The card goes with the turn; as on Claude Code's path, a denial is left in the transcript
+    // so the gap where the action would have run does not read as nothing happening.
+    if let approval = pendingApproval {
+      append(Transcript.note("→ denied \(approval.toolName)"))
+    }
+    let cancelled = codexRequests
+    codexRequests = []
+    activeCodexTool = nil
+    declinePendingGrant()
+    for request in cancelled {
+      switch request {
+      case .decision(let decision):
+        codex?.server.respond(to: decision.id, result: decision.reply(allow: false))
+      case .tool(_, _, let reply): reply(.error("The turn was interrupted."))
+      }
+    }
+    pendingApproval = nil
+    pendingQuestion = nil
+    state = .running
+  }
+
+  private func finishCodexStream(text: String? = nil) {
+    flushStreamRender()
+    if let text, !text.isEmpty {
+      if let start = streamStart, start <= transcript.length {
+        let range = NSRange(location: start, length: transcript.length - start)
+        let formatted = Transcript.markdown(text)
+        transcript.replaceCharacters(in: range, with: formatted)
+        onReplace?(range, formatted)
+      } else {
+        markTime()
+        append(Transcript.markdown(text))
+      }
+      append(Transcript.text("\n"))
+    }
+    streamStart = nil
+    codexStreamID = nil
+    releaseHeldUserMessages()
+  }
+
+  func applyCodex(_ method: String, _ params: [String: Any]) {
+    typealias Object = CodexServer.Object
+    switch method {
+    case "compact/failed":
+      append(
+        Transcript.error(params["message"] as? String ?? "Codex could not compact this thread."))
+      state = .idle
+      interruptedTurn = false
+      flushQueue()
+      onStateChange?()
+    case "turn/started":
+      historyCostRead = nil
+      // A turn that ended without `turn/completed` (the server went away) left this set.
+      turnReportedRetry = false
+      if codex?.isCompacting == true { notePrompted() }
+      if var thread = openingThread {
+        hasLoadedHistory = true
+        thread.title = title
+        codexThread = thread
+        openingThread = nil
+      }
+      if let title = codexInitialTitle {
+        codexInitialTitle = nil
+        rename(to: title) { _ in }
+      }
+      if let id = params["turnId"] as? String { codexTurnsSeen.insert(id) }
+      codexTurnAnswer = nil
+      isTurnActive = true
+      state = .running
+      onStateChange?()
+    case "item/agentMessage/delta":
+      guard let id = params["itemId"] as? String, let delta = params["delta"] as? String else {
+        return
+      }
+      if codexStreamID != id { finishCodexStream() }
+      codexStreamID = id
+      pendingStreamText += delta
+      scheduleStreamFlush()
+    case "item/completed":
+      guard let item = params["item"] as? Object, let kind = item["type"] as? String else { return }
+      if kind == "agentMessage" {
+        if let id = codexStreamID, item["id"] as? String != id { finishCodexStream() }
+        let text = item["text"] as? String
+        finishCodexStream(text: text)
+        if item["phase"] as? String != "commentary" { codexTurnAnswer = text }
+      } else if kind != "userMessage", kind != "functionCallOutput",
+        let record = CodexHistory.record(item)
+      {
+        finishCodexStream()
+        markTime()
+        append(Transcript.render([record]))
+      }
+    case "serverRequest/resolved":
+      guard let id = params["requestId"], let key = CodexDecision.key(for: id),
+        let index = codexRequests.firstIndex(where: { $0.key == key })
+      else { return }
+      codexRequests.remove(at: index)
+      if index == 0 {
+        activeCodexTool = nil
+        declinePendingGrant()
+        pendingApproval = nil
+        pendingQuestion = nil
+        state = .running
+        presentCodexDecision()
+        onStateChange?()
+      }
+    case "turn/plan/updated":
+      let steps = (params["plan"] as? [Object] ?? []).compactMap { step -> TurnPlan.Step? in
+        guard let text = step["step"] as? String else { return nil }
+        let status = step["status"] as? String
+        return TurnPlan.Step(
+          content: text,
+          status: status == "completed"
+            ? .completed : status == "inProgress" ? .inProgress : .pending, session: nil)
+      }
+      setTurnPlan(steps.isEmpty ? nil : TurnPlan(steps: steps))
+    case "thread/tokenUsage/updated":
+      guard let usage = params["tokenUsage"] as? Object, let tokens = CodexTokens(usage) else {
+        return
+      }
+      let current = codex?.turnModel ?? currentModel
+      if tokens.record(in: &cost, model: current, runningTotal: &codexTotalTokens) {
+        codexCostReport = nil
+      }
+      if let context = tokens.context { contextUsage = context }
+      onStateChange?()
+    case "thread/name/updated": adoptEngineTitle(params["threadName"] as? String)
+    case "error":
+      guard let message = (params["error"] as? Object)?["message"] as? String else { return }
+      finishCodexStream()
+      if params["willRetry"] as? Bool == true {
+        // Said once per turn, and worded as Claude Code's retry note is (see the `api_retry`
+        // case): the attempts after the first add nothing, and the turn's own failure line
+        // still follows if the retries run out.
+        guard !turnReportedRetry else { return }
+        turnReportedRetry = true
+        append(Transcript.note("The request failed (\(message)) — retrying…"))
+      } else {
+        turnReportedFailure = true
+        append(Transcript.error(message))
+      }
+    case "turn/completed":
+      guard let turn = params["turn"] as? Object else { return }
+      finishCodexStream()
+      codexRequests = []
+      activeCodexTool = nil
+      declinePendingGrant()
+      pendingApproval = nil
+      pendingQuestion = nil
+      let cut = interruptedTurn || turn["status"] as? String == "interrupted"
+      let failed = !cut && turn["status"] as? String != "completed"
+      lastTurnEnd = cut ? .cutByYou : failed ? .failed : .done
+      state = failed ? .failed : backgroundTasks.isEmpty ? .idle : .running
+      lastRecordUUID = cut || failed ? nil : turn["id"] as? String
+      if cut { append(Transcript.note("Interrupted")) }
+      if failed, !turnReportedFailure {
+        append(
+          Transcript.error(
+            (turn["error"] as? Object)?["message"] as? String
+              ?? "Stopped (\(turn["status"] as? String ?? "unknown"))"))
+      }
+      let answer = cut || failed ? nil : codexTurnAnswer
+      if !failed && !cut { endPlanTurn() }
+      if let answer { lastAnswer = answer }
+      turnReportedFailure = false
+      turnReportedRetry = false
+      interruptedTurn = false
+      hasEndedTurn = true
+      refreshCostEstimate()
+      flushQueue()
+      onStateChange?()
+      onTurnEnded?(answer, failed)
+    default: break
+    }
   }
 }

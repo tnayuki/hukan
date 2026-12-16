@@ -10,15 +10,11 @@ advance and which to drop.
 above the composer; the desk on the right showing a commit's diff, with the worktree's files
 beside it](docs/hukan.png)
 
-## No multi SCM. No multi coding agent. No multi platform.
+## Claude Code and Codex on macOS
 
-git, Claude Code, macOS — because that is what I use. Each of those is what buys the next line:
-
-- **No multi SCM** — a worktree *is* the model. One worktree, one task, one agent; a repository
-  is whatever `git rev-parse --git-common-dir` answers, and hukan stores no list of either.
-- **No multi coding agent** — hukan reads Claude Code's own transcripts and task store, so a
-  session outlives the app that showed it.
-- **No multi platform** — AppKit, and nothing under it.
+A repository is whatever `git rev-parse --git-common-dir` answers. Its worktrees come from git,
+and each worktree can hold Claude Code and Codex sessions side by side. Each CLI owns its
+conversations. The window is built with AppKit.
 
 No LSP, no debugger, no multiple cursors, no plugin API. External tools do those better, and
 leaving them out is what keeps hukan small enough for one person to hold in their head. What is
@@ -46,12 +42,47 @@ and going back to a session takes its desk with it. A session deleted since, or 
 worktree git no longer lists, is stepped over. The history is the window's and is not kept across
 a relaunch.
 
-**Agents.** `claude -p` kept resident per session, talking both ways: text token by token, tool
-calls as they are made, several sessions at once with the rail showing each one's state. Escape
+**Choose an agent.** New Session and New Scratch Session start Claude Code. With Codex CLI
+installed, the rail's `+` offers both agents. File and the rail's context menus also have
+separate Codex actions. Those actions stay disabled until hukan finds a usable
+`codex app-server` on your login shell's PATH. The choice lasts for the conversation.
+Each session on the rail shows its agent's logo with the status symbol at the lower right.
+Hover for the agent name and status. Type `Codex` or `Claude` in the rail's search field to
+match the agent name alongside titles and tags. A message sent while a session is signed out
+or cannot start stays on its queue, marked Held, for you to send again.
+
+**A second opinion.** Select text in a conversation and right-click *Quote Selection in
+Codex* or *Quote Selection in Claude Code*. You can also right-click a row to quote its last
+answer. Choose a new session or a session in the same checkout. The quote, labelled with its
+source, goes into the destination's composer after any existing draft. Edit it and add your
+question before sending. Quote the answer back into the original session to continue there.
+Both agents can see the files saved in that checkout. Use separate worktrees for independent
+edits.
+
+**Codex.** A row marked Codex uses its own `codex app-server` process. Choose Workspace write
+(the default) or Read-only sandbox in the composer. The setting takes effect on the next
+turn. A command approval shows Codex's question above the full command. A restored
+window remembers each conversation's last model and effort choices, so you can use
+`/effort` before sending the next message. A model switch keeps your chosen level
+when the new model supports it. Send now adds instructions to the active turn.
+A message marked Held needs an explicit send.
+Fork cuts between completed turns.
+The rail also finds interactive Codex threads started elsewhere at the root of an open
+checkout once the CLI indexes them. You can read along while another process holds a thread and continue
+after it releases the thread. With the CLI missing, known threads keep their
+notes and scratch folders, and the recorded file can supply a text preview. A thread's
+complete history, including inherited turns, comes from the CLI. Archive stays local.
+Delete asks Codex to delete the thread and its spawned subagents. Codex uses forks for
+temporary read-only side chats and rollback. Mods and Remote Control require Claude Code.
+
+**Agents.** Each Claude Code session keeps `claude -p` running. Both engines stream text and
+show tool results, with the rail showing each one's state. Escape
 or the composer's stop button interrupts a turn. A line sent while the agent is working waits
 above the composer for the turn to end, each with its own send-now, edit and delete; Return on
 the empty composer sends the last one queued now. Interrupting the turn keeps them: they go on
-waiting for you rather than opening the next turn. A session's rail row starts, stops, restarts
+waiting for you rather than opening the next turn. Lines left when the engine stops, or brought
+back by a relaunch, come back Held. While an approval or a question waits, sending a queued line
+now drops that decision and opens the next turn with the line. A session's rail row starts, stops, restarts
 and deletes it, or archives it out of the way; a stopped session resumes on the next send. The
 rail takes several rows at once, and one act reaches all of them. A turn that leaves a subagent
 working in the background does not show the green check: the row stays working until the
@@ -60,7 +91,7 @@ subagent has reported back and the agent has answered.
 **A turn that failed.** The rail says so rather than showing the green check of a turn that
 went fine — an unreachable API, a prompt too long, an engine that gave up — and the transcript
 carries the engine's own sentence about it, drawn as an error rather than as something the agent
-said. A request being retried says so too, once: the engine retries up to ten times with a
+said. A request being retried says so too. Claude Code retries up to ten times with a
 growing delay, and the note is what keeps three minutes of silence from reading as a hang.
 
 **Approvals.** A tool call the agent is not already allowed to make becomes a card above the
@@ -68,7 +99,7 @@ composer. Allow, Deny, or Escape answers it. Never modal.
 
 **Questions.** The agent's own question is the same kind of card, carrying its options — a click
 answers, checkboxes and a Done when it takes more than one, and an option's sketch of its own
-outcome folds under it. The last row is Other, a field for the answer nobody offered: it takes the
+outcome folds under it. When the question allows free text, the Other field takes the
 keyboard while the card is up, Return sends it with whatever is ticked, and Escape hands the
 keyboard back to the composer — where a line interrupts the question instead of answering it.
 
@@ -95,7 +126,7 @@ it; *Roll Back to Before This Message* cuts this conversation to the same point 
 first. Neither deletes anything, and neither touches the worktree's files. A session another
 process holds can be forked, but not rolled back.
 
-**Side chats.** `/btw` in the composer — with a question or without — or Ask in Side Chat on a
+**Claude Code side chats.** `/btw` in the composer — with a question or without — or Ask in Side Chat on a
 selection in the conversation opens a side chat on the session's desk: a tab holding everything
 the session has said, where you can ask about it without the session hearing. Ask in Side Chat
 quotes the selection in the side chat already open, if there is one, and leaves the question to
@@ -174,9 +205,9 @@ A running session moves to another open repository with its conversation — *Mo
 right-click, which names each repository open in any window and, one level down, its checkouts,
 or its row dragged onto a repository's heading, which means its main checkout. It is how an idea
 worked out in scratch goes into the project made for it: open the project, then move the session
-there. Claude Code makes the move itself, transcript and all, and tells the agent it moved; the
-row, its tags and its desk's file tabs follow, to the window that has the repository. A folder
-Claude Code has not been told to trust is asked about on a card first. Move To is greyed, with the
+there. Codex keeps the thread and its history, and uses the new checkout for the next turn.
+Claude Code moves its transcript and asks on a card first if the folder needs trust. The row,
+its tags and its desk's file tabs follow to the destination window. Move To is greyed, with the
 reason, for a session that is stopped (start it first), working, waiting on you, archived, or open
 in another process. A scratch folder its last session left is removed when nothing is left in
 it, and kept when files were made there. *Move to Scratch*, beside Move To, goes the other way:
@@ -315,6 +346,8 @@ A Markdown link to a local file opens it on the desk. A Markdown image on a line
 own shows a clickable thumbnail when it names a local picture by absolute path or file URL.
 Other images show a link with the description or filename. Web images load only when you
 follow the link.
+When Codex inspects a local image, a thumbnail appears under *View image*. Click it to
+preview the original in Quick Look, or right-click and choose Open to keep it on the desk.
 A bare path stays plain text. Right-clicking one — in a code span or
 on a tool call's line, what a double-click selects, `:120` and all — offers to open the file in
 a tab here, to open it with another application, to look at it in Quick Look, or to reveal it
@@ -374,12 +407,22 @@ and `--wait` returns when the tab closes — which is what hukan's own terminals
 `$EDITOR`: `git commit` opens its message as a tab, caret on line one, ⌘S ⌘W commits, and closing
 without saving aborts. A profile that exports its own `EDITOR` still wins.
 
-**Cost & usage.** A per-session cost estimate in the conversation header (the "if it were
-API-metered" figure) and, beside it, how full that session's context window is — amber past three
-quarters, red past nine tenths, with the breakdown by category in the tooltip. The account-wide
-plan usage sits in the toolbar instead, since it is true of the whole window, and beside it the
-CPU and memory of hukan and every process it spawned, split in the tooltip between hukan itself,
-the Claude Code engines, what those spawned and the terminals, with a process count for each.
+**Cost & usage.** The context gauge shows how full the session's context window is. It turns
+amber past three quarters and red past nine tenths. Hover for a breakdown by category.
+The amount beside the gauge covers the current conversation. Hover over it for the
+source and token counts by model. Claude Code uses API rates. Codex shows reported
+dollar usage when available, then a Codex estimate or an estimate at standard OpenAI
+API rates. A `~` marks a total that left out usage it could not price, on either agent.
+If Codex reports only credits and no dollar
+estimate is available, the amount is shown in `cr`. Your plan determines what you pay.
+
+The title bar shows Codex and Claude usage side by side, regardless of which session
+you select. Each appears when its CLI reports limits. A percentage beside the logo shows
+weekly usage. For example, `32% · 5h 8%` means you have used 32% of the weekly allowance
+and 8% of the five-hour allowance. Hover over either logo or its percentages to see
+that account's periods, remaining allowances, local reset times and model limits.
+The CPU and memory tooltip breaks out hukan, both agents, their child processes and the
+terminals, with a process count for each.
 
 **Remote Control.** An antenna in the conversation header puts that one session on claude.ai/code
 and the Claude mobile app, so a turn you started at the desk can be watched — and answered — from
@@ -399,14 +442,14 @@ comes back off. Turning it off, and a bridge that drops or is refused, say so in
 
 **Sessions.** A restored session reads its conversation back rather than opening empty, and
 switching back to a session lands on the line you left it at — or at the end, if that is where you
-left it. Names are Claude Code's own titles, asked for with the first message — the first line
+left it. Claude Code supplies its own titles, asked for with the first message — the first line
 typed stands in until the answer arrives, and a session that never got one is named the next time
-it is spoken to. A row's dot is filled while a `claude` process is up for it, and then shows how
+it is spoken to. A row's dot is filled while its agent process is up, and then shows how
 the last turn ended (✓ done, ✕ failed, ■ cut by you, ● working) or ! when something waits on
 you. Outlined, it says why the engine is down: ■ you stopped it, ⏸ hukan took it down — after a
 relaunch, the sessions that were running — ✕ it exited on its own, ⚠ it never came up, a dashed
 ring when nothing is known; orange while a next-step box still waits. Restored sessions are not
-started; one another process already holds shows greyed and cannot be started, but still reads
+started. A Claude Code session held by another process shows greyed and cannot be started, but still reads
 and searches, and returns the moment that process exits. A `claude` started outside the window —
 in a terminal, in a worktree open here — joins the rail as it starts, held, and takes its name
 when it writes its first message. A `claude remote-control` server and the sessions it spawns for
@@ -414,7 +457,11 @@ a phone are not rows: neither can be resumed or answered from here. What that wo
 is a worktree, which the rail shows like any other. Opened, its conversation keeps up: what the other process writes
 arrives as it is written, a rollback it makes included.
 
-**Slash commands.** A `/` at the head of the composer opens the engine's own command list — its
+**Slash commands.** Both agents offer `/login` and `/logout`. In Codex, type `/` for
+actions such as `/model`, `/permissions`, `/status` and `/new`. Other actions such as
+`/effort`, `/rename` and `/fork` appear when available. Use `$` or `/skills` to browse
+just the skills available in this checkout. In Claude Code a `/` at the
+head of the composer also opens the engine's own command list — its
 built-ins beside every skill and user command it found, and the commands a mod registers —
 filtered as you type, taken with `⏎` or `⇥`. A skill added on disk shows up once an engine has
 restarted; nothing here keeps a copy.
@@ -425,8 +472,8 @@ offer what you have already asked this repository, matched by how it reads: `ken
 kunrei — `syasin` and `shashin` are one query. A word written in ASCII inside a Japanese sentence
 is matched as itself, so `pr` finds PRを作って. Unlike the command list this one opens with no row
 selected — it comes up over ordinary text, where `⏎` already means send — so an arrow enters it,
-or `⇥` takes the best match outright. Nothing is stored: the prompts are read back out of Claude
-Code's own transcripts.
+or `⇥` takes the best match outright. The prompts come from Claude Code transcripts and
+visible user messages in the Codex threads hukan knows about.
 
 **Markdown.** Rendered on both sides of the conversation, with what you typed tinted and indented.
 An image you sent sits under your words as a thumbnail — pasted here, in the desktop app or on a
@@ -496,11 +543,13 @@ session. It answers while hukan is running and never launches it, and the first 
 let the client's app reach hukan — allow it, or later under System Settings ▸ Privacy & Security ▸
 Automation.
 
-**Sessions working together.** A session can start another in one of its repository's worktrees,
+**Sessions working together.** A session can start another session of its own agent in one of
+its repository's worktrees — a Codex session only once you accept its card —
 with a first message, the way you would with New Session; it joins the rail without taking the
-selection, and its transcript says which session started it. After that they speak through
-Claude Code's own messaging between sessions, and a message one sends another is drawn under the
-sender's name, never as something you typed.
+selection, and its transcript says which session started it. After that Claude Code sessions
+speak through Claude Code's own messaging between sessions, and a message one sends another is
+drawn under the sender's name, never as something you typed. A Codex session hears each of its
+side session's turns as a tool result.
 
 **Mods.** A Claude Code plugin that draws a pane (a mod) draws it on the session's desk, as a
 tab beside the conversation: hukan attaches to the session's engine as a surface, the way the
@@ -624,7 +673,7 @@ programs drawing on the GPU included.
 ### Session lifetime
 
 Nothing leaves the rail by age, and nothing is deleted from disk except by asking — Delete
-Session removes the transcript that *is* the session, permanently. Sessions are discovered from
+Session removes the transcript that *is* the session, permanently. Claude sessions are discovered from
 Claude Code's transcripts, and one that has yet to write a transcript from the live engine that
 holds it, ordered by when you last instructed them, each row saying how long ago that was. *Archive* puts the ones
 you are done with into a folded section at the foot of the repository's rows, whichever worktree
@@ -636,13 +685,13 @@ hidden — and one you send a message to leaves the fold for good, since instruc
 deciding you are not done with it. Several rows can be selected at once, so a batch of finished attempts is one gesture. A
 repository's rows leave when it is closed.
 
-A `/clear` — or leaving plan mode with a cleared context — replaces the conversation, not the
+In Claude Code, `/clear` — or leaving plan mode with a cleared context — replaces the conversation, not the
 session: the row keeps its place, tags and desk, the transcript starts over under a note saying
 the context was cleared, and the next launch resumes the new conversation. The old one is kept,
 and *Resume Previous Conversation* on the row's right-click goes back to it, the one left becoming
 the previous one in turn. Deleting the row deletes the conversations it was cleared of too.
 
-A session is named by Claude Code from the first thing asked of it, and *Rename…* on the row's
+A Claude session is named by Claude Code from the first thing asked of it, and *Rename…* on the row's
 right-click names it by hand. The sheet's *Suggest* asks Claude Code for a name drawn up from the
 conversation so far — its opening and its latest few messages — to keep or edit. The name is
 written into the conversation, so it is the one every list of it shows, `claude --resume`'s
@@ -669,7 +718,11 @@ checks the URL locally before taking it: a GitHub pull request on github.com or 
 signed in to, of the repository the checkout's `origin` names. `unbind_pr` takes one off and
 `get_status` lists them. hukan does not ask GitHub anything, so it shows no pull request's state.
 
-The same right-click also names a session three ways, for handing to something outside the window:
+For Codex, *Copy Session ID* copies the native thread id once Codex has accepted a turn.
+*Copy Transcript Path* is available when the CLI has reported a path. AppleScript and external
+MCP clients keep using the stable hukan row id.
+
+For Claude Code, the same right-click offers three ways to identify the session.
 *Copy Transcript Path* gives the jsonl Claude Code is writing, *Copy Session ID* the id it is
 writing under, and *Copy Agent Name* the name another Claude session sends it a message by. All
 three answer for a session another process is holding — reading a row is not acting on it. The
@@ -689,9 +742,12 @@ brew install --cask hukan
 ```
 
 The cask installs a prebuilt, ad-hoc-signed `Hukan.app` from the tagged GitHub Release and strips
-the Gatekeeper quarantine so it launches; `brew upgrade` follows new versions. hukan spawns the
-Claude Code CLI (`claude`) per session, so
+the Gatekeeper quarantine so it launches. `brew upgrade` follows new versions. For Claude Code
+sessions, hukan starts the Claude Code CLI (`claude`), so
 [install that separately](https://docs.anthropic.com/en/docs/claude-code).
+For Codex sessions, install Codex CLI separately and make `codex` available in the login shell.
+After installing it, switch back to hukan to refresh the check. Use `/login` in the session
+to sign in through the corresponding CLI.
 
 **hukan says when a newer one has been released.** It reads the version out of the cask that
 installs it — one HTTPS GET, hourly, sending nothing — and while that is ahead of the running

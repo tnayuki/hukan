@@ -414,7 +414,13 @@ final class SDWorktree: NSObject {
     }
     switch key {
     case "sessions":
-      let session = controller.makeSession(in: worktree)
+      let engine = SessionEngine.requested(properties["engine"])
+      guard let engine, let session = controller.makeSession(in: worktree, engine: engine) else {
+        let command = NSScriptCommand.current()
+        command?.scriptErrorNumber = errAEEventNotHandled
+        command?.scriptErrorString = engine?.unavailableReason ?? "Expected engine claude or codex."
+        return nil
+      }
       return SDSession(uuid: session.id, workspace: workspace, window: window)
     case "terminals":
       // A terminal is a tab on a session's desk; a worktree with no session has none to hold it.
@@ -472,6 +478,7 @@ final class SDSession: NSObject {
     window.windowController as? WorkspaceWindowController
   }
   var agentSession: AgentSession? { workspace.sessions.first(answering: uuid) }
+  @objc var engine: String { agentSession?.engine.rawValue ?? "" }
 
   @objc var uniqueID: String { uuid.uuidString }
   /// Exposed to AppleScript as the `name` property (see the sdef `<cocoa key="title"/>`).
@@ -501,16 +508,20 @@ final class SDSession: NSObject {
     if let grant = agentSession?.pendingGrant {
       return "browser (\(grant.level.label)): \(grant.title)"
     }
-    guard let approval = agentSession?.pendingApproval else { return "" }
-    return approval.detail.isEmpty ? approval.toolName : "\(approval.toolName): \(approval.detail)"
+    return agentSession?.pendingApproval?.report ?? ""
   }
 
   /// What a `/` would complete in this session's composer — the engine's names, the hand-supplied
   /// `/login` and `/logout` left out. Hidden: it exists so the list is checkable, a mod's commands
   /// included, without opening the panel.
   @objc var slashCommands: String {
-    (agentSession?.availableCommands ?? []).filter(\.isTypeable).map(\.name)
-      .joined(separator: "\n")
+    guard let session = agentSession else { return "" }
+    if session.engine == .codex {
+      return CommandCompletion.codex(for: session)
+        .filter { $0.isTypeable && ($0.isCodexSkill || !["login", "logout"].contains($0.name)) }
+        .map { $0.isCodexSkill ? $0.spelling : $0.name }.joined(separator: "\n")
+    }
+    return session.availableCommands.filter(\.isTypeable).map(\.name).joined(separator: "\n")
   }
 
   /// The agent's own task list — the one the card draws (`AgentSession.listedTasks`) — one line a
@@ -548,8 +559,10 @@ final class SDSession: NSObject {
   /// A folded family's row may show what is inside it instead; that is the row's, not the session's.
   @objc var dot: String { agentSession?.dot.label ?? "" }
   /// Another live process owns this session's engine; hukan will not start it until that process
-  /// exits. `held by pid` gives the owner for a scripted check.
-  @objc var heldElsewhere: Bool { agentSession?.heldByPID != nil }
+  /// exits. `held by pid` gives the owner for a scripted check — a Claude Code one only: Codex's
+  /// thread lock is a `flock`, which names no owner, and finding one by scanning every process's
+  /// open files was judged not worth it for a property only verification scripts read.
+  @objc var heldElsewhere: Bool { agentSession?.isHeldElsewhere == true }
   @objc var heldByPID: Int { agentSession?.heldByPID.map(Int.init) ?? 0 }
   /// The tags, one a line. Writable, through the same path the rail's editor takes, so a script
   /// can check that a tag reaches the row and survives a relaunch without clicking at coordinates.
@@ -596,8 +609,11 @@ final class SDSession: NSObject {
   @objc(handleStartScriptCommand:)
   func handleStart(_ command: NSScriptCommand) -> Any? {
     guard let session = agentSession else { return command.fail("no such session") }
-    if session.heldByPID != nil { return command.fail("session is held by another process") }
+    if session.isHeldElsewhere { return command.fail("session is held by another process") }
     guard !session.isRunning else { return command.fail("session is already running") }
+    guard session.canStart else {
+      return command.fail(session.engine.unavailableReason ?? "The session is being deleted.")
+    }
     controller?.startSessionFromRail(session)
     return "ok"
   }
@@ -619,6 +635,7 @@ final class SDSession: NSObject {
     guard let session = agentSession, let controller else {
       return command.fail("no such session")
     }
+    if let reason = session.engine.unavailableReason { return command.fail(reason) }
     guard let point = forkPoint(command, in: session) else { return nil }
     guard
       let forked = controller.forkSession(
@@ -635,7 +652,12 @@ final class SDSession: NSObject {
     guard let session = agentSession, let controller else {
       return command.fail("no such session")
     }
+    if let reason = session.engine.unavailableReason { return command.fail(reason) }
     guard session.canRollBack else {
+      if session.engine == .codex {
+        return command.fail(
+          "Codex needs an idle, loaded thread, no queued messages and no other writer.")
+      }
       return command.fail(
         "session is held by another process; close it there, or fork instead")
     }

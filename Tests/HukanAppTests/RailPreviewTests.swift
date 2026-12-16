@@ -18,6 +18,10 @@ final class RailPreviewTests: XCTestCase {
 
     let rail = SessionRailViewController()
     let workspace = Self.sampleWorkspace()
+    let codex = AgentSession(worktreeID: workspace.sessions[0].worktreeID, engine: .codex)
+    codex.title = "Check the account limits"
+    codex.lastInstructedAt = Date(timeIntervalSinceNow: -90)
+    workspace.sessions.append(codex)
     // The working session has sent two subagents off, so the line their row adds is on view.
     let working = workspace.sessions[3]
     for (id, what, tool) in [

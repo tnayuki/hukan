@@ -3,8 +3,8 @@ import Foundation
 /// `ccd_session_mgmt`'s two reading tools: a page of another session's transcript
 /// (`list_events`) and a search across the window's transcripts (`search_session_transcripts`).
 ///
-/// Both read Claude Code's store, as the transcript pane and the rail's search do, and through the
-/// same parse (`ClaudeSessionStore.history`): the live branch of the session's current
+/// Both read the calling engine's own store, as the transcript pane and the rail's search do.
+/// For Claude, `ClaudeSessionStore.history` returns the live branch of the session's current
 /// conversation, so a rolled-back branch, a subagent's sidechain and a conversation a reset
 /// replaced are none of them read. Reading asks nobody — the desktop app asks only in managed
 /// deployments, which hukan has none of — and a session another process holds is read like any
@@ -199,10 +199,32 @@ extension WorkspaceWindowController {
       .nilIfEmpty
     let title = "\u{201C}\(SessionReading.oneLine(target.title ?? "New session"))\u{201D}"
     let sessionID = ClaudeSessionStore.name(target.id)
-    guard let home = workspace.transcriptHome(of: target) else {
+    guard let home = workspace.historyDirectory(of: target) else {
       return done(.text("\(title) has no transcript to read: its worktree is not in this window."))
     }
     let id = target.id
+    if target.engine == .codex {
+      guard let thread = target.codexThread else {
+        return done(.text("\(title) has no transcript yet."))
+      }
+      let render: ([CodexServer.Object]?) -> Void = { turns in
+        DispatchQueue.global(qos: .userInitiated).async {
+          let outcome: HukanMCP.Outcome
+          if let turns = turns ?? CodexHistory.localTurns(thread, includeImageViews: true) {
+            outcome = Self.eventsPage(
+              CodexHistory.snapshot(turns: turns).records, limit: limit, before: before,
+              heading: "\(title) (session_id \(sessionID))")
+          } else {
+            outcome = .error("Could not read this Codex thread.")
+          }
+          DispatchQueue.main.async { done(outcome) }
+        }
+      }
+      if target.engine.unavailableReason != nil { return render(nil) }
+      return CodexHistory.read(thread: thread, directory: home, reader: target.codexReader) {
+        render(try? $0.get())
+      }
+    }
     DispatchQueue.global(qos: .userInitiated).async {
       let outcome: HukanMCP.Outcome
       if let history = ClaudeSessionStore.history(id: id, worktree: home) {
@@ -267,20 +289,23 @@ extension WorkspaceWindowController {
       limit = min(number.intValue, Tool.searchMaxLimit)
     }
     // Snapshotted here: a session is not to be touched off the main thread.
-    let candidates: [(id: UUID, title: String, label: String, archived: Bool, home: URL)] =
-      workspace.sessions
-      .filter { session in
-        session !== caller && (includeArchived || !workspace.isArchived(session))
-      }
-      .sorted { lastActivity(of: $0) > lastActivity(of: $1) }
-      .compactMap { session in
-        guard let home = workspace.transcriptHome(of: session) else { return nil }
-        return (
-          session.id, session.title ?? "New session",
-          SessionRailViewController.searchLabel(of: session),
-          workspace.archivedSessionIDs.contains(session.id), home
-        )
-      }
+    let isCodex = caller.engine == .codex
+    let candidates:
+      [(id: UUID, title: String, label: String, archived: Bool, home: URL, thread: CodexThread?)] =
+        workspace.sessions
+        .filter { session in
+          session !== caller && session.engine == caller.engine
+            && (includeArchived || !workspace.isArchived(session))
+        }
+        .sorted { lastActivity(of: $0) > lastActivity(of: $1) }
+        .compactMap { session in
+          guard let home = workspace.transcriptHome(of: session) else { return nil }
+          return (
+            session.id, session.title ?? "New session",
+            SessionRailViewController.searchLabel(of: session),
+            workspace.archivedSessionIDs.contains(session.id), home, session.codexThread
+          )
+        }
     DispatchQueue.global(qos: .userInitiated).async {
       var hits: [[String: Any]] = []
       var stoppedShort = false
@@ -290,8 +315,14 @@ extension WorkspaceWindowController {
           stoppedShort = true
           break
         }
-        let records =
-          ClaudeSessionStore.history(id: candidate.id, worktree: candidate.home)?.records ?? []
+        let records: [HistoryRecord]
+        if isCodex {
+          let turns = candidate.thread.flatMap { CodexHistory.localTurns($0) } ?? []
+          records = CodexHistory.snapshot(turns: turns).records
+        } else {
+          records =
+            ClaudeSessionStore.history(id: candidate.id, worktree: candidate.home)?.records ?? []
+        }
         guard
           let match = SessionReading.firstMatch(
             of: query, label: candidate.label, title: candidate.title, in: records)

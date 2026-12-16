@@ -339,6 +339,113 @@ final class SessionManagementTests: XCTestCase {
     XCTAssertTrue(usage["context"] is NSNull)
   }
 
+  @MainActor
+  func testCodexToolsCannotCrossEnginesOrInheritClaudeAuto() throws {
+    let f = fixture()
+    let caller = AgentSession(worktreeID: f.main.id, engine: .codex)
+    let target = AgentSession(worktreeID: f.main.id, engine: .codex)
+    f.workspace.sessions += [caller, target]
+    let named = ["session_id": id(target)]
+    XCTAssertEqual(
+      try rows(call(f, "list_sessions", from: caller)).compactMap { $0["sessionId"] as? String },
+      [id(target)])
+    XCTAssertFalse(call(f, "get_session", ["session_id": id(f.caller)], from: caller).ok)
+    XCTAssertFalse(call(f, "get_session", named).ok)
+    XCTAssertEqual(
+      try object(call(f, "get_session", ["session_id": "self"], from: caller))["permissionMode"]
+        as? String, "workspace-write")
+    let request = call(f, "archive_session", named, from: caller)
+    XCTAssertNil(request.outcome)
+    XCTAssertNotNil(caller.pendingGrant?.consent)
+    caller.resolveGrant(nil)
+    XCTAssertFalse(f.workspace.isArchived(target))
+    let setting = ["session_id": id(target), "mode": "read-only"]
+    let change = call(f, "set_session_permission_mode", setting, from: caller)
+    XCTAssertNil(change.outcome)
+    XCTAssertEqual(target.codexSandbox, .workspaceWrite)
+    caller.resolveGrant(.drive)
+    XCTAssertTrue(change.ok)
+    XCTAssertEqual(target.codexSandbox, .readOnly)
+    XCTAssertEqual(target.permissionMode, .auto)
+    XCTAssertFalse(
+      call(
+        f, "set_session_permission_mode", ["session_id": id(target), "mode": "auto"], from: caller
+      ).ok)
+    XCTAssertFalse(call(f, "set_remote_control", named, from: caller).ok)
+    caller.codexSandbox = .readOnly
+    XCTAssertFalse(call(f, "archive_session", named, from: caller).ok)
+    XCTAssertNil(caller.pendingGrant)
+    target.applyCodex(
+      "thread/tokenUsage/updated",
+      [
+        "tokenUsage": [
+          "modelContextWindow": 1000, "total": ["totalTokens": 770], "last": ["totalTokens": 330],
+        ]
+      ])
+    let usage = try object(call(f, "get_usage", named, from: caller))
+    XCTAssertEqual((usage["context"] as? [String: Any])?["percent"] as? Int, 33)
+    XCTAssertEqual(usage["threadTotalTokens"] as? Int, 770)
+    XCTAssertTrue(usage["plan"] is NSNull)
+  }
+
+  @MainActor
+  func testCodexConsentCannotFollowAChangedConversationOrSandbox() {
+    let f = fixture()
+    let caller = AgentSession(worktreeID: f.main.id, engine: .codex)
+    let target = AgentSession(worktreeID: f.main.id, engine: .codex)
+    f.workspace.sessions += [caller, target]
+    target.codexThread = CodexThread(id: "original", cwd: root.path)
+    let archive = call(f, "archive_session", ["session_id": id(target)], from: caller)
+    XCTAssertNotNil(caller.pendingGrant)
+    target.clearCodexConversation()
+    XCTAssertNil(target.codexThread)
+    caller.resolveGrant(.drive)
+    XCTAssertTrue(archive.text.contains("conversation changed"), archive.text)
+    XCTAssertFalse(f.workspace.isArchived(target))
+    let change = call(
+      f, "set_session_permission_mode",
+      ["session_id": id(target), "mode": "read-only"], from: caller)
+    XCTAssertNotNil(caller.pendingGrant)
+    caller.codexSandbox = .readOnly
+    caller.resolveGrant(.drive)
+    XCTAssertTrue(change.text.contains("read-only sandbox"), change.text)
+    XCTAssertEqual(target.codexSandbox, .workspaceWrite)
+  }
+
+  @MainActor
+  func testCodexTranscriptToolsUseVisibleEventsFromTheTargetThreadOnly() throws {
+    let status = CodexAvailability.shared.status
+    CodexAvailability.shared.update(.missing)
+    defer { CodexAvailability.shared.update(status) }
+    let f = fixture()
+    let caller = AgentSession(worktreeID: f.main.id, engine: .codex)
+    let target = AgentSession(worktreeID: f.main.id, engine: .codex)
+    f.workspace.sessions += [caller, target]
+    let path = root.appendingPathComponent("rollout.jsonl")
+    try #"""
+    {"type":"session_meta","payload":{"id":"native"}}
+    {"type":"event_msg","payload":{"type":"task_started","turn_id":"t"}}
+    {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hidden instructions"}]}}
+    {"type":"event_msg","payload":{"type":"item_completed","thread_id":"native","turn_id":"t","item":{"type":"UserMessage","id":"u","content":[{"type":"text","text":"visible request"}]}}}
+    {"type":"event_msg","payload":{"type":"item_completed","thread_id":"native","turn_id":"t","item":{"type":"AgentMessage","id":"a","content":[{"type":"Text","text":"visible reply"}]}}}
+    {"type":"event_msg","payload":{"type":"task_complete","turn_id":"t"}}
+    """#.write(to: path, atomically: true, encoding: .utf8)
+    target.codexThread = CodexThread(id: "native", cwd: root.path, path: path.path)
+    let events = call(f, "list_events", ["session_id": id(target)], from: caller)
+    let search = call(f, "search_session_transcripts", ["query": "visible"], from: caller)
+    let end = Date().addingTimeInterval(3)
+    while (events.outcome == nil || search.outcome == nil) && Date() < end {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    XCTAssertTrue(events.text.contains("visible request"), events.text)
+    XCTAssertTrue(events.text.contains("visible reply"), events.text)
+    XCTAssertFalse(events.text.contains("hidden instructions"))
+    XCTAssertTrue(events.text.contains(SessionManagementMCP.untrustedNote))
+    XCTAssertTrue(search.text.contains(id(target)), search.text)
+    XCTAssertFalse(search.text.contains("hidden instructions"))
+    XCTAssertFalse(target.hasLiveEngine)
+  }
+
   // MARK: Archive and unarchive
 
   @MainActor

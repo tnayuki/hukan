@@ -5,7 +5,8 @@ extension NSToolbarItem.Identifier {
   static let sessionSort = NSToolbarItem.Identifier("sessionSort")
   static let status = NSToolbarItem.Identifier("status")
   static let systemUsage = NSToolbarItem.Identifier("systemUsage")
-  static let usage = NSToolbarItem.Identifier("usage")
+  static let codexUsage = NSToolbarItem.Identifier("codexUsage")
+  static let claudeUsage = NSToolbarItem.Identifier("claudeUsage")
   static let appUpdate = NSToolbarItem.Identifier("appUpdate")
   static let toggleFiles = NSToolbarItem.Identifier("toggleFiles")
   static let toggleHistory = NSToolbarItem.Identifier("toggleHistory")
@@ -111,7 +112,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   let workspace: Workspace
 
   private let rail = SessionRailViewController()
-  private let running = RunningColumnViewController()
+  let running = RunningColumnViewController()
   let files = FileColumns()
 
   /// The stack behind everything in the window that types into the shared field editor — the two
@@ -323,7 +324,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
 
     rail.workspace = workspace
     running.workspace = workspace
+    running.exchangeItem = { [weak self] source, text in
+      self?.exchangeItem(from: source, excerpt: text, selection: true)
+    }
+    rail.exchangeItem = { [weak self] source, text in
+      self?.exchangeItem(from: source, excerpt: text, selection: false)
+    }
     files.workspace = workspace
+    running.onNewCodexSession = { [weak self] in self?.newCodexSession(nil) }
     running.onForkSession = { [weak self] source, anchor, range in
       self?.forkSession(source, at: anchor, keeping: range.location)
     }
@@ -356,7 +364,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
     files.desk.onSideChatOpenURL = { [weak self] url in self?.openFromTranscript(url) ?? false }
     files.desk.onSideChatOpenFile = { [weak self] url in self?.openPath(url) }
-    workspace.onSessionsChanged = { [weak self] in self?.reload() }
+    workspace.onCodexAccountUsage = { [weak self] usage in self?.applyCodexUsage(usage) }
+    workspace.onSessionsChanged = { [weak self] in
+      guard let self else { return }
+      if let row = self.workspace.selectedSession, row.engine == .codex, row.onStateChange == nil {
+        self.reattachIfNeeded(row)
+      }
+      self.reload()
+    }
     rail.onSelectWorktree = { [weak self] worktreeID in
       guard let self else { return }
       self.workspace.selectedWorktreeID = worktreeID
@@ -371,13 +386,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     // The workspace has already been rearranged by the drop; reload redraws the rail and records
     // the new order, which rides the worktree paths it was already saving.
     rail.onReorderRepositories = { [weak self] in self?.reload() }
-    rail.onNewSession = { [weak self] repositoryID in
-      self?.newSession(inRepository: repositoryID)
+    rail.onNewSession = { [weak self] repositoryID, engine in
+      self?.newSession(inRepository: repositoryID, engine: engine)
     }
     rail.fillSortMenu = { [weak self] menu in self?.fillRailSortMenu(menu) }
-    rail.onNewSessionInWorktree = { [weak self] worktreeID in
+    rail.onNewSessionInWorktree = { [weak self] worktreeID, engine in
       guard let self, let worktree = self.workspace.worktree(id: worktreeID) else { return }
-      self.createSession(in: worktree)
+      self.makeSession(in: worktree, engine: engine)
     }
     rail.onStartSession = { [weak self] session in self?.startSessionFromRail(session) }
     rail.onDetachSession = { [weak self] session in self?.detach(session) }
@@ -405,10 +420,16 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     rail.onDeleteSession = { [weak self] session in
       // The desk goes with the session, so an unsaved edit on it is asked about first; a Cancel
       // keeps the session.
-      guard let self, self.files.desk.confirmClosing(desks: [session.id]),
-        self.workspace.deleteSession(session)
-      else { return }
-      self.files.desk.deleteMachines(ofSession: session.id)
+      guard let self, self.files.desk.confirmClosing(desks: [session.id]) else { return }
+      if session.engine == .codex {
+        // The desk takes no edit while the delete is pending (`isEditingHeld`).
+        _ = self.workspace.deleteSession(session) { [weak self] deleted in
+          if deleted { self?.files.desk.deleteMachines(ofSession: session.id) }
+          self?.reload()
+        }
+      } else if self.workspace.deleteSession(session) {
+        self.files.desk.deleteMachines(ofSession: session.id)
+      }
       self.reload()
     }
     // Refining the query while a session is already open does not reload the window, so bridge
@@ -511,6 +532,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
           // Both toolbar-hosted filters are sized from the column they sit over, so they are
           // re-fit wherever a divider lands.
           self?.updateRailToolbarItem()
+          self?.fitStatusBesideUsage()
         })
     }
 
@@ -526,6 +548,19 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
         self?.rail.reload()
       })
 
+    observers.append(
+      NotificationCenter.default.addObserver(
+        forName: CodexAvailability.didChange, object: nil, queue: .main
+      ) { [weak self] _ in
+        guard let self else { return }
+        self.workspace.syncCodexDiscovery()
+        if let session = self.workspace.selectedSession, session.engine == .codex,
+          let home = self.workspace.worktree(id: session.worktreeID)?.url
+        {
+          session.loadHistoryIfNeeded(at: home)
+        }
+        self.reload()
+      })
     startSystemUsageTimer()
   }
 
@@ -832,7 +867,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     [
       .sessionFilter, .flexibleSpace, .sessionSort, .toggleSidebar, .sidebarTrackingSeparator,
       .sessionHistory, .status,
-      .flexibleSpace, .appUpdate, .usage, .systemUsage, .filesSeparator, .filesFilter,
+      .flexibleSpace, .appUpdate, .codexUsage, .claudeUsage, .systemUsage,
+      .filesSeparator, .filesFilter,
       .flexibleSpace, .filesScope, .toggleHistory, .toggleFiles,
     ]
   }
@@ -975,14 +1011,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       appUpdateToolbarItem = item
       updateAppUpdateToolbarItem()
       return item
-    case .usage:
-      let item = NSToolbarItem(itemIdentifier: identifier)
-      item.view = usageLabel
-      // Born hidden and revealed only once `ClaudeUsage` returns a reading (see `refreshUsage`),
-      // so an API-key/signed-out user — where `/usage` prints no plan limits — shows nothing.
-      item.isHidden = usageLabel.stringValue.isEmpty
-      usageToolbarItem = item
-      return item
+    case .codexUsage: return codexUsageItem
+    case .claudeUsage: return claudeUsageItem
     default:
       return nil
     }
@@ -1005,6 +1035,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// carry on its own is that there is something to do.
   private func updateAppUpdateToolbarItem() {
     guard let item = appUpdateToolbarItem else { return }
+    defer { fitStatusBesideUsage() }
     guard let available = AppUpdate.shared.available else {
       item.isHidden = true
       item.toolTip = nil
@@ -1252,24 +1283,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   private weak var historyToolbarItem: NSToolbarItem?
   private weak var statusToolbarItem: NSToolbarItem?
   private var isStatusToolbarItemVisible = true
-  private weak var usageToolbarItem: NSToolbarItem?
 
-  /// Account-wide Claude plan usage (`session NN% · week NN%`) at the toolbar's trailing edge.
-  /// This is the whole account's consumption of its rolling session window and weekly limits —
-  /// not any one session's — so it sits apart from the per-session conversation cost in the
-  /// running column's header. The full breakdown (reset times, per-model bars) is the tooltip.
-  private lazy var usageLabel: NSTextField = {
-    let field = NSTextField(labelWithString: "")
-    field.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-    field.textColor = .secondaryLabelColor
-    field.lineBreakMode = .byTruncatingTail
-    return field
-  }()
+  /// Usage for both agents belongs to the window. The selected session's
+  /// context and cost belong to the header below it.
+  private let codexUsageItem = PlanUsageItem(itemIdentifier: .codexUsage)
+  private let claudeUsageItem = PlanUsageItem(itemIdentifier: .claudeUsage)
 
-  /// One reading at a time, and not more often than this. `reload()` is driven by every session
-  /// state change, so a single turn calls `refreshUsage` dozens of times — while the figures only
-  /// move when the API answers. The interval collapses that burst; it is no longer paying for a
-  /// process, which is what the old `/usage` probe's 45 seconds were for.
   /// The slash commands the last engine to start reported. See `attach` for why it is one list
   /// per window and why it is never saved.
   private var commandRoster: [ClaudeCommand] = []
@@ -1279,107 +1298,59 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// The login every session in this window shares, for the QR panel to name.
   private var accountEmail: String?
 
-  private var usageInFlight = false
-  private var lastUsageRead: Date?
-  private static let usageInterval: TimeInterval = 5
+  private var displayedCodexUsage = CodexUsage()
+  private var claudeUsage: ClaudeUsage.Snapshot?
+  private var claudeUsageInFlight = false
+  private var lastClaudeRead: Date?
+  private var lastClaudeProbe: Date?
 
-  /// Pull the latest account usage and show it at the toolbar's trailing edge. Safe to call on
-  /// every reload and on window focus.
-  ///
-  /// The figures are account-wide, so whichever session is running answers for all of them; with
-  /// none running there is nobody to ask and the last reading stands. It is never cleared on a
-  /// failed read either — a window whose only session just exited has not stopped having a plan.
-  /// The item starts hidden and is revealed by the first reading, so an account with no plan
-  /// limits at all (an API key, Bedrock, Vertex) simply never shows one.
+  /// Two independent account readings. A change of selection neither clears one
+  /// nor makes a late reply for the other agent irrelevant.
   func refreshUsage(force: Bool = false) {
-    guard !usageInFlight else { return }
-    if !force, let last = lastUsageRead, Date().timeIntervalSince(last) < Self.usageInterval {
-      return
+    if let session = workspace.sessions.first(where: { $0.engine == .codex && $0.isRunning }) {
+      session.refreshCodexUsage(force: force)
+    } else {
+      workspace.codexDiscovery?.refreshUsage(force: force)
     }
-    guard let session = workspace.sessions.first(where: { $0.isRunning }) else { return }
-    usageInFlight = true
-    lastUsageRead = Date()
-    session.requestUsage { [weak self] snapshot in
-      guard let self else { return }
-      self.usageInFlight = false
-      guard let snapshot else { return }
-      self.applyUsage(snapshot)
+
+    guard !claudeUsageInFlight else { return }
+    if let session = workspace.sessions.first(where: { $0.engine == .claude && $0.isRunning }) {
+      if !force, let lastClaudeRead, Date().timeIntervalSince(lastClaudeRead) < 5 { return }
+      lastClaudeRead = Date()
+      claudeUsageInFlight = true
+      session.requestUsage { [weak self] snapshot in
+        guard let self else { return }
+        self.claudeUsageInFlight = false
+        if let snapshot { self.applyUsage(snapshot) }
+      }
+    } else if !workspace.worktrees.isEmpty,
+      ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+    {
+      // Reopening a Claude row is not required to see its account. Do not launch
+      // another CLI on every rail redraw, or overwrite a newer live answer.
+      if let last = lastClaudeRead, Date().timeIntervalSince(last) < 300 { return }
+      if let last = lastClaudeProbe, Date().timeIntervalSince(last) < 300 { return }
+      let issued = Date()
+      lastClaudeProbe = issued
+      ClaudeUsage.Probe.shared.read { [weak self] snapshot in
+        guard let self, let snapshot, (self.lastClaudeRead ?? .distantPast) < issued else { return }
+        self.applyUsage(snapshot)
+      }
     }
   }
 
-  private func applyUsage(_ snapshot: ClaudeUsage.Snapshot) {
-    // Headline: the session window, the "all models" week, then any per-model weekly bars. The
-    // first two are SF Symbols (hourglass = the rolling session window, calendar = the week)
-    // rather than spelled-out "session"/"week" words; a per-model bar keeps its model name (that
-    // name is real information, not a generic label), e.g. "Fable 22%". Words live in the tooltip.
-    let line = NSMutableAttributedString()
-    func spacer() {
-      if line.length > 0 { line.append(NSAttributedString(string: "   ")) }
-    }
-    func percent(_ value: Int, leadingSpace: Bool) -> NSAttributedString {
-      NSAttributedString(
-        string: "\(leadingSpace ? " " : "")\(value)%",
-        attributes: [
-          .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-          .foregroundColor: NSColor.secondaryLabelColor,
-        ])
-    }
-    func iconSegment(symbol: String, percent value: Int) {
-      spacer()
-      if let icon = Self.usageIcon(symbol) {
-        let attachment = NSTextAttachment()
-        attachment.image = icon
-        // Nudge the glyph down so it centres against the digits rather than riding the baseline.
-        let font = usageLabel.font ?? .systemFont(ofSize: 11)
-        attachment.bounds = CGRect(
-          x: 0, y: (font.capHeight - icon.size.height) / 2,
-          width: icon.size.width, height: icon.size.height)
-        line.append(NSAttributedString(attachment: attachment))
-      }
-      line.append(percent(value, leadingSpace: true))
-    }
-    func labelSegment(label: String, percent value: Int) {
-      spacer()
-      line.append(
-        NSAttributedString(
-          string: label,
-          attributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.secondaryLabelColor,
-          ]))
-      line.append(percent(value, leadingSpace: true))
-    }
-    if let session = snapshot.session { iconSegment(symbol: "hourglass", percent: session.percent) }
-    for (index, bar) in snapshot.weekly.enumerated() {
-      if index == 0 {
-        iconSegment(symbol: "calendar", percent: bar.percent)
-      } else {
-        labelSegment(label: bar.label, percent: bar.percent)
-      }
-    }
-    usageLabel.attributedStringValue = line
-
-    // Tooltip spells out what the icons mean, with reset times and any per-model bars.
-    var lines: [String] = []
-    if let session = snapshot.session {
-      lines.append("Session: \(session.percent)%\(Self.resetSuffix(session.resetsAt))")
-    }
-    for bar in snapshot.weekly {
-      lines.append("Week (\(bar.label)): \(bar.percent)%\(Self.resetSuffix(bar.resetsAt))")
-    }
-    usageLabel.toolTip = lines.joined(separator: "\n")
-    usageToolbarItem?.isHidden = line.length == 0
+  private func applyCodexUsage(_ usage: CodexUsage) {
+    guard displayedCodexUsage != usage else { return }
+    displayedCodexUsage = usage
+    codexUsageItem.display(PlanUsage(codex: usage))
+    fitStatusBesideUsage()
   }
 
-  /// " · resets Aug 28 at 9:29 AM", in the reader's own locale and time zone — or nothing at all
-  /// for a window the engine tracks without a reset time. The engine sends a UTC instant, so the
-  /// wording is hukan's; the old `/usage` text had already been through the CLI's formatter.
-  private static func resetSuffix(_ date: Date?) -> String {
-    guard let date else { return "" }
-    let formatter = DateFormatter()
-    formatter.dateStyle = .medium
-    formatter.timeStyle = .short
-    return " · resets \(formatter.string(from: date))"
+  func applyUsage(_ snapshot: ClaudeUsage.Snapshot) {
+    guard claudeUsage != snapshot else { return }
+    claudeUsage = snapshot
+    claudeUsageItem.display(PlanUsage(claude: snapshot))
+    fitStatusBesideUsage()
   }
 
   /// A toolbar-sized, secondary-tinted SF Symbol for the usage cluster.
@@ -1406,7 +1377,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     // left edge too. Wide enough for the worst realistic reading; content is leading-aligned, so a
     // short one simply leaves the slack at the trailing edge.
     field.translatesAutoresizingMaskIntoConstraints = false
-    field.widthAnchor.constraint(equalToConstant: 140).isActive = true
+    field.widthAnchor.constraint(equalToConstant: Self.systemUsageWidth).isActive = true
     return field
   }()
 
@@ -1509,8 +1480,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
     var lines = [
       share("Hukan", snapshot[.hukan], counted: false),
-      share("Claude Code", snapshot[.engine]),
-      share("Spawned by Claude Code", snapshot[.spawned]),
+      share("Coding agents", snapshot[.engine]),
+      share("Spawned by coding agents", snapshot[.spawned]),
     ]
     if snapshot[.terminal].processes > 0 { lines.append(share("Terminals", snapshot[.terminal])) }
     if snapshot[.machine].processes > 0 {
@@ -1530,8 +1501,40 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     let field = NSTextField(labelWithString: "")
     field.font = .systemFont(ofSize: 13, weight: .semibold)
     field.lineBreakMode = .byTruncatingMiddle
+    field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     return field
   }()
+
+  private static let systemUsageWidth: CGFloat = 140
+  private lazy var statusWidthLimit = statusView.widthAnchor.constraint(
+    lessThanOrEqualToConstant: 0)
+
+  /// AppKit can move a whole account to the overflow menu before it shortens
+  /// a long repository/branch name. Give the status capsule the space left
+  /// after the history buttons, toolbar margins and visible readings.
+  private func fitStatusBesideUsage() {
+    guard statusToolbarItem != nil else { return }
+    let accounts = [codexUsageItem, claudeUsageItem].filter { !$0.isHidden }
+    guard !accounts.isEmpty else {
+      if statusWidthLimit.isActive {
+        statusWidthLimit.isActive = false
+        statusView.invalidateIntrinsicContentSize()
+      }
+      return
+    }
+    let readings = accounts.reduce(Self.systemUsageWidth) {
+      $0 + ($1.view?.intrinsicContentSize.width ?? 0)
+    }
+    let center = max(Self.columnsMinimumWidth, columnsController.splitView.bounds.width)
+    let update: CGFloat = appUpdateToolbarItem?.isHidden == false ? 44 : 0
+    let margins: CGFloat = 88
+    let history = sessionHistoryControl.fittingSize.width
+    let width = max(100, floor(center - readings - update - history - margins))
+    guard !statusWidthLimit.isActive || statusWidthLimit.constant != width else { return }
+    statusWidthLimit.constant = width
+    statusWidthLimit.isActive = true
+    statusView.invalidateIntrinsicContentSize()
+  }
 
   /// Match the diff view's colors. Monochrome digits are far harder to read at a glance.
   private lazy var diffLabel: NSTextField = {
@@ -1618,8 +1621,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// what the window would have handed out anyway: the field editors behind the rail's filter,
   /// the panel's, the address bar and a name being typed on a row.
   func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
-    (window.firstResponder as? UndoStackOwner)?.ownUndoManager ?? fieldEditorUndoManager
+    // An editor held while its session is deleted gets an empty stack: Undo and Redo go dim
+    // rather than changing text that would then go with the desk unasked.
+    if let editor = window.firstResponder as? EditorTextView, editor.isEditingHeld() {
+      return heldUndoManager
+    }
+    return (window.firstResponder as? UndoStackOwner)?.ownUndoManager ?? fieldEditorUndoManager
   }
+  private let heldUndoManager = UndoManager()
 
   /// Closing the window closes every tab in it, so it owes each unsaved edit the prompt a closing
   /// tab gets. A Cancel keeps the window — and the app's own quit asks every window this same
@@ -1731,8 +1740,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// if something actually changed, so an ordinary focus-in costs one cheap query and no reload.
   func windowDidBecomeKey(_ notification: Notification) {
     reconnectAfterLogin()
-    // Coming back is the cue to re-read account usage too (throttled inside ClaudeUsage), so the
-    // toolbar figure reflects usage spent elsewhere — other machines, claude.ai — while away.
+    workspace.syncCodexDiscovery(refresh: true)
+    // Returning to the window picks up usage spent on other machines.
     refreshUsage()
     workspace.refreshGitState { [weak self] changed in
       if changed { self?.reload() }
@@ -1807,8 +1816,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     running.highlightTerms = rail.searchTerms
     running.reload()
     files.reload()
-    // Account usage is global, not tied to the session tree; refresh here (throttled inside
-    // ClaudeUsage) so a turn ending — which lands as a reload — keeps the toolbar figure current.
+    // Both a change of session and the end of a turn arrive here.
     refreshUsage()
 
     if let worktreeID = workspace.selectedWorktreeID,
@@ -1820,6 +1828,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
         ? worktree.repositoryName : "\(worktree.repositoryName)/\(worktree.displayName)"
       window?.title = place
       worktreeLabel.stringValue = place
+      worktreeLabel.toolTip = place
       let stat = worktree.diffstat
       setDiffStat(added: stat.added, removed: stat.removed)
       setStatusToolbarItemVisible(true)
@@ -1934,7 +1943,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
 
   // MARK: - Actions
 
-  @objc func newSession(_ sender: Any?) {
+  @objc func newSession(_ sender: Any?) { newSession(sender, engine: .claude) }
+
+  @objc func newCodexSession(_ sender: Any?) { newSession(sender, engine: .codex) }
+
+  private func newSession(_ sender: Any?, engine: SessionEngine) {
+    guard engine.unavailableReason == nil else { return }
     guard let worktreeID = workspace.selectedWorktreeID,
       let worktree = workspace.worktree(id: worktreeID)
     else {
@@ -1942,20 +1956,20 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       return
     }
     // Standing in scratch, a new session is a new scratch session: one directory each.
-    if worktree.repository.isScratch { return newScratchSession(sender) }
-    createSession(in: worktree)
+    if worktree.repository.isScratch { return newScratchSession(engine: engine) }
+    makeSession(in: worktree, engine: engine)
   }
 
   /// The heading's `+`: a new session in that repository. Prefer the selected worktree when it
   /// belongs to the repository (land where the work already is), otherwise its first worktree —
   /// the main checkout, which is added before any feature worktree.
-  private func newSession(inRepository repositoryID: String) {
+  private func newSession(inRepository repositoryID: String, engine: SessionEngine) {
     // The Scratch heading's `+`, or New Session on one of its rows: a scratch session is in a
     // directory of its own, never in another's.
     if repositoryID == Scratch.railID
       || workspace.repositories.contains(where: { $0.id == repositoryID && $0.isScratch })
     {
-      return newScratchSession(nil)
+      return newScratchSession(engine: engine)
     }
     // The repository heading *is* main, so its `+` means main — never "wherever you happen to be
     // standing". It used to prefer the selected worktree, which was right when the heading
@@ -1964,7 +1978,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     // worktree's session was selected.
     let worktrees = workspace.worktrees.filter { $0.repositoryID == repositoryID }
     if let target = worktrees.first(where: \.isMain) ?? worktrees.first {
-      createSession(in: target)
+      makeSession(in: target, engine: engine)
     }
   }
 
@@ -1972,8 +1986,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// be typing into another session right now, and taking the selection — and with it the
   /// composer's focus — would send what they type next somewhere they did not aim it.
   @discardableResult
-  private func createSession(in worktree: Worktree, selecting: Bool = true) -> AgentSession {
-    let session = AgentSession(worktreeID: worktree.id)
+  func makeSession(in worktree: Worktree, selecting: Bool = true, engine: SessionEngine = .claude)
+    -> AgentSession?
+  {
+    guard engine.unavailableReason == nil else { return nil }
+    let session = AgentSession(worktreeID: worktree.id, engine: engine)
     // Creating a session is an explicit act, not merely looking at one, so seed its sort key to
     // now — otherwise it sorts as never-instructed (`.distantPast`) and the freshest row sinks
     // to the bottom until its first send.
@@ -2014,23 +2031,33 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   func forkSession(_ source: AgentSession, at anchor: String, keeping prefixLength: Int)
     -> AgentSession?
   {
-    guard let worktree = workspace.worktree(id: source.worktreeID) else { return nil }
+    guard let worktree = workspace.worktree(id: source.worktreeID),
+      source.engine.unavailableReason == nil,
+      source.engine == .claude || source.codexThread != nil
+    else { return nil }
     let inherited = source.transcript.attributedSubstring(
       from: NSRange(location: 0, length: min(max(prefixLength, 0), source.transcript.length)))
-    let session = AgentSession(worktreeID: worktree.id)
+    let session = AgentSession(worktreeID: worktree.id, engine: source.engine)
     session.lastInstructedAt = Date()
     session.model = source.model
     session.permissionMode = source.permissionMode
     session.effort = source.effort
-    session.forkOrigin = ClaudeSession.ForkPoint(source: source.id, anchor: anchor)
+    if let thread = source.codexThread {
+      session.codexSandbox = source.codexSandbox
+      session.codexFork = CodexSession.Fork(threadID: thread.id, through: anchor)
+    } else {
+      session.forkOrigin = ClaudeSession.ForkPoint(source: source.id, anchor: anchor)
+    }
     attach(session)
     workspace.sessions.append(session)
     workspace.selectedWorktreeID = worktree.id
     workspace.selectedSessionID = session.id
     session.seedForkedConversation(inherited, anchor: anchor)
     session.inheritPendingPrefix(from: source)
-    session.inheritPlan(
-      fromConversation: source.id, in: source.lastKnownWorktree ?? worktree.url, through: anchor)
+    if source.engine == .claude {
+      session.inheritPlan(
+        fromConversation: source.id, in: source.lastKnownWorktree ?? worktree.url, through: anchor)
+    }
     // Eager, like the `+` button and for the same reason plus one: the branch's transcript does
     // not exist until the engine writes it, so nothing is on disk to resume until this runs.
     session.start(at: worktree.url, holdIdle: true)
@@ -2054,32 +2081,40 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     guard session.canRollBack else {
       let held = NSAlert()
       held.messageText = "Cannot roll this conversation back"
-      held.informativeText =
-        "Another live process has this session open (pid \(session.heldByPID.map(Int.init) ?? 0)), "
-        + "so hukan cannot reload its engine at an earlier point. Close it there and try again, "
-        + "or fork instead — a fork only reads this conversation."
+      if session.engine == .codex {
+        held.informativeText =
+          session.engine.unavailableReason
+          ?? "Wait for Codex to finish, empty the send queue and close any other writer first."
+      } else {
+        held.informativeText =
+          "Another live process has this session open (pid \(session.heldByPID.map(Int.init) ?? 0)), "
+          + "so hukan cannot reload its engine at an earlier point. Close it there and try again, "
+          + "or fork instead — a fork only reads this conversation."
+      }
       held.addButton(withTitle: "OK")
       held.runModal()
       return
     }
     let alert = NSAlert()
     alert.messageText = "Roll back this conversation?"
-    alert.informativeText =
-      "This message and everything after it leave the conversation, and the agent forgets them. "
-      + "They stay in the transcript file on disk. Fork instead to keep them as their own session."
+    if session.engine == .codex {
+      alert.informativeText =
+        "Codex will continue in this row from before this message. "
+        + "Resume Previous Conversation brings back the original thread. Files stay as they are."
+    } else {
+      alert.informativeText =
+        "This message and everything after it leave the conversation, and the agent forgets them. "
+        + "They stay in the transcript file on disk. Fork instead to keep them as their own session."
+    }
     alert.addButton(withTitle: "Roll Back")
     alert.addButton(withTitle: "Cancel")
-    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    let thread = session.codexThread?.id
+    guard alert.runModal() == .alertFirstButtonReturn, thread == session.codexThread?.id else {
+      return
+    }
     session.rollBack(to: anchor, keeping: prefixLength)
     reload()
     window?.makeFirstResponder(running.inputField)
-  }
-
-  /// Scripting seam: create a session in an explicit worktree and hand it back, so the
-  /// `new session` command can return the real object rather than reaching for the last-appended
-  /// one. Goes through the same path as the `+` button, selection and start included.
-  func makeSession(in worktree: Worktree, selecting: Bool = true) -> AgentSession {
-    createSession(in: worktree, selecting: selecting)
   }
 
   /// Wire a merely-restored session to the window the first time it is selected — but do NOT
@@ -2250,9 +2285,28 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       guard let self, let session else { return }
       self.turnEnded(session, report: report, failed: failed)
     }
+    session.onSubagentsSettled = { [weak self, weak session] in
+      guard let self, let session else { return }
+      self.wakeIfSettled(session)
+      self.wakeAncestors(of: session)
+    }
     session.onEngineFailed = { [weak self, weak session] message in
       guard let self, let session else { return }
       self.engineFailed(session, message: message)
+    }
+    if session.engine == .codex {
+      session.onCodexUsageChange = { [weak self, weak session] in
+        guard let self, let session, self.workspace.session(id: session.id) === session else {
+          return
+        }
+        self.applyCodexUsage(session.codexUsage)
+      }
+      session.onCodexMissing = { [weak self, weak session] in
+        guard let self, let session, !self.files.desk.hasUnsavedEdit(inDesk: session.id),
+          self.workspace.selectedSession !== session || !self.running.hasAttachments
+        else { return }
+        self.workspace.discardUnstartedCodex(session)
+      }
     }
     session.onConversationChange = { [weak self, weak session] previous in
       guard let self, let session else { return }
@@ -2350,18 +2404,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       guard let self, let caller else { return done(.error("the session is gone")) }
       done(self.startSideSession(request, from: caller))
     }
-    switch initiation {
-    case "own_initiative":
-      caller.requestGrant(
-        tabID: UUID(), title: title, url: prompt, level: .drive, proposal: true
-      ) { level in
-        guard level != nil else {
-          return done(
-            .text("The user did not start \u{201C}\(title)\u{201D}. Do not propose it again."))
-        }
-        start()
-      }
-    case "offer":
+    // The same on either agent: what the person asked for starts, what the agent proposes waits
+    // on their yes.
+    let confirmStart = initiation == "own_initiative"
+    if initiation == "offer" {
       caller.requestGrant(
         tabID: UUID(), title: title, url: prompt, level: .drive, proposal: true, offer: true
       ) { level in
@@ -2373,7 +2419,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
         }
         start()
       }
-    default:
+    } else if confirmStart {
+      caller.requestGrant(
+        tabID: UUID(), title: title, url: prompt, level: .drive, proposal: true
+      ) { level in
+        guard level != nil else {
+          return done(
+            .text("The user did not start \u{201C}\(title)\u{201D}. Do not propose it again."))
+        }
+        start()
+      }
+    } else {
       start()
     }
   }
@@ -2401,6 +2457,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       brief: "You are taking over this task from the session it started in, which stops working "
         + "on it now. What is left:\n\(plan)",
       fork: true)
+    finishHandOff(request, from: caller, done: done)
+  }
+
+  private func finishHandOff(
+    _ request: SideSessionRequest, from caller: AgentSession,
+    done: @escaping (HukanMCP.Outcome) -> Void
+  ) {
     switch startSideSession(request, from: caller) {
     case .text(let text):
       done(
@@ -2441,7 +2504,18 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     >
   {
     let mode: PermissionMode
-    if let raw = request.permissionMode {
+    if caller.engine == .codex {
+      guard caller.codexTurnSandbox == .workspaceWrite, caller.canStart else {
+        return .failure(.init("This Codex session cannot start another session."))
+      }
+      guard !request.fork || caller.codexSideFork != nil else {
+        return .failure(.init("No current Codex turn to fork from."))
+      }
+      if let raw = request.permissionMode, CodexSandbox(rawValue: raw) == nil {
+        return .failure(.init("Choose read-only or workspace-write."))
+      }
+      mode = .default
+    } else if let raw = request.permissionMode {
       guard let asked = PermissionMode(rawValue: raw) else {
         return .failure(.init("no permission mode named \(raw)"))
       }
@@ -2457,8 +2531,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
     var ignored: [String] = []
     var model = caller.model
-    if let asked = request.model {
-      let own = SideSessionReports.modelRank(caller.reportedModel ?? caller.model)
+    if caller.engine == .claude, let asked = request.model {
+      let own = SideSessionReports.modelRank(caller.currentModel)
       if let rank = SideSessionReports.modelRank(asked), let own, rank <= own {
         model = asked
       } else {
@@ -2468,7 +2542,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     var effort = caller.effort
     if let asked = request.effort {
       // A caller on the model's own default has no level to compare with, so it is not raised.
-      if let rank = SideSessionReports.effortRank(asked),
+      if caller.engine == .codex,
+        caller.supportedEfforts(for: caller.currentModel)?.contains(asked) != true
+      {
+        ignored.append("effort \(asked)")
+      } else if let rank = SideSessionReports.effortRank(asked),
         SideSessionReports.effortRank(caller.effort).map({ rank <= $0 }) ?? false
       {
         effort = asked
@@ -2514,7 +2592,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     case .success(let worktree): place = worktree
     case .failure(let error): return .error(error.message)
     }
-    let session = AgentSession(worktreeID: place.id)
+    let session = AgentSession(worktreeID: place.id, engine: caller.engine)
     session.lastInstructedAt = Date()
     session.origin = SessionOrigin(
       parentID: caller.id, name: name, familyID: family, wakeParent: request.wakeParent)
@@ -2522,11 +2600,18 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     session.model = chosen.model
     session.effort = chosen.effort
     session.permissionMode = chosen.mode
-    if request.fork, let anchor = caller.lastRecordUUID {
+    if caller.engine == .codex {
+      session.codexSandbox =
+        request.permissionMode.flatMap(CodexSandbox.init(rawValue:)) ?? caller.codexSandbox
+      session.codexInitialTitle = request.title
+      if request.fork { session.codexFork = caller.codexSideFork }
+    } else if request.fork, let anchor = caller.lastRecordUUID {
       session.forkOrigin = ClaudeSession.ForkPoint(source: caller.id, anchor: anchor)
     }
-    try? FileManager.default.createDirectory(
-      at: SideSessionReports.notesFolder(family: family), withIntermediateDirectories: true)
+    if caller.engine == .claude {
+      try? FileManager.default.createDirectory(
+        at: SideSessionReports.notesFolder(family: family), withIntermediateDirectories: true)
+    }
     attach(session)
     workspace.sessions.append(session)
     session.note("Started from session \u{201C}\(caller.title ?? "New session")\u{201D}.")
@@ -2538,7 +2623,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
     // The title the call gave is the row's from the start; written to the engine too, so a
     // restored window reads it back rather than the brief's first line.
-    session.rename(to: request.title) { _ in }
+    if caller.engine == .claude { session.rename(to: request.title) { _ in } }
     session.send(request.brief, from: .peer)
     reload()
     window?.invalidateRestorableState()
@@ -2625,11 +2710,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
           && $0.origin?.parentID == caller.id
       }
     }
-    guard let target, target.origin?.detached == false else {
+    guard let target, target.engine == caller.engine, target.origin?.detached == false else {
       return .error("\(id) is not a side session this session started, nor one still nested")
     }
     // Another process's session is read here, never acted on.
-    if target.heldByPID != nil {
+    if target.isHeldElsewhere {
       return .error("\(id) is open in another process, which hukan reads but does not act on.")
     }
     detach(target)
@@ -2749,7 +2834,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
 
   /// `session` is one `caller` started and still holds — the desktop app's "own child".
   func isStarted(_ session: AgentSession, by caller: AgentSession) -> Bool {
-    session.origin?.parentID == caller.id && session.origin?.detached == false
+    session.engine == caller.engine && session.origin?.parentID == caller.id
+      && session.origin?.detached == false
   }
 
   /// Why the layout is to be left alone for `caller`, or nil when it is on screen to be seen.
@@ -2801,7 +2887,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// Whether `session` is a side session this window holds that may be moved to top level — not
   /// one another process holds, as `detach_session` refuses it.
   func mayDetach(_ session: AgentSession) -> Bool {
-    session.origin?.detached == false && session.heldByPID == nil
+    session.origin?.detached == false && !session.isHeldElsewhere
       && workspace.session(id: session.id) === session
   }
 
@@ -2858,9 +2944,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// same block of the rail — one repository, or Scratch — neither archived nor another process's,
   /// and `parent` not already above it as its starter nor below it, which would make a loop.
   func mayNest(_ session: AgentSession, under parent: AgentSession) -> Bool {
-    guard session !== parent,
+    guard session !== parent, session.engine == parent.engine,
       workspace.session(id: session.id) === session, workspace.session(id: parent.id) === parent,
-      session.heldByPID == nil, parent.heldByPID == nil,
+      !session.isHeldElsewhere, !parent.isHeldElsewhere,
       !workspace.isArchived(session), !workspace.isArchived(parent),
       let block = railBlock(of: session), block == railBlock(of: parent),
       self.parent(of: session) !== parent
@@ -2970,7 +3056,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       parent.sideNotes = []
       return
     }
-    guard SideSessionReports.mayContinue(parent) else { return }
+    guard SideSessionReports.mayContinue(parent),
+      parent.engine != .codex || (parent.canStart && parent.queuedMessages.isEmpty)
+    else { return }
     let below = descendants(of: parent)
     guard !below.contains(where: { $0.isWorking && $0.railState != .needsAttention }) else {
       return
@@ -3099,13 +3187,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// Selects it so the composer and the model roster the eager start fills are usable, wires its
   /// callbacks (`reattachIfNeeded`), then spawns — resuming from the transcript when there is one.
   func startSessionFromRail(_ session: AgentSession) {
-    guard !session.isRunning else { return }
+    guard !session.isRunning, session.canStart else { return }
     workspace.selectedWorktreeID = session.worktreeID
     workspace.selectedSessionID = session.id
     reattachIfNeeded(session)
     startSession(session)
     // Unless another process turned the start away: nothing came up, so nothing was decided.
-    if session.heldByPID == nil { unarchiveOnInstruction(session) }
+    if !session.isHeldElsewhere { unarchiveOnInstruction(session) }
     reload()
     window?.makeFirstResponder(running.inputField)
   }
@@ -3123,6 +3211,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     of session: AgentSession, asking question: String, attachments: [Attachment] = [],
     draft: String = ""
   ) {
+    if let reason = session.engine.unavailableReason { return session.note(reason) }
     guard
       files.desk.openSideChat(
         of: session, asking: question, attachments: attachments, draft: draft)
@@ -3136,7 +3225,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     // The verb is a fixed literal, never user input. Handed over by `ExternalTerminal`, which is
     // the one way out to a real shell — the upgrade takes the same road for the opposite reason.
     do {
-      try ExternalTerminal.run("claude auth \(verb)")
+      try ExternalTerminal.run(session.engine == .codex ? "codex \(verb)" : "claude auth \(verb)")
       reconnectAfterLoginSessionID = session.id
       session.note("Opening a terminal to \(verb). Come back once it finishes to reconnect.")
     } catch {
@@ -3187,12 +3276,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   // MARK: Move To
 
   /// Why `session` may not be moved now, or nil — said on its greyed Move To item, as Rename says
-  /// why it is greyed, and the reason a drag of its row lands nowhere. The move is the engine's
-  /// (`set_cwd`), and nothing but a send and Start brings an engine up, so a session whose engine
+  /// why it is greyed, and the reason a drag of its row lands nowhere. The move is the engine's,
+  /// and nothing but a send and Start brings an engine up, so a session whose engine
   /// is down is started by the person first. The rest are the desktop app's refusals: not under a
   /// turn or a decision, not archived, not a session another process has.
   func moveRefusal(_ session: AgentSession) -> String? {
-    if session.heldByPID != nil { return "Another process has this session open." }
+    if session.isHeldElsewhere { return "Another process has this session open." }
+    if session.isDeleting { return "This session is being deleted." }
     if !session.isRunning { return "Start the session to move it." }
     if session.isWorking || session.isTurnActive {
       return "The session is working; move it once its turn ends."
@@ -3204,6 +3294,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     }
     if workspace.archivedSessionIDs.contains(session.id) {
       return "Unarchive the session to move it."
+    }
+    if !session.engineReadyToMove {
+      return "Wait for Codex to finish opening or moving the thread."
     }
     return nil
   }
@@ -3314,8 +3407,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       discardUnusedScratch(target)
       return NSSound.beep()
     }
+    // The receiving window can see Codex's index update before the writer's reply.
+    // Keep its reader from creating another row for the arriving thread.
+    let threadID = session.codexListingID
+    let destination = threadID == nil ? nil : Self.holdingRepository(target)?.workspace
+    if let threadID { destination?.incomingCodexThreads.insert(threadID) }
     session.moveFolder(to: target.path, trustedDirectory: trustedDirectory) {
-      [weak self, weak session] change in
+      [weak self, weak session, weak destination] change in
+      if let threadID { destination?.incomingCodexThreads.remove(threadID) }
       guard let self, let session else { return }
       // A scratch directory made for this move is kept only by the move, or by the card asking.
       switch change {
@@ -3325,7 +3424,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       switch change {
       case nil:
         session.note(
-          "The session could not be moved to \(target.path): Claude Code did not take the "
+          "The session could not be moved to \(target.path): \(session.engine.name) did not take the "
             + "request. It may need updating.")
       case .rejected(_, let message):
         session.note("The session was not moved: \(message)")
@@ -3408,6 +3507,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     files.desk.sessionMoved(session, from: previous)
     workspace.selectedWorktreeID = worktree.id
     workspace.selectedSessionID = session.id
+    // A selected row can stay attached throughout a move. Refresh its checkout's skills too.
+    if session.engine == .codex { workspace.codexDiscovery?.prepare(session) }
   }
 
   /// A session another window moved to a folder of a repository this one holds: it comes here
@@ -3415,6 +3516,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   fileprivate func adoptMovedSession(
     _ session: AgentSession, from source: WorkspaceWindowController, to url: URL
   ) {
+    if session.engine == .codex { source.workspace.codexDiscovery?.invalidateListing() }
     source.running.detach(session)
     let tabs = source.files.desk.detachTabs(in: [session.id])
     guard let detached = source.workspace.detachSession(session) else { return }
@@ -4342,6 +4444,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// would perform ("Hide Sidebar" while it shows), not both states at once.
   func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
     switch menuItem.action {
+    case #selector(newCodexSession(_:)), #selector(newCodexScratchSession(_:)):
+      menuItem.toolTip = SessionEngine.codex.unavailableReason
+      return menuItem.toolTip == nil
     case #selector(allowPendingApproval(_:)), #selector(denyPendingApproval(_:)):
       return workspace.selectedSession?.pendingApproval != nil
     case #selector(interruptSession(_:)):
@@ -4520,7 +4625,12 @@ extension WorkspaceWindowController {
 
   /// File ▸ New Scratch Session, and the Scratch heading's `+`: a session in a new, empty
   /// directory of its own.
-  @objc func newScratchSession(_ sender: Any?) {
+  @objc func newScratchSession(_ sender: Any?) { newScratchSession(engine: .claude) }
+
+  @objc func newCodexScratchSession(_ sender: Any?) { newScratchSession(engine: .codex) }
+
+  private func newScratchSession(engine: SessionEngine) {
+    guard engine.unavailableReason == nil else { return }
     let worktree: Worktree
     do {
       worktree = try workspace.makeScratch()
@@ -4533,7 +4643,7 @@ extension WorkspaceWindowController {
     }
     // Made from the menu, it must not land under a folded heading.
     workspace.collapsedRepositories.remove(Scratch.railID)
-    createSession(in: worktree)
+    makeSession(in: worktree, engine: engine)
   }
 
   /// Every window's rail lists every window's scratch sessions, so a change in one window's — a
@@ -4627,7 +4737,11 @@ extension WorkspaceWindowController {
     case nil:
       return .success(rail.scratchRowsForScripting.joined(separator: "\n"))
     case "new":
-      newScratchSession(nil)
+      guard let engine = SessionEngine(rawValue: words.count > 1 ? words[1] : "claude") else {
+        return .failure(.init("Expected claude or codex."))
+      }
+      if let reason = engine.unavailableReason { return .failure(.init(reason)) }
+      newScratchSession(engine: engine)
       guard let session = workspace.selectedSession,
         workspace.worktree(id: session.worktreeID)?.repository.isScratch == true
       else { return .failure(.init("no scratch session was made")) }

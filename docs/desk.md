@@ -165,7 +165,10 @@ and the reasoning behind it; read the file before changing the area it covers.
   the columns widen and hand the width back while the window stays open.
 - **A side chat is the conversation branched off into an engine that reads and keeps nothing,
   on its session's desk as a tab.** `/btw` in the composer, or Ask in Side Chat on a selection
-  in the transcript, opens one: `claude -p --resume <session> --fork-session
+  in the transcript, opens one. [Codex side chats](codex.md#temporary-side-chats) use an
+  ephemeral fork with no execution environment. Quotes stay with the native thread they
+  came from even when a row changes conversations. Claude Code runs
+  `claude -p --resume <session> --fork-session
   --no-session-persistence`, so it starts holding everything the session has said and writes
   no transcript (measured on 2.1.330: the parent's jsonl byte-identical after a three-message
   side chat, and no file for the branch). **Ask in Side Chat asks nothing by itself**: it quotes

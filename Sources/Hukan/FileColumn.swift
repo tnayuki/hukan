@@ -58,7 +58,30 @@ private nonisolated(unsafe) var emphasisTableKey = 0
 /// the file's own ⌘Z.
 final class EditorTextView: WordSelectingTextView, UndoStackOwner {
   let ownUndoManager = UndoManager()
-  override var undoManager: UndoManager? { ownUndoManager }
+  /// True while the session owning this desk is being deleted: the text stays selectable and
+  /// savable, but takes no edit — typed, undone or redone — that would go with the desk unasked.
+  /// The undo history is only out of reach meanwhile, so a delete that fails gives it back.
+  var isEditingHeld: () -> Bool = { false }
+  override var undoManager: UndoManager? { isEditingHeld() ? nil : ownUndoManager }
+
+  override func shouldChangeText(in range: NSRange, replacementString string: String?) -> Bool {
+    guard !isEditingHeld() else {
+      NSSound.beep()
+      return false
+    }
+    return super.shouldChangeText(in: range, replacementString: string)
+  }
+
+  /// The find bar's Replace All comes this way, past the single-range check.
+  override func shouldChangeText(
+    inRanges affectedRanges: [NSValue], replacementStrings: [String]?
+  ) -> Bool {
+    guard !isEditingHeld() else {
+      NSSound.beep()
+      return false
+    }
+    return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+  }
 }
 
 // MARK: - Right: files (the editable source)
@@ -326,6 +349,11 @@ final class FileContentViewController: NSViewController {
 
   /// Whether the open file has an unsaved edit, so the Save menu item can enable itself.
   var hasUnsavedEdit: Bool { isDirty }
+
+  var isEditingHeld: () -> Bool {
+    get { (textView as? EditorTextView)?.isEditingHeld ?? { false } }
+    set { (textView as? EditorTextView)?.isEditingHeld = newValue }
+  }
 
   /// Whether the file moved on disk under an edit this pane is still holding — what the tab marks.
   /// Read together rather than off the note alone, so the mark can never stand on a pane that has

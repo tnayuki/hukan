@@ -296,16 +296,9 @@ public enum Transcript {
 
       // A document's absolute paths are rooted at its worktree. Only a message
       // can name a local image directly. All other images keep a clickable label.
-      if !document, trimmed.hasPrefix("!["),
-        let image = MarkdownImageAttachment(trimmed, source: line)
+      if !document, trimmed.hasPrefix("!["), let image = LocalImageAttachment(trimmed, source: line)
       {
-        let block = NSMutableAttributedString(attachment: image)
-        block.addAttribute(
-          .link, value: image.file, range: NSRange(location: 0, length: block.length))
-        block.append(NSAttributedString(string: "\n", attributes: [.font: base]))
-        applyBlock(
-          BlockStyle(indent: 0, spacingBefore: 0, spacingAfter: 6, lineHeight: 1), to: block)
-        emit(block, from: first)
+        emit(image.block(font: base), from: first)
         continue
       }
 

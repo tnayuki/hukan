@@ -239,6 +239,27 @@ final class TabStripTests: XCTestCase {
     XCTAssertEqual(titles(in: scroll), [name(2), name(0), name(1), name(4)])
   }
 
+  func testClosingTheLastTabCollapsesTheWholeStrip() throws {
+    let (desk, scroll) = desk(width: 900, files: 1)
+    let tree = try XCTUnwrap(desk.workspace?.worktrees.first)
+    defer {
+      desk.view.window?.isReleasedWhenClosed = false
+      desk.view.window?.close()
+      try? FileManager.default.removeItem(at: tree.url)
+    }
+    let strip = try XCTUnwrap(scroll.documentView as? TabStrip)
+    XCTAssertEqual(strip.edgeInsets.top + strip.edgeInsets.bottom, 6)
+    XCTAssertTrue(desk.closeActiveTab())
+    desk.view.layoutSubtreeIfNeeded()
+    XCTAssertTrue(scroll.isHidden)
+    XCTAssertEqual(strip.edgeInsets.top + strip.edgeInsets.bottom, 0)
+    XCTAssertEqual(scroll.frame.height, 0)
+    desk.openFile(worktree: tree, path: name(0), preview: false)
+    desk.view.layoutSubtreeIfNeeded()
+    XCTAssertEqual(scroll.frame.height, 30)
+    XCTAssertEqual(strip.edgeInsets.top + strip.edgeInsets.bottom, 6)
+  }
+
   /// Closing the active tab lands on the one to its right in the strip as it stood — the
   /// browser's rule — and on the one to its left when it was the last.
   func testClosingTheActiveTabLandsOnItsNeighbour() {

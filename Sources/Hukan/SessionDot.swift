@@ -43,7 +43,7 @@ struct SessionDot: Equatable {
   ) -> SessionDot {
     if held {
       return SessionDot(
-        symbol: "lock.circle", tint: .tertiaryLabelColor, label: "held by another process",
+        symbol: "lock.circle", tint: .secondaryLabelColor, label: "held by another process",
         pulses: false)
     }
     if live {
@@ -77,7 +77,7 @@ struct SessionDot: Equatable {
       case nil:
         waiting
           ? ("exclamationmark.circle", .systemOrange, "not running")
-          : ("circle.dashed", .quaternaryLabelColor, "not running")
+          : ("circle.dashed", .secondaryLabelColor, "not running")
       }
     // A box still standing waits on the person whatever took the engine down.
     return SessionDot(

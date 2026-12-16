@@ -336,9 +336,13 @@ final class WorktreeDeskViewController: NSViewController {
   private final class SideChatTab {
     let id = UUID()
     let session: AgentSession
+    // A Codex row can switch conversations without changing desks. Keep the
+    // source even after the engine consumes the pending fork on startup.
+    let sourceThreadID: String?
     let pane: RunningColumnViewController
     init(session: AgentSession) {
       self.session = session
+      sourceThreadID = session.codexFork?.threadID
       pane = RunningColumnViewController(sideChat: session)
     }
   }
@@ -964,6 +968,10 @@ final class WorktreeDeskViewController: NSViewController {
   /// The hooks every file tab carries, wherever it came from: what a save tells the window, what
   /// the first edit does to a preview slot, and the dot the strip puts up for an unsaved edit.
   private func wire(_ tab: FileTab, in deskID: UUID) {
+    // Asked at every edit, so a tab opened or adopted while a delete is pending is held too.
+    tab.content.isEditingHeld = { [weak self] in
+      self?.workspace?.session(id: deskID)?.isDeleting == true
+    }
     tab.content.onSaved = { [weak self] worktreeID, path in
       self?.onFileSaved?(worktreeID, path)
     }
@@ -1046,7 +1054,6 @@ final class WorktreeDeskViewController: NSViewController {
     tabBar.orientation = .horizontal
     tabBar.alignment = .centerY
     tabBar.spacing = 4
-    tabBar.edgeInsets = NSEdgeInsets(top: 3, left: 6, bottom: 3, right: 6)
     // Fill the width deterministically: the tabs keep their natural size, and a trailing spacer
     // (added last in rebuildTabBar) soaks up the slack. Left to its default the stack has
     // to park leftover width on some arranged view and chooses inconsistently, which is what made
@@ -1305,11 +1312,21 @@ final class WorktreeDeskViewController: NSViewController {
     draft: String = ""
   ) -> Bool {
     loadViewIfNeeded()
-    guard let workspace, let home = workspace.transcriptHome(of: parent),
-      let checkout = workspace.worktree(id: parent.worktreeID)?.url,
-      ClaudeSessionStore.isResumable(id: parent.id, worktree: home)
+    guard !parent.isSideChat, !parent.isDeleting, let workspace,
+      let home = workspace.transcriptHome(of: parent),
+      let checkout = workspace.worktree(id: parent.worktreeID)?.url
     else { return false }
-    let session = AgentSession(worktreeID: parent.worktreeID, sideChatOf: parent.id)
+    let session = AgentSession(
+      worktreeID: parent.worktreeID, sideChatOf: parent.id, engine: parent.engine)
+    if parent.engine == .codex {
+      guard let thread = parent.codexThread, parent.engine.unavailableReason == nil else {
+        return false
+      }
+      session.codexSandbox = .readOnly
+      session.codexFork = CodexSession.Fork(threadID: thread.id)
+    } else if !ClaudeSessionStore.isResumable(id: parent.id, worktree: home) {
+      return false
+    }
     session.model = parent.model
     session.effort = parent.effort
     session.draft = draft
@@ -1340,7 +1357,9 @@ final class WorktreeDeskViewController: NSViewController {
   @discardableResult
   func askInSideChat(of parent: AgentSession, quoting draft: String) -> Bool {
     loadViewIfNeeded()
-    let tabs = sideChatTabsByDesk[parent.id] ?? []
+    let tabs = (sideChatTabsByDesk[parent.id] ?? []).filter {
+      !$0.session.hasSideChatEnded && $0.sourceThreadID == parent.codexThread?.id
+    }
     var showing: SideChatTab?
     if parent.id == deskID, case .sideChat(let id) = surface {
       showing = tabs.first { $0.id == id }
@@ -2870,6 +2889,9 @@ final class WorktreeDeskViewController: NSViewController {
       tabScroll.isHidden = true
       plusButton.isHidden = true
       hairline.isHidden = true
+      // Empty stacks still reserve their vertical insets. Drop the padding
+      // before collapsing the last tab, including a temporary side chat.
+      tabBar.edgeInsets = NSEdgeInsets()
       tabBarHeight.constant = 0
       return
     }
@@ -2877,6 +2899,7 @@ final class WorktreeDeskViewController: NSViewController {
     plusButton.isHidden = false
     hairline.isHidden = false
     tabBarHeight.constant = 30
+    tabBar.edgeInsets = NSEdgeInsets(top: 3, left: 6, bottom: 3, right: 6)
 
     var tabs: [NSView] = []
     // One running index across the four kinds. A tab's identity in the strip is its position in

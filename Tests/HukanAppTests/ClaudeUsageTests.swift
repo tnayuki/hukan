@@ -12,7 +12,7 @@ final class ClaudeUsageTests: XCTestCase {
   }
 
   /// A Max account: the rolling session window, the "all models" week, and one model-scoped week.
-  /// The scoped bar takes its model's name, which is what the toolbar shows instead of an icon.
+  /// The scoped bar keeps its model name for the tooltip.
   func testReadsTheNormalizedLimits() throws {
     let snapshot = try XCTUnwrap(
       ClaudeUsage.parse(
@@ -40,6 +40,71 @@ final class ClaudeUsageTests: XCTestCase {
     XCTAssertEqual(snapshot.session?.label, "session")
     XCTAssertEqual(snapshot.weekly.map(\.label), ["all models", "Fable"])
     XCTAssertEqual(snapshot.weekly.map(\.percent), [31, 21])
+  }
+
+  func testMissingFiveHourWindowDoesNotDependOnTheSubscriptionName() throws {
+    let snapshot = try XCTUnwrap(
+      ClaudeUsage.parse(
+        payload(
+          """
+          {
+            "subscription_type": "max",
+            "rate_limits_available": true,
+            "rate_limits": {
+              "five_hour": null,
+              "seven_day": { "utilization": 3, "resets_at": "2026-12-22T08:00:00.083504+00:00" }
+            }
+          }
+          """)))
+    XCTAssertNil(snapshot.session)
+    XCTAssertEqual(snapshot.weekly.map(\.percent), [3])
+    XCTAssertEqual(snapshot.weekly.first?.label, "all models")
+    XCTAssertNotNil(snapshot.weekly.first?.resetsAt)
+  }
+
+  func testRawWindowsFillGapsWithoutReplacingOrDuplicatingNormalizedLimits() throws {
+    let snapshot = try XCTUnwrap(
+      ClaudeUsage.parse(
+        payload(
+          """
+          {
+            "rate_limits": {
+              "five_hour": { "utilization": 0 },
+              "seven_day": { "utilization": 80 },
+              "limits": [
+                { "group": "weekly", "kind": "weekly_all", "percent": 31 },
+                { "group": "weekly", "kind": "weekly_scoped", "percent": 19,
+                  "scope": { "model": { "display_name": "Fable" } } }
+              ]
+            }
+          }
+          """)))
+    XCTAssertEqual(snapshot.session?.percent, 0)
+    XCTAssertEqual(snapshot.weekly.map(\.percent), [31, 19])
+    XCTAssertNil(
+      ClaudeUsage.parse(
+        try payload(#"{"rate_limits":{"five_hour":{"utilization":false},"seven_day":null}}"#)))
+    XCTAssertNil(
+      ClaudeUsage.parse(
+        try payload(
+          #"{"rate_limits_available":false,"rate_limits":{"seven_day":{"utilization":7}}}"#)))
+  }
+
+  @MainActor
+  func testFiveHoursAloneKeepsItsDurationAndScopedWeeksKeepTheirNames() throws {
+    let snapshot = try XCTUnwrap(
+      ClaudeUsage.parse(
+        payload(#"{"rate_limits":{"five_hour":{"utilization":0},"seven_day":null}}"#)))
+    let usage = PlanUsage(claude: snapshot)
+    XCTAssertEqual(usage.headline.string, "\u{fffc}  5h 0%")
+    XCTAssertTrue(try XCTUnwrap(usage.tooltip).contains("Claude · 5h · 0% used · 100% left"))
+    let bar = ClaudeUsage.Limit(label: "Fable", percent: 21, resetsAt: nil)
+    let scoped = PlanUsage(claude: .init(session: nil, weekly: [bar]))
+    XCTAssertEqual(scoped.headline.string, "\u{fffc}  Fable 21%")
+    let week = ClaudeUsage.Limit(label: "all models", percent: 8, resetsAt: nil)
+    let all = PlanUsage(claude: .init(session: nil, weekly: [bar, week]))
+    XCTAssertEqual(all.headline.string, "\u{fffc}  8%")
+    XCTAssertTrue(try XCTUnwrap(all.tooltip).contains("Week (Fable) · 21% used"))
   }
 
   /// `resets_at` carries fractional seconds, which `ISO8601DateFormatter` refuses by default —

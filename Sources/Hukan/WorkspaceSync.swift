@@ -15,7 +15,7 @@ extension Workspace {
     // holds. Neither is answered by the transcripts this rebuild lists — the first has not
     // written one yet, and the second may not have either (see `adoptRegisteredSessions`) — and
     // both are running work, which is the one thing the rail must never drop.
-    let live = sessions.filter { $0.isRunning || $0.heldByPID != nil }
+    let live = sessions.filter { $0.isRunning || $0.isHeldElsewhere }
     var known = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     var rebuilt: [AgentSession] = []
     var visited = Set<String>()
@@ -106,7 +106,48 @@ extension Workspace {
       rebuilt.append(session)
     }
 
+    // Codex owns the history. Restore the native references even if its CLI is temporarily
+    // missing, and never infer a Codex deletion from a scan of Claude's directory.
+    for repository in repositories {
+      for (id, reference) in notes.codexSessions(inRepository: repository.id) {
+        let original = repository.worktrees.first {
+          $0.url.standardizedFileURL.path == reference.directory
+        }
+        guard
+          let owner = original ?? mainWorktree(ofRepository: repository.id)
+            ?? repository.worktrees.first,
+          !rebuilt.contains(where: { $0.id == id })
+        else { continue }
+        let session: AgentSession
+        if let existing = known.removeValue(forKey: id) {
+          session = existing
+        } else {
+          session = AgentSession(id: id, worktreeID: owner.id, isDetached: true, engine: .codex)
+          session.codexThread = reference.thread
+          session.title = reference.thread?.title
+          applyNote(to: session, inRepository: repository.id, fallback: .distantPast)
+          // An explicit model in the note wins over the last resolved default.
+          applyRestoredPrefs(to: session)
+          session.updatedAt = session.lastInstructedAt
+        }
+        session.worktreeID = owner.id
+        session.goneWorktree =
+          original == nil
+          ? gone[id]?.worktree
+            ?? GoneWorktree(url: URL(fileURLWithPath: reference.directory), branch: nil)
+          : nil
+        rebuilt.append(session)
+      }
+    }
+
     // A session created moments ago has no transcript yet; keep anything still attached.
+    for session in known.values
+    where session.engine == .codex
+      && (session.codexThread != nil || !session.previousCodexThreads.isEmpty
+        || !session.draft.isEmpty || !session.queuedMessages.isEmpty)
+    {
+      rebuilt.append(session)
+    }
     for session in live where !rebuilt.contains(where: { $0.id == session.id }) {
       rebuilt.append(session)
     }
@@ -119,6 +160,7 @@ extension Workspace {
     pruneNotes()
     startSessionsRegistryWatcher()
     rescanHeldSessions()
+    syncCodexDiscovery(refresh: true)
     loadTitles()
     loadWrapUps()
   }
@@ -126,43 +168,59 @@ extension Workspace {
   /// Give every row not yet opened the status its last turn's `wrap_up` left — off the end of its
   /// transcript, in batches as `loadTitles` does, since there is nothing else it is kept in. A
   /// session already read, or heard from, is skipped (`AgentSession.adoptWrapUpPreview`).
-  private func loadWrapUps() {
-    let requests = sessions.compactMap { session -> (UUID, URL)? in
-      guard !session.hasAskedForWrapUpPreview, let home = transcriptHome(of: session) else {
-        return nil
+  func loadWrapUps() {
+    typealias Request = (id: UUID, home: URL?, thread: CodexThread?, generation: Int)
+    let requests = sessions.compactMap { session -> Request? in
+      guard !session.hasAskedForWrapUpPreview else { return nil }
+      if session.engine == .codex {
+        guard session.needsCodexPreview, let thread = session.codexThread else { return nil }
+        session.hasAskedForWrapUpPreview = true
+        return (session.id, nil, thread, session.codexPreviewGeneration)
       }
+      guard let home = transcriptHome(of: session) else { return nil }
       session.hasAskedForWrapUpPreview = true
-      return (session.id, home)
+      return (session.id, home, nil, 0)
     }
     guard !requests.isEmpty else { return }
     DispatchQueue.global(qos: .utility).async { [weak self] in
-      var batch: [(UUID, TurnWrapUp.Replay)] = []
+      var batch: [(Request, TurnWrapUp.Replay)] = []
       var since = DispatchTime.now().uptimeNanoseconds
       func deliver() {
         guard !batch.isEmpty else { return }
         let landing = batch
         batch = []
         since = DispatchTime.now().uptimeNanoseconds
-        DispatchQueue.main.async { self?.adopt(wrapUps: landing) }
+        DispatchQueue.main.async {
+          guard let self else { return }
+          var changed = false
+          for (request, replay) in landing {
+            guard let row = self.sessions.first(where: { $0.id == request.id }),
+              row.codexThread?.id == request.thread?.id,
+              row.codexThread?.path == request.thread?.path,
+              row.codexPreviewGeneration == request.generation, !row.isDeleting,
+              request.thread == nil || !row.hasLiveEngine
+            else { continue }
+            let before = row.turnWrapUp
+            row.adoptWrapUpPreview(replay)
+            if before != row.turnWrapUp { changed = true }
+          }
+          if changed { self.onSessionsChanged?() }
+        }
       }
-      for (id, url) in requests {
+      for request in requests {
         guard self != nil else { return }
-        let replay = ClaudeSessionStore.wrapUpTail(id: id, worktree: url)
-        guard replay.shown != nil else { continue }
-        batch.append((id, replay))
+        if let thread = request.thread {
+          if let preview = CodexHistory.preview(thread) {
+            batch.append((request, preview.wrapUp))
+          }
+        } else if let home = request.home {
+          let replay = ClaudeSessionStore.wrapUpTail(id: request.id, worktree: home)
+          if replay.shown != nil { batch.append((request, replay)) }
+        }
         if DispatchTime.now().uptimeNanoseconds - since > 100_000_000 { deliver() }
       }
       deliver()
     }
-  }
-
-  private func adopt(wrapUps: [(UUID, TurnWrapUp.Replay)]) {
-    for (id, replay) in wrapUps {
-      guard let session = sessions.first(where: { $0.id == id }) else { continue }
-      // An archived one lands put away (`AgentSession.adoptWrapUp`).
-      session.adoptWrapUpPreview(replay)
-    }
-    onSessionsChanged?()
   }
 
   /// Name every session that does not have one yet.
@@ -178,7 +236,8 @@ extension Workspace {
   /// 100 ms is what keeps that honest without paying for a full rail rebuild per name.
   private func loadTitles() {
     let requests = sessions.compactMap { session -> (UUID, URL)? in
-      guard session.title == nil, let home = transcriptHome(of: session) else { return nil }
+      guard session.engine == .claude, session.title == nil, let home = transcriptHome(of: session)
+      else { return nil }
       return (session.id, home)
     }
     guard !requests.isEmpty else { return }
@@ -432,7 +491,7 @@ extension Workspace {
   func rescanHeldSessions() {
     let owners = ClaudeSessionStore.liveProcessOwners()
     var vanished: Set<UUID> = []
-    for session in sessions {
+    for session in sessions where session.engine == .claude {
       if session.isRunning {
         session.clearHeldElsewhere()
       } else if let owner = owners[session.id] {
@@ -608,6 +667,7 @@ extension Workspace {
   }
 
   func syncWatchers() {
+    syncCodexDiscovery()
     let live = Set(worktrees.map(\.id))
     watchers = watchers.filter { live.contains($0.key) }
     for worktree in worktrees where watchers[worktree.id] == nil {

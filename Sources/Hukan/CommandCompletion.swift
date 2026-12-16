@@ -1,11 +1,62 @@
 import AppKit
 
-/// Completing a slash command in the composer.
-///
-/// The list is the engine's own — its built-ins beside every skill and user command it found —
-/// so nothing here knows what commands exist. What this owns is the two things the engine cannot
-/// answer: which of them match what has been typed, and the panel that shows them.
+/// The Codex terminal handles its own slash commands. Expose just the actions the
+/// composer can perform and the skills this checkout's app-server actually reports.
+enum CodexCommand: String, CaseIterable {
+  case model, effort, permissions, status, new, fork, btw, compact, clear, rename, skills, login,
+    logout
+
+  func available(in session: AgentSession) -> Bool {
+    guard !session.isSideChat else { return false }
+    switch self {
+    case .btw: return session.codexThread != nil && session.engine.unavailableReason == nil
+    case .compact: return session.canCompactCodex
+    case .clear: return session.canClearCodex
+    case .effort: return !session.codexEffortChoices.isEmpty
+    case .fork:
+      return !session.isTurnActive && session.codexThread != nil && session.lastRecordUUID != nil
+    case .rename: return session.hasLiveEngine && session.codexThread != nil
+    case .skills: return !session.codexSkills.isEmpty
+    default: return true
+    }
+  }
+
+  var entry: ClaudeCommand {
+    let description: String
+    switch self {
+    case .model: description = "Choose a Codex model"
+    case .effort: description = "Choose reasoning effort for the current model"
+    case .permissions: description = "Choose workspace write or read-only access"
+    case .status: description = "Show the current model, effort, sandbox and thread"
+    case .new: description = "Start a new Codex session"
+    case .fork: description = "Fork through the last completed turn"
+    case .btw: description = "Ask in a temporary read-only side chat"
+    case .compact: description = "Compact the current Codex conversation"
+    case .clear:
+      description = "Start fresh in this row. Resume Previous Conversation brings it back."
+    case .rename: description = "Rename this Codex thread"
+    case .skills: description = "Browse the skills available in this checkout"
+    case .login: description = "Sign in to Codex in a terminal"
+    case .logout: description = "Sign out of Codex in a terminal"
+    }
+    return ClaudeCommand(
+      name: rawValue, description: description,
+      argumentHint: self == .rename ? "<name>" : self == .btw ? "[question]" : "",
+      aliases: [])
+  }
+}
+
+/// Completing a command in the composer. Claude supplies its own command roster.
 enum CommandCompletion {
+  static func codex(for session: AgentSession) -> [ClaudeCommand] {
+    CodexCommand.allCases.filter { $0.available(in: session) }.map(\.entry)
+      + session.codexSkills.map {
+        ClaudeCommand(
+          name: $0.name, description: $0.description, argumentHint: "[prompt]",
+          aliases: [], isCodexSkill: true)
+      }
+  }
+
   /// hukan runs `/login` and `/logout` itself — they need a real TTY for their browser flow and
   /// cannot go over stream-json (see `AgentSession.onLoginRequested`) — so the engine, which is
   /// only asked about commands it would run, never lists them. `/btw` is the same case the other
@@ -28,8 +79,8 @@ enum CommandCompletion {
   /// or it is nothing: `/` opens the field and the name runs to the first space, after which what
   /// is being typed is the argument and the list has nothing left to say. A `/` anywhere but the
   /// start is a path, which is why only the first character opens this at all.
-  static func query(in text: String) -> String? {
-    guard text.hasPrefix("/") else { return nil }
+  static func query(in text: String, skills: Bool = false) -> String? {
+    guard text.hasPrefix(skills ? "$" : "/") else { return nil }
     let rest = text.dropFirst()
     guard !rest.contains(where: { $0.isWhitespace || $0.isNewline }) else { return nil }
     return String(rest)
@@ -69,7 +120,7 @@ enum CommandCompletion {
   /// command that takes an argument — it is where the caret should already be — while one that
   /// takes none is complete as it stands and a space would only have to be deleted.
   static func completion(for command: ClaudeCommand) -> String {
-    command.argumentHint.isEmpty ? "/\(command.name)" : "/\(command.name) "
+    command.spelling + (command.argumentHint.isEmpty ? "" : " ")
   }
 }
 
@@ -253,7 +304,7 @@ final class CommandCompletionPanel: NSPanel {
       switch item {
       case .command(let command):
         let hint = command.argumentHint.isEmpty ? "" : " \(command.argumentHint)"
-        return "\(mark) /\(command.name)\(hint)"
+        return "\(mark) \(command.spelling)\(hint)"
       case .prompt(let prompt):
         return "\(mark) \(Self.line(of: prompt))"
       }
@@ -315,7 +366,7 @@ extension CommandCompletionPanel: NSTableViewDataSource, NSTableViewDelegate {
   }
 
   private func commandRow(_ command: ClaudeCommand) -> NSView {
-    let name = NSTextField(labelWithString: "/\(command.name)")
+    let name = NSTextField(labelWithString: command.spelling)
     name.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
     let hint = NSTextField(labelWithString: command.argumentHint)
     hint.font = .monospacedSystemFont(ofSize: 11, weight: .regular)

@@ -1,6 +1,6 @@
 # hukan
 
-Built for one user, on macOS, for git and Claude Code only. No LSP, debugger, cross-platform,
+Built for one user, on macOS, for git, Claude Code and Codex. No LSP, debugger, cross-platform,
 multiple cursors, or elaborate multi-root features — external tools do those better, and
 dropping them is what keeps this small.
 
@@ -19,7 +19,7 @@ alternative that was tried.
 Workspace (one window)
 └─ Repository        ← the open/close unit; identity is git's common dir's parent
    └─ Worktree
-      ├─ Session (agent)   ← claude -p over pipes; owns a desk
+      ├─ Session (agent)   ← claude -p or codex app-server over pipes, owns a desk
       │  └─ Terminal       ← a shell over a PTY, a tab on that desk
       └─ File              ← a buffer, (Worktree, relative path)
 ```
@@ -43,7 +43,7 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
   to say. The notes are what a row says that nothing else records — tags, archive, order — one
   file per repository, since a window closing or failing to restore must not take them.
 - **Where a session is, is read off `EnterWorktree`/`ExitWorktree`** — or off the engine's answer
-  to a move the person asks it for (`set_cwd`), never moved by hukan itself — and the system prompt
+  to a move the person asks it for (`set_cwd` or `thread/settings/update`) — and the system prompt
   carries one line per tool the window depends on the agent calling, plus one section on when work
   becomes a session of its own — and nothing about what hukan is.
 - **A session another session started — or one the person put under another — is a side
@@ -53,8 +53,8 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
 - **A desk is a session's, not a worktree's.** Its file tabs follow the session into another
   checkout — except a tab holding an unsaved edit, which stays on the buffer it was typed into;
   a file the new checkout lacks closes. No session, no desk.
-- **Master data lives where it already is.** git owns worktrees, Claude Code owns sessions and
-  transcripts; hukan stores open repositories, UI state and the session notes — the composer
+- **Master data lives where it already is.** git owns worktrees, each CLI owns its threads and
+  transcripts. hukan stores open repositories, UI state and the session notes — the composer
   choices the engine forgets across `--resume` among them — and never writes a transcript.
 - **What the engine knows, the engine is asked — over the stream, never by sending a message.**
   A probe must not be a turn. What the engine spells, hukan shows as it arrives.
@@ -63,6 +63,8 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
   port; it speaks to a session and decides nothing, and says where it came from.
 - **Scope decides where a reading goes**: window-wide facts on the toolbar, a conversation's
   facts in its header.
+- **Session tools stay within their engine.** Keep permission modes and account usage scoped
+  to the CLI that supplied them. Verify isolation before sending a side chat's first question.
 - **hukan observes worktrees, it does not act on them** — save making one for a side session the
   agent asked to have its own. Work reaches main through a PR the agent opens; no local merge, no
   forced delete, nothing modal over the rail.
@@ -79,6 +81,7 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
 | File | Covers |
 | --- | --- |
 | `docs/model.md` | Most of the principles above, in full |
+| `docs/codex.md` | Engine choice, native thread identity, history, side chats and tools scoped to each engine |
 | `docs/desk.md` | Maximize and double-click, ⌘T allocation, tab restoration, unsaved edits on close, terminal tab names, outside paths and `$EDITOR`, column minimum widths, side chats |
 | `docs/rail.md` | Rail history, the session list and its order, groups, archiving, sessions started elsewhere, names, tags, copying a session's path and id, id spelling |
 | `docs/transcript.md` | The document view, links, tables, code blocks, token double-click, find, fork and roll back, the task card, following another process's transcript |
@@ -198,8 +201,8 @@ Everything compiles into the one app module, but three folders carry three conve
 - **`Sources/Transcript`** — the transcript's rendering. Keep it free of
   `Workspace`/`AgentSession`/window — if a render type starts wanting an `AgentSession`, add a
   protocol (`TranscriptStorageMirror` is the pattern), do not reach for it.
-- **`Sources/Engine`** — the Claude Code interface: the `claude -p` stdio client and the
-  `~/.claude/projects` store. It touches the wire protocol and disk, nothing else — no window,
+- **`Sources/Engine`** — the `claude -p` and `codex app-server` stdio clients and the
+  history readers. It touches the wire protocol and disk, nothing else — no window,
   no `Workspace`, and no rendering.
 
 The splits are a convention, not a target boundary — the compiler does not enforce them since it

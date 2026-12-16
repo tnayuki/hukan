@@ -6,49 +6,12 @@ struct ClaudeEvent {
   let payload: [String: Any]
 }
 
-/// A file pasted or dropped into the composer, sent with the message. An image goes as a native
-/// image block; anything else goes as its path for the agent to read (see `ClaudeSession.send`).
-struct Attachment: Equatable {
-  let path: String
-  let isImage: Bool
-}
-
-/// One model the engine advertises in its initialize reply. `value` is what goes to `--model` /
-/// `set_model` (e.g. `opus`, `claude-fable-5[1m]`); `displayName` is the label, shown as it comes.
-/// Reading this roster instead of a fixed list keeps the picker in step with what the account can
-/// actually use — Fable, 1M-context variants, the recommended default — and never offers a value
-/// the engine would reject. The label is the engine's to spell: it names a row "Fable" or "Fable 5"
-/// depending on whether the account has two Fables to tell apart, and a version hukan spliced on
-/// from `resolvedModel` doubled up ("Fable 5 5") the moment it did.
-struct ClaudeModel {
-  let value: String
-  let displayName: String
-  /// The concrete model the `value` resolves to (e.g. `claude-sonnet-5`). The system/init event
-  /// reports the running model as a resolved id, so this is what maps it back to a picker entry.
-  let resolvedModel: String
-
-  /// Whether a bare model id — the resolved id the transcript records, or the engine's reported
-  /// model — refers to this entry. `resolvedModel` carries a `[1m]` context-window suffix
-  /// (`claude-opus-4-8[1m]`) that the transcript's id (`claude-opus-4-8`) does not, so a plain `==`
-  /// silently misses; compare with the suffix stripped from both. `value` still matches exactly
-  /// (it is an alias like `opus[1m]`, never a resolved id).
-  func matches(_ id: String) -> Bool {
-    value == id || Self.withoutContextSuffix(resolvedModel) == Self.withoutContextSuffix(id)
-  }
-
-  /// A resolved id minus its `[1m]`-style context-window suffix.
-  static func withoutContextSuffix(_ id: String) -> String {
-    guard let bracket = id.firstIndex(of: "[") else { return id }
-    return String(id[..<bracket])
-  }
-}
-
 /// One slash command the engine advertises in its initialize reply — its own built-ins (`clear`,
 /// `compact`, `model`) alongside every skill and user command it found on disk, in one list.
 /// Reading it from the engine is the same stance as the model roster: the set of commands is the
 /// engine's to know, and a table here would be a second copy that goes stale the moment a skill
 /// is added.
-struct ClaudeCommand {
+struct ClaudeCommand: Equatable {
   let name: String
   let description: String
   /// The engine's own hint at what follows the name (`<model>`, `[interval] [prompt]`), shown
@@ -58,6 +21,9 @@ struct ClaudeCommand {
   /// Matched by the completion, but never listed on their own — an alias is a second way to say
   /// one thing, not a second thing.
   let aliases: [String]
+  /// A Codex skill shares the menu, and is mentioned with a dollar sign.
+  var isCodexSkill = false
+  var spelling: String { (isCodexSkill ? "$" : "/") + name }
 
   /// Whether this belongs in a completion list at all. The engine's list carries a few entries
   /// that exist for a host it is embedded in rather than for a person to type — a leading `__`
@@ -179,7 +145,7 @@ final class ClaudeSession {
   var onEvent: ((ClaudeEvent) -> Void)?
   var onExit: ((Int32) -> Void)?
   /// The model roster carried by the initialize reply. Fires once, on the main thread.
-  var onModels: (([ClaudeModel]) -> Void)?
+  var onModels: (([AgentModel]) -> Void)?
   /// The slash-command list carried by the same reply. Fires once, on the main thread.
   var onCommands: (([ClaudeCommand]) -> Void)?
   /// What the same reply says about Remote Control. Fires once, on the main thread, and only
@@ -578,7 +544,22 @@ final class ClaudeSession {
         id: id, model: model, permissionMode: permissionMode, effort: effort, tools: tools,
         resume: resume, fork: fork, rollbackTo: rollbackTo, sideSession: sideSession,
         notesFolder: notesFolder)
+    try launch(arguments, isolated: parent != nil)
+  }
 
+  /// A window with only Codex sessions still needs the Claude account reading. This
+  /// process receives initialize and get_usage only. Leave no session to discover.
+  static let usageArguments = [
+    "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
+    "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+    "--settings", #"{"disableAllHooks":true}"#,
+  ]
+
+  func startUsageProbe() throws {
+    try launch(Self.usageArguments, isolated: true)
+  }
+
+  private func launch(_ arguments: [String], isolated: Bool) throws {
     process.executableURL = URL(fileURLWithPath: Self.shell)
     process.arguments = ["-ilc", Self.launchScript, "hukan"] + arguments
     process.currentDirectoryURL = worktree
@@ -614,7 +595,7 @@ final class ClaudeSession {
     }
 
     try process.run()
-    if parent != nil { Self.noteSideChatEngine(process.processIdentifier, running: true) }
+    if isolated { Self.noteSideChatEngine(process.processIdentifier, running: true) }
 
     // The engine expects to be initialized before it takes any input, so this goes out
     // first and everything else queues behind its reply.
@@ -622,8 +603,8 @@ final class ClaudeSession {
       [
         "type": "control_request",
         "request_id": Self.initializeRequestID,
-        // A side chat hosts none of hukan's servers: it is to read, and the window's tools act.
-        "request": parent == nil ? Self.initializeRequest : Self.sideChatInitializeRequest,
+        // Neither a side chat nor a usage probe hosts the window's tools.
+        "request": isolated ? Self.sideChatInitializeRequest : Self.initializeRequest,
       ],
       waitForInitialize: false)
   }
@@ -692,7 +673,7 @@ final class ClaudeSession {
 
   /// Read an image file into a base64 image content block. Anything the Messages API does not take
   /// directly (tiff, heic…) is re-encoded to PNG, which it does.
-  private static func imageBlock(path: String) -> [String: Any]? {
+  static func imageBlock(path: String) -> [String: Any]? {
     let byExtension = [
       "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
       "gif": "image/gif", "webp": "image/webp",
@@ -763,19 +744,6 @@ final class ClaudeSession {
     pendingReplies[requestID] = completion
     pendingRepliesLock.unlock()
     write(["type": "control_request", "request_id": requestID, "request": request])
-  }
-
-  /// What a `set_cwd` came back with.
-  enum WorkingDirectoryChange: Equatable {
-    /// The session runs in `path` now, its realpath; `changed` is false when it already did.
-    /// `transcriptRelocated` is false only when the transcript could not follow and the move was
-    /// kept anyway, so a lookup by the new directory misses it.
-    case moved(path: String, changed: Bool, transcriptRelocated: Bool)
-    /// Nothing changed: Claude Code has not been told to trust `directory`. Asked again with
-    /// `trustedDirectory` set to exactly this string once the person has agreed.
-    case needsTrust(directory: String)
-    /// Nothing changed, for `reason` (`not_found`, `busy`, …), said in `message`.
-    case rejected(reason: String, message: String)
   }
 
   /// Move the session to another working directory: the desktop app's "move to folder", which
@@ -1139,11 +1107,11 @@ final class ClaudeSession {
     if let inner = response["response"] as? [String: Any],
       let raw = inner["models"] as? [[String: Any]]
     {
-      let models = raw.compactMap { entry -> ClaudeModel? in
+      let models = raw.compactMap { entry -> AgentModel? in
         guard let value = entry["value"] as? String,
           let name = entry["displayName"] as? String
         else { return nil }
-        return ClaudeModel(
+        return AgentModel(
           value: value, displayName: name,
           resolvedModel: entry["resolvedModel"] as? String ?? value)
       }
@@ -1676,79 +1644,6 @@ enum ClaudeSessionStore {
     case rewritten
   }
 
-  /// Summed token counts across a session's assistant messages — the breakdown behind the cost,
-  /// shown in the header's tooltip. `cacheWrite` folds both cache-creation TTLs (and the older
-  /// flat field) together.
-  struct TokenTotals {
-    var input = 0
-    var output = 0
-    var cacheRead = 0
-    var cacheWrite = 0
-
-    var isEmpty: Bool { input == 0 && output == 0 && cacheRead == 0 && cacheWrite == 0 }
-
-    mutating func add(_ other: TokenTotals) {
-      input += other.input
-      output += other.output
-      cacheRead += other.cacheRead
-      cacheWrite += other.cacheWrite
-    }
-  }
-
-  /// A summed cost estimate. `approximate` is set when at least one assistant message carried
-  /// real token usage but a model `Pricing` couldn't price (a model not in its table) — its
-  /// tokens are omitted, so the dollar total is a floor (but `tokens` still counts them).
-  /// Synthetic records (`<synthetic>`, zero tokens) never trip this.
-  struct CostEstimate {
-    let usd: Double?
-    let approximate: Bool
-    let tokens: TokenTotals
-    /// The same token counts split by the model that produced them (the assistant record's
-    /// `message.model`, a resolved id). A conversation can span models — a `/model` switch, a plan
-    /// on one and edits on another — and the header tooltip shows the breakdown behind the total.
-    let byModel: [String: TokenTotals]
-  }
-
-  /// The resolved model id an assistant record was produced by, or nil when absent.
-  private static func model(of record: [String: Any]) -> String? {
-    (record["message"] as? [String: Any])?["model"] as? String
-  }
-
-  /// Token counts for one parsed record, or nil for a record with no `usage` (non-assistant).
-  private static func tokens(of record: [String: Any]) -> TokenTotals? {
-    guard let usage = (record["message"] as? [String: Any])?["usage"] as? [String: Any]
-    else { return nil }
-    var totals = TokenTotals()
-    totals.input = (usage["input_tokens"] as? NSNumber)?.intValue ?? 0
-    totals.output = (usage["output_tokens"] as? NSNumber)?.intValue ?? 0
-    totals.cacheRead = (usage["cache_read_input_tokens"] as? NSNumber)?.intValue ?? 0
-    if let creation = usage["cache_creation"] as? [String: Any] {
-      totals.cacheWrite =
-        ((creation["ephemeral_5m_input_tokens"] as? NSNumber)?.intValue ?? 0)
-        + ((creation["ephemeral_1h_input_tokens"] as? NSNumber)?.intValue ?? 0)
-    } else {
-      totals.cacheWrite = (usage["cache_creation_input_tokens"] as? NSNumber)?.intValue ?? 0
-    }
-    return totals
-  }
-
-  /// Price one parsed record. Only assistant records carry `usage`. Returns the record's USD and
-  /// whether it was real-but-unpriceable (nonzero tokens on a model the table doesn't know).
-  private static func priced(_ record: [String: Any]) -> (usd: Double, unpriced: Bool) {
-    guard let message = record["message"] as? [String: Any],
-      let usage = message["usage"] as? [String: Any],
-      let model = message["model"] as? String
-    else { return (0, false) }
-    if let cost = Pricing.cost(model: model, usage: usage) { return (cost, false) }
-    // Unknown model: only a floor-lowering omission if it actually consumed tokens.
-    let tokens =
-      ((usage["input_tokens"] as? NSNumber)?.intValue ?? 0)
-      + ((usage["output_tokens"] as? NSNumber)?.intValue ?? 0)
-      + ((usage["cache_read_input_tokens"] as? NSNumber)?.intValue ?? 0)
-      + ((usage["cache_creation_input_tokens"] as? NSNumber)?.intValue ?? 0)
-    return (0, tokens > 0)
-  }
-
   /// Records carry an ISO 8601 `timestamp`. Fractional seconds are present in practice but
   /// not guaranteed, and ISO8601DateFormatter refuses the string when the option does not
   /// match what is there, so both spellings are tried.
@@ -1901,10 +1796,32 @@ enum ClaudeSessionStore {
   /// What moved `update_plan`'s plan on the branch that ends at `anchor` — the conversation a
   /// rollback to that record keeps, read before the engine has written past the cut.
   static func planEvents(id: UUID, worktree: URL, through anchor: String) -> [TurnPlan.Event] {
+    branch(id: id, worktree: worktree, through: anchor).plan
+  }
+
+  /// The plan's events and the last finished answer on the branch that runs up to `anchor` —
+  /// what a rollback keeps, from one walk of the transcript. An answer is the text of a message
+  /// that ended its turn: one that stopped for a tool call, or was cut off, was not.
+  static func branch(id: UUID, worktree: URL, through anchor: String) -> (
+    plan: [TurnPlan.Event], answer: String?
+  ) {
     guard let data = try? Data(contentsOf: transcriptURL(id: id, worktree: worktree)) else {
-      return []
+      return ([], nil)
     }
-    return liveBranch(inTranscript: data, through: anchor).flatMap(TurnPlan.events(inRecord:))
+    let records = liveBranch(inTranscript: data, through: anchor)
+    var answer: String?
+    for record in records.reversed() where answer == nil {
+      guard record["type"] as? String == "assistant",
+        (record["message"] as? [String: Any])?["stop_reason"] as? String == "end_turn"
+      else { continue }
+      for parsed in parsed(record).records.reversed() {
+        if case .assistantText(let body) = parsed.kind {
+          answer = body
+          break
+        }
+      }
+    }
+    return (records.flatMap(TurnPlan.events(inRecord:)), answer)
   }
 
   /// What the end of a transcript says of its last turn's `wrap_up` — the rail's status for a
@@ -2203,18 +2120,24 @@ enum ClaudeSessionStore {
   /// un-spends it, and the figure is what the conversation cost, not what is left of it.
   static func cost(id: UUID, worktree: URL) -> CostEstimate {
     let url = transcriptURL(id: id, worktree: worktree)
-    guard let data = try? Data(contentsOf: url) else {
-      return CostEstimate(usd: nil, approximate: false, tokens: TokenTotals(), byModel: [:])
-    }
+    return cost(at: url)
+  }
 
-    // Only what `estimate` reads is kept — the message's id, model and usage — so a transcript
-    // tens of megabytes long is not held whole, tool results and all, until it is summed.
-    let records = data.split(separator: 0x0a).compactMap { line -> [String: Any]? in
-      guard let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-        record["isSidechain"] as? Bool != true
-      else { return nil }
-      return priceable(record)
-    }
+  static func cost(at url: URL) -> CostEstimate {
+    guard let file = try? FileHandle(forReadingFrom: url) else { return CostEstimate() }
+    defer { try? file.close() }
+    var records: [[String: Any]] = []
+    let assistant = Data(#""assistant""#.utf8)
+    do {
+      try TranscriptLines.read(file, to: file.seekToEnd(), includeFinalLine: true) { line in
+        guard line.range(of: assistant) != nil,
+          let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+          record["isSidechain"] as? Bool != true,
+          let entry = priceable(record)
+        else { return }
+        records.append(entry)
+      }
+    } catch { return CostEstimate() }
     return estimate(records)
   }
 
@@ -2246,21 +2169,16 @@ enum ClaudeSessionStore {
       if latest.updateValue(record, forKey: key) == nil { order.append(key) }
     }
 
-    var total: Double?
-    var approximate = false
-    var totals = TokenTotals()
-    var byModel: [String: TokenTotals] = [:]
+    var estimate = CostEstimate()
     for key in order {
-      guard let record = latest[key] else { continue }
-      let priced = priced(record)
-      if priced.usd > 0 { total = (total ?? 0) + priced.usd }
-      if priced.unpriced { approximate = true }
-      if let t = tokens(of: record) {
-        totals.add(t)
-        byModel[model(of: record) ?? "", default: TokenTotals()].add(t)
-      }
+      guard let message = latest[key]?["message"] as? [String: Any],
+        let usage = message["usage"] as? [String: Any]
+      else { continue }
+      let model = message["model"] as? String
+      let response = Pricing.response(model: model, usage: usage)
+      estimate.add(response.tokens, model: model, cost: response.cost)
     }
-    return CostEstimate(usd: total, approximate: approximate, tokens: totals, byModel: byModel)
+    return estimate
   }
 
   /// What the person actually typed. Content is either a bare string or a block list that

@@ -3,7 +3,7 @@
 Settled decisions, moved out of CLAUDE.md so it stays loadable. Each bullet is a decision
 and the reasoning behind it; read the file before changing the area it covers.
 
-- **A `/` at the head of the composer completes, and the list is the engine's.** Its built-ins
+- **A `/` at the head of the Claude Code composer completes the engine's list.** Its built-ins
   and every skill and user command it found arrive together in the startup reply, undistinguished
   — which is exactly what a completion list wants, since the person typing `/` is not asking
   where a command came from. So there is no table of commands here and no directory to scan, and
@@ -12,8 +12,9 @@ and the reasoning behind it; read the file before changing the area it covers.
   so the list only borrows them while it is open, and Escape reaches it before it reaches the
   turn it would otherwise interrupt. A slash command is the whole message or it is nothing: the
   name runs to the first space, after which what is being typed is the argument and the list has
-  nothing left to say, and a `/` anywhere but the first character is a path. **One list per
-  window, never saved.** Every session in a window talks to the same install, so the first engine
+  nothing left to say, and a `/` anywhere but the first character is a path. **One Claude Code list per
+  window, never saved.**
+  The Claude Code sessions share an install, so the first Claude Code engine
   up answers for the rest — which is what makes a `/` typed into a session that has never started
   complete anything at all — while a list read at launch would be a stale answer for as long as
   the window lived, and offering a skill that has since been removed is worse than offering
@@ -31,6 +32,15 @@ and the reasoning behind it; read the file before changing the area it covers.
   is read by the composer and not by the session's `send`: a line that reaches a session any
   other way — a script, an outside client, another session's brief — is a message to the
   conversation, and an outside client decides nothing about the window.
+- **Codex commands and skills.** The terminal client handles its own commands. The composer
+  lists actions hukan implements for the current row. A local action runs after the field
+  is cleared so switching conversations preserves both drafts. `/btw` opens a temporary
+  [side chat](codex.md#temporary-side-chats), `/compact` compacts an idle live thread and
+  `/clear` keeps its previous conversation [on the same row](codex.md#clearing-and-rolling-back).
+  A leading `/` also finds
+  enabled skills from `skills/list` for this checkout. A leading `$` limits the list to
+  skills. Taking a skill inserts `$name ` and sending it includes its native name and path.
+  `skills/changed` drops the cache and refreshes the visible checkout.
 - **What has already been asked completes too, and the bridge is the reading.** The composer is
   ASCII when the input method is off and the prompts typed here are Japanese — 97% of 13,000
   sends — so the two are joined by how a prompt *reads* rather than by its characters: `kentou`
@@ -71,7 +81,9 @@ and the reasoning behind it; read the file before changing the area it covers.
   `~/.claude/history.jsonl` looks like the source and is not: the CLI writes it from its
   interactive REPL only, so it holds 131 lines against those 13,000 sends. The scope is the
   repository's worktrees, git's set: a worktree git stops listing takes its sessions off the rail,
-  so its prompts leave with them. Read once per repository per window on a background queue, with
+  so its prompts leave with them. Known Codex rollouts contribute visible user messages from
+  their own checkout ([Codex sessions](codex.md)). Read once per repository per window on a
+  background queue, with
   what is sent afterwards appended, since the one prompt a snapshot could never offer is the one
   typed a minute ago. **The scan is Foundation's rather than a byte loop**, which is not a style
   choice: the same loop written in Swift costs 236ms optimised and 36.6 *seconds* unoptimised over

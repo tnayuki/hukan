@@ -18,10 +18,18 @@ enum PromptHistory {
   /// transcripts run to hundreds of megabytes while the prompts inside them are a hundred
   /// kilobytes. Nothing is written back — a cache would be a second copy of another tool's master
   /// data, for a read measured at 0.9s over 268MB.
-  static func read(worktrees: [URL]) -> [String] {
+  static func read(worktrees: [URL], codexThreads: [CodexThread] = []) -> [String] {
     var newest: [String: Date] = [:]
     for worktree in worktrees {
       read(directory: ClaudeSessionStore.directory(for: worktree), into: &newest)
+    }
+    for thread in codexThreads {
+      for record in CodexHistory.snapshot(turns: CodexHistory.localTurns(thread) ?? []).records {
+        guard case .userText(let text) = record.kind else { continue }
+        let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, prompt.count <= lengthLimit else { continue }
+        newest[prompt] = max(newest[prompt] ?? .distantPast, record.stamp ?? .distantPast)
+      }
     }
     return newest.sorted { $0.value > $1.value }.map(\.key)
   }

@@ -159,6 +159,8 @@ public final class ReadingView: NSView {
   /// with the text quoted. Nil offers nothing — a view already showing that aside has nowhere
   /// further to send it.
   public var onAskAboutSelection: ((String) -> Void)?
+  var allowsSideChat = true
+  var exchangeItem: ((String) -> NSMenuItem?)?
 
   public override init(frame: NSRect) {
     super.init(frame: frame)
@@ -799,7 +801,7 @@ public final class ReadingView: NSView {
     }
   }
 
-  /// Copy tables and linked images as their original Markdown.
+  /// Copy tables and linked images as Markdown, and inspected pictures as paths.
   public func selectedText() -> String? {
     guard selectedRange.length > 0 else { return nil }
     let attributed = attributedSubstring(selectedRange)
@@ -810,8 +812,8 @@ public final class ReadingView: NSView {
     ) { value, range, _ in
       if let table = value as? TableAttachment {
         result += table.markdown
-      } else if let image = value as? MarkdownImageAttachment {
-        result += image.markdown
+      } else if let image = value as? LocalImageAttachment {
+        result += image.copyText
       } else {
         result += string.substring(with: range)
       }
@@ -934,7 +936,12 @@ public final class ReadingView: NSView {
     if selected {
       if pressed != nil || file != nil { menu.addItem(.separator()) }
       menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
-      if onAskAboutSelection != nil {
+      if let text = selectedTable?.table.selectedText() ?? selectedText(), !text.isEmpty,
+        let item = exchangeItem?(text)
+      {
+        menu.addItem(item)
+      }
+      if allowsSideChat, onAskAboutSelection != nil {
         let ask = NSMenuItem(
           title: "Ask in Side Chat", action: #selector(askAboutSelection(_:)), keyEquivalent: "")
         ask.target = self
@@ -1003,12 +1010,17 @@ public final class ReadingView: NSView {
     NSWorkspace.shared.activateFileViewerSelecting([url])
   }
 
-  /// The menu opens the panel rather than toggling it, as the files panel's item does. The view
-  /// takes the focus first, because the panel finds what feeds it up the responder chain.
+  /// The file menu and a click on an inspected picture share one Quick Look panel.
   @objc func quickLookFile(_ sender: NSMenuItem) {
     guard let url = sender.representedObject as? URL else { return }
+    showQuickLook(url)
+  }
+
+  private func showQuickLook(_ url: URL) {
+    // Quick Look locates the data source through the key window's responder chain.
+    guard let window, window.makeFirstResponder(self) else { return }
+    if !window.isKeyWindow { window.makeKey() }
     quickLookFile = url
-    window?.makeFirstResponder(self)
     let panel = QLPreviewPanel.shared()
     if panel?.dataSource === self {
       panel?.reloadData()
@@ -1128,8 +1140,8 @@ public final class ReadingView: NSView {
     return URL(fileURLWithPath: path)
   }
 
-  /// A normal click opens a local file on the desk. Command-click hands the file URL
-  /// to the system through the same route as an external link.
+  /// A click previews an inspected image in Quick Look and opens other local files
+  /// on the desk. Command-click hands the file URL to the system.
   @discardableResult
   func follow(_ url: URL, at offset: Int, event: NSEvent?) -> Bool {
     if url == Transcript.toolCallLinkURL { return toggleFold(at: offset) }
@@ -1137,11 +1149,19 @@ public final class ReadingView: NSView {
       NSSound.beep()
       return false
     }
-    if destination.isFileURL, !destination.hasDirectoryPath, let onOpenFile,
+    if destination.isFileURL, !destination.hasDirectoryPath,
       event?.modifierFlags.contains(.command) != true
     {
-      onOpenFile(destination)
-      return true
+      if let image = attribute(.attachment, at: offset) as? LocalImageAttachment,
+        image.opensQuickLook, image.file == url
+      {
+        showQuickLook(destination)
+        return true
+      }
+      if let onOpenFile {
+        onOpenFile(destination)
+        return true
+      }
     }
     if let onOpenURL { return onOpenURL(destination) }
     return NSWorkspace.shared.open(destination)
@@ -1701,7 +1721,7 @@ public func makeReadingView() -> (NSScrollView, ReadingView) {
   return (scrollView, view)
 }
 
-/// The one file a right-click's Quick Look asked for.
+/// The file the reader opened in Quick Look.
 extension ReadingView: QLPreviewPanelDataSource {
   public func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
     quickLookFile == nil ? 0 : 1

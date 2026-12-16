@@ -41,6 +41,9 @@ struct HistoryRecord {
   var changes: LineChanges?
   /// What a `toolUse` returned, filled in from its result the same way `changes` is.
   var result: ToolResult?
+  /// A native image-view event identifies the local file the agent inspected.
+  /// Ordinary tool arguments, even if they contain a path, never set this.
+  var viewedImage: URL?
   /// Who sent a `userText` nobody typed in this conversation: the name of the Claude session that
   /// sent it (`SendMessage`). Nil for a message typed here, which is every other one.
   let from: String?
@@ -157,6 +160,9 @@ extension Transcript {
           toolUse(
             name: name, input: input, subagent: child, id: record.toolUseID,
             changes: record.changes, result: record.result))
+        if let file = record.viewedImage, let image = LocalImageAttachment(viewing: file) {
+          result.append(image.block(font: mono))
+        }
       }
     }
     return result

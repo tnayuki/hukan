@@ -1,13 +1,46 @@
 import Foundation
 
-/// Per-model token prices, used only to turn a transcript's recorded `usage` into an *estimated*
-/// dollar figure. On a subscription (Max/Pro) no dollars are actually billed — this is the
-/// "if it were API-metered" number, the same thing Claude Code's own `total_cost_usd` reports.
-///
-/// Rates are pinned here because Claude Code does not write a price into the transcript (only
-/// token counts), and copied from Anthropic's pricing page (platform.claude.com/docs/en/about-
-/// claude/pricing). They drift as models ship and prices change, so a model not in the table
-/// yields no estimate rather than a wrong one.
+/// Disjoint token counts for the session header. Both cache-write lifetimes
+/// share one row. Reasoning is included in output.
+struct TokenTotals: Equatable {
+  var input = 0
+  var output = 0
+  var cacheRead = 0
+  var cacheWrite = 0
+
+  var total: Int { input + output + cacheRead + cacheWrite }
+  var isEmpty: Bool { input == 0 && output == 0 && cacheRead == 0 && cacheWrite == 0 }
+
+  mutating func add(_ other: TokenTotals) {
+    input += other.input
+    output += other.output
+    cacheRead += other.cacheRead
+    cacheWrite += other.cacheWrite
+  }
+}
+
+/// Each engine identifies a distinct response and decodes its token categories.
+/// Once counted, the same responses feed the dollar figure and both tooltip totals.
+struct CostEstimate: Equatable {
+  var usd: Double?
+  var approximate = false
+  private(set) var tokens = TokenTotals()
+  private(set) var byModel: [String: TokenTotals] = [:]
+
+  mutating func add(_ counts: TokenTotals, model: String?, cost: Double?) {
+    guard !counts.isEmpty else { return }
+    tokens.add(counts)
+    byModel[model ?? "", default: TokenTotals()].add(counts)
+    if let cost {
+      usd = (usd ?? 0) + cost
+    } else {
+      approximate = true
+    }
+  }
+}
+
+/// API prices for a single response. Longer prompts can have different rates
+/// even inside one turn. Cache reads and writes use the applicable input rate.
 struct ModelPricing {
   /// USD per 1M input tokens.
   let input: Double
@@ -15,17 +48,25 @@ struct ModelPricing {
   let output: Double
   /// A cache hit's price as a fraction of `input`. 0.1 on most models; the newer ones charge less.
   var cacheRead = 0.1
+  var cacheWrite = 1.25
   /// Higher input and output rates for a request whose prompt is over `threshold` tokens — input,
   /// cache reads and cache writes together. Each request is priced on its own; the cache
   /// multipliers apply to the higher input rate.
   var longPrompt: (threshold: Int, input: Double, output: Double)?
+
+  func cost(_ tokens: TokenTotals, extraWriteUnits: Double = 0) -> Double {
+    let prompt = Double(tokens.input) + Double(tokens.cacheRead) + Double(tokens.cacheWrite)
+    let long = longPrompt.flatMap { prompt > Double($0.threshold) ? $0 : nil }
+    let units =
+      Double(tokens.input) + Double(tokens.cacheRead) * cacheRead
+      + Double(tokens.cacheWrite) * cacheWrite + extraWriteUnits
+    return (units * (long?.input ?? input) + Double(tokens.output) * (long?.output ?? output))
+      / 1_000_000
+  }
 }
 
+/// USD per million tokens from platform.claude.com/docs/en/about-claude/pricing.
 enum Pricing {
-  /// Cache writes cost the same multiple of the input rate on every model.
-  private static let cacheWrite5m = 1.25
-  private static let cacheWrite1h = 2.0
-
   /// Rates by model id, as the transcript records it (`message.model`).
   private static let table: [String: ModelPricing] = [
     "claude-fable-5-2": ModelPricing(input: 8, output: 40, cacheRead: 0.025),
@@ -66,35 +107,27 @@ enum Pricing {
     return table[parts.dropLast().joined(separator: "-")]
   }
 
-  /// Estimated USD for one assistant message's `usage` object, or nil if the model is unknown.
-  /// `usage` is the raw dictionary as recorded in the transcript / streamed by the engine.
+  /// Claude records disjoint inputs and a cache-write breakdown by lifetime.
+  /// Older transcripts give just the total written at the five-minute rate.
+  static func response(model: String?, usage: [String: Any]) -> (tokens: TokenTotals, cost: Double?)
+  {
+    let creation = usage["cache_creation"] as? [String: Any]
+    let short = creation?["ephemeral_5m_input_tokens"] as? Int ?? 0
+    let extended = creation?["ephemeral_1h_input_tokens"] as? Int ?? 0
+    let counts = TokenTotals(
+      input: usage["input_tokens"] as? Int ?? 0,
+      output: usage["output_tokens"] as? Int ?? 0,
+      cacheRead: usage["cache_read_input_tokens"] as? Int ?? 0,
+      cacheWrite: creation == nil
+        ? usage["cache_creation_input_tokens"] as? Int ?? 0 : short + extended)
+    let cost = model.flatMap(rate(forModel:)).map {
+      // One-hour writes cost twice the input rate in place of the default multiple.
+      $0.cost(counts, extraWriteUnits: Double(extended) * (2 - $0.cacheWrite))
+    }
+    return (counts, cost)
+  }
+
   static func cost(model: String, usage: [String: Any]) -> Double? {
-    guard var rate = rate(forModel: model) else { return nil }
-    let input = (usage["input_tokens"] as? NSNumber)?.doubleValue ?? 0
-    let output = (usage["output_tokens"] as? NSNumber)?.doubleValue ?? 0
-    let read = (usage["cache_read_input_tokens"] as? NSNumber)?.doubleValue ?? 0
-
-    // Cache writes: the newer breakdown splits 5m vs 1h (priced differently); the older flat
-    // `cache_creation_input_tokens` is billed at the 5m rate.
-    var write5m = 0.0
-    var write1h = 0.0
-    if let creation = usage["cache_creation"] as? [String: Any] {
-      write5m = (creation["ephemeral_5m_input_tokens"] as? NSNumber)?.doubleValue ?? 0
-      write1h = (creation["ephemeral_1h_input_tokens"] as? NSNumber)?.doubleValue ?? 0
-    } else {
-      write5m = (usage["cache_creation_input_tokens"] as? NSNumber)?.doubleValue ?? 0
-    }
-
-    if let long = rate.longPrompt, input + read + write5m + write1h > Double(long.threshold) {
-      rate = ModelPricing(input: long.input, output: long.output, cacheRead: rate.cacheRead)
-    }
-
-    let tokens =
-      input * rate.input
-      + output * rate.output
-      + read * rate.input * rate.cacheRead
-      + write5m * rate.input * cacheWrite5m
-      + write1h * rate.input * cacheWrite1h
-    return tokens / 1_000_000
+    response(model: model, usage: usage).cost
   }
 }

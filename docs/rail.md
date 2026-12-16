@@ -3,6 +3,18 @@
 Settled decisions, moved out of CLAUDE.md so it stays loadable. Each bullet is a decision
 and the reasoning behind it; read the file before changing the area it covers.
 
+- **The agent belongs to the row.** Each session shows the Codex or Claude logo, including
+  in search results and Scratch. Its lower-right corner carries the session's status symbol.
+  Only that symbol pulses while the agent works. The tooltip and VoiceOver give the agent
+  name and status together. The agent name is searchable and stays separate from the editable
+  title. A folded group keeps its aggregate signal because it can hold both agents.
+  With the CLI installed, the repository heading offers both agents. A missing CLI leaves
+  the Claude Code action available and the Codex menu items disabled. Saved Codex
+  references stay on the rail, including those in Scratch. Interactive Codex threads from
+  other apps join the same checkout. A thread stays read-only while another process holds
+  its writer. See [Codex sessions](codex.md) for native ids, thread history, deletion and
+  quoting an answer into another session.
+
 - **The rail has a history, and Back and Forward walk it.** A step is wherever the selection
   lands, by any route — a click, a key, a tapped notification, a search hit — because the rail is
   the window's navigation and the question "where was I a moment ago" does not care how you got
@@ -244,8 +256,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   only what the context menu acts on; the batch is sessions only, and `approve`/`deny` are
   pointedly not in it, since making a decision cheaper by the dozen is the opposite of why they
   are guarded.
-- **Move To is a row's, one at a time, by menu or by drag.** The right-click offers it for a
-  single session of this window's, beside the other lifecycle items: each repository open in any
+- **Move To is a row's, one at a time, by menu or by drag.** Right-click a single Claude Code
+  or [Codex](codex.md#moving-a-thread) session in this window. The menu lists each repository open in any
   window, this window's first, its checkouts one level down when it has several, never scratch
   and never the checkout the session is in. When the session cannot move now the item is greyed
   and its tooltip says why, as Rename's does. **A session row is a drag handle** for the same
@@ -265,7 +277,9 @@ and the reasoning behind it; read the file before changing the area it covers.
   every window's rail and another window showing a scratch session takes it over. That the
   repository's files stay behind is said in its tooltip, not on a confirmation: nothing is lost,
   and the move back is Move To. Not on a scratch session's row, which is in scratch already.
-- **A cleared conversation is a step back away, not a row.** A reset gives the row a new
+- **A cleared conversation stays with the row.** A [Codex row](codex.md#clearing-and-rolling-back)
+  keeps native thread references, and Delete acts on the current thread and its descendants.
+  In Claude Code a reset gives the row a new
   conversation and keeps the old one as a previous conversation (`docs/model.md`), and the row's
   right-click carries *Resume Previous Conversation* — the desktop app's "Resume previous
   session" — to go back to it. It is one swap, not a history to pick from: the session takes the
@@ -278,8 +292,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   nothing to resume, or when another process holds the previous conversation itself (a `claude
   --resume` of it in a terminal): the registry keys the two ids apart, so the row's own hold does
   not see it, and the swap would put a second engine on that transcript. Not a row of its own on the rail, because the old conversation is the same
-  piece of work's past, and two rows for one task is the split a reset exists to avoid. **So
-  Delete Session deletes the previous conversations too**: only the row's note keeps them off the
+  piece of work's past, and two rows for one task is the split a reset exists to avoid.
+  **Delete Session removes previous Claude Code conversations too.** Only the row's note keeps them off the
   rail, and the note goes with the row, so a past left on disk came back on the next scan as
   sessions nobody had kept. One another process has resumed in the meantime, or that is a row of
   this window, is that holder's now and stays. **The
@@ -411,7 +425,9 @@ and the reasoning behind it; read the file before changing the area it covers.
   (`docs/model.md`), and the tool is loaded with the conversation rather than deferred. It asks nobody, as `set_tags` does not: it only labels the
   row. Existing `PR:` tags stay tags; nothing is migrated.
 - **What the rail does to a session, the agent can ask to do — through the desktop app's tools,
-  and on a card where the act is the person's.** `ccd_session_mgmt` (`docs/model.md`) reads the
+  and on a card where the act is the person's.** The [Codex tools](codex.md#host-tools)
+  and their Claude Code counterparts each operate on sessions of their own engine.
+  In Claude Code, `ccd_session_mgmt` (`docs/model.md`) reads the
   rail's rows out — `list_sessions` and `get_session`, this window's sessions with their state,
   branch, tags, bound pull requests and the repository's group, since a group gathers repositories
   and not sessions. **A row also carries its `agentName`, which the desktop app's does not**: the

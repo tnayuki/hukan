@@ -55,6 +55,51 @@ final class CostEstimateTests: XCTestCase {
     XCTAssertEqual(estimate.tokens.output, 200)
   }
 
+  func testBothEnginesBreakDownTheSameUsageAndPriceTheirOwnCacheWrites() throws {
+    let claude = ClaudeSessionStore.estimate([
+      [
+        "type": "assistant",
+        "message": [
+          "model": "claude-opus-5-5",
+          "usage": [
+            "input_tokens": 4000, "output_tokens": 1000, "cache_read_input_tokens": 3000,
+            "cache_creation": ["ephemeral_5m_input_tokens": 800, "ephemeral_1h_input_tokens": 200],
+          ] as [String: Any],
+        ] as [String: Any],
+      ]
+    ])
+    let response = try XCTUnwrap(
+      CodexTokens([
+        "total": ["totalTokens": 9000],
+        "last": [
+          "inputTokens": 8000, "cachedInputTokens": 3000, "cacheWriteInputTokens": 1000,
+          "outputTokens": 1000, "reasoningOutputTokens": 650,
+        ],
+      ]))
+    var codex = CostEstimate()
+    var cumulative: Int?
+    response.record(in: &codex, model: "gpt-6.2-sol", runningTotal: &cumulative)
+    XCTAssertEqual(codex.tokens, claude.tokens)
+    XCTAssertEqual(
+      codex.tokens, TokenTotals(input: 4000, output: 1000, cacheRead: 3000, cacheWrite: 1000))
+    XCTAssertEqual(try XCTUnwrap(codex.usd), 0.0208, accuracy: 1e-10)
+    XCTAssertEqual(try XCTUnwrap(claude.usd), 0.0422, accuracy: 1e-10)
+  }
+
+  func testUnknownModelWithOnlyCacheWritesIsStillUnpriced() {
+    let estimate = ClaudeSessionStore.estimate([
+      [
+        "type": "assistant",
+        "message": [
+          "model": "unlisted", "usage": ["cache_creation": ["ephemeral_1h_input_tokens": 20]],
+        ] as [String: Any],
+      ]
+    ])
+    XCTAssertTrue(estimate.approximate)
+    XCTAssertEqual(estimate.tokens.cacheWrite, 20)
+    XCTAssertNil(estimate.usd)
+  }
+
   /// A compaction starts the live branch over at its boundary (`parentUuid: null`), so pricing
   /// the branch on load dropped everything before it — the figure fell on reopen and came back
   /// only when the next turn's end re-read the whole file.
@@ -76,6 +121,27 @@ final class CostEstimateTests: XCTestCase {
     let history = try XCTUnwrap(ClaudeSessionStore.history(at: url))
     // Both sides of the boundary, and not the subagent's record.
     XCTAssertEqual(history.cost.tokens.output, 300)
+    XCTAssertEqual(ClaudeSessionStore.cost(at: url), history.cost)
+  }
+
+  func testSharedLineReaderHandlesLargeRecordsAndAWriterMidLine() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+    let large = String(repeating: "q", count: 1_100_000)
+    let complete = "one\n\n" + large + "\n"
+    try (complete + "part").write(to: url, atomically: true, encoding: .utf8)
+    let file = try FileHandle(forUpdating: url)
+    defer { try? file.close() }
+    var rows: [Int] = []
+    let consumed = try TranscriptLines.read(file, to: file.seekToEnd()) { rows.append($0.count) }
+    XCTAssertEqual(rows, [3, large.count])
+    XCTAssertEqual(consumed, UInt64(complete.utf8.count))
+    try file.write(contentsOf: Data(" two\nfinal".utf8))
+    var next: [String] = []
+    try TranscriptLines.read(file, from: consumed, to: file.seekToEnd(), includeFinalLine: true) {
+      next.append(String(decoding: $0, as: UTF8.self))
+    }
+    XCTAssertEqual(next, ["part two", "final"])
   }
 }
 

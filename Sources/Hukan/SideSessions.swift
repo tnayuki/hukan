@@ -171,7 +171,7 @@ enum SideSessionReports {
   /// next message instead.
   static func mayContinue(_ parent: AgentSession) -> Bool {
     !parent.isWorking && parent.railState != .needsAttention && parent.state != .signedOut
-      && parent.heldByPID == nil
+      && !parent.isHeldElsewhere
   }
 
   /// A name for a new worktree and its branch, from what the call gave: `[a-z0-9-]`, at most 24.

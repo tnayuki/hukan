@@ -84,9 +84,18 @@ final class ApprovalCard: LayerSurface {
     icon.contentTintColor = .systemOrange
     icon.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
 
-    let title = NSTextField(labelWithString: approval.title)
+    let title =
+      approval.showsFullDetail
+      ? NSTextField(wrappingLabelWithString: approval.title)
+      : NSTextField(labelWithString: approval.title)
     title.font = .systemFont(ofSize: 12, weight: .semibold)
-    title.lineBreakMode = .byTruncatingTail
+    if approval.showsFullDetail {
+      title.maximumNumberOfLines = 5
+      title.toolTip = approval.title
+      title.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    } else {
+      title.lineBreakMode = .byTruncatingTail
+    }
     // The split items hold their width at priority ~260, so any content that resists
     // compression harder than that (the default is 750) drags the whole pane wider when the
     // card appears. Dropping below the holding priority makes the text truncate instead.
@@ -102,7 +111,9 @@ final class ApprovalCard: LayerSurface {
     allow.bezelStyle = .rounded
     allow.controlSize = .small
 
-    let header = NSStackView(views: [icon, title, spacer, deny, allow])
+    let header = NSStackView(
+      views: approval.showsFullDetail
+        ? [icon, title, deny, allow] : [icon, title, spacer, deny, allow])
     header.orientation = .horizontal
     header.alignment = .centerY
     header.spacing = 6
@@ -117,7 +128,15 @@ final class ApprovalCard: LayerSurface {
 
     // ExitPlanMode's "what am I approving?" is the plan itself, so show it in a scrollable box
     // rather than a one-line detail. Every other tool keeps the compact truncating label.
-    if approval.toolName == "ExitPlanMode",
+    if approval.showsFullDetail {
+      // Preserve the literal command and diff, including Markdown punctuation.
+      let box = ScrollBox(
+        content: NSAttributedString(
+          string: approval.detail,
+          attributes: [.font: monospace, .foregroundColor: NSColor.labelColor]))
+      stack.addArrangedSubview(box)
+      box.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    } else if approval.toolName == "ExitPlanMode",
       let plan = (approval.input["plan"] as? String)?.trimmingCharacters(
         in: .whitespacesAndNewlines),
       !plan.isEmpty
@@ -510,7 +529,7 @@ final class QuestionCard: LayerSurface, NSTextFieldDelegate {
     otherField.delegate = self
     otherField.font = .systemFont(ofSize: 12)
     otherField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    rows.append(otherField)
+    if current.allowsOther { rows.append(otherField) }
 
     let skip = NSButton(title: "Skip", target: self, action: #selector(skipClicked))
     skip.bezelStyle = .rounded
@@ -688,7 +707,7 @@ final class QuestionCard: LayerSurface, NSTextFieldDelegate {
   /// Put the focus in the Other row, with the caret where it was (or at the end, for a card
   /// that has just landed).
   func focusOther(selecting range: NSRange? = nil) {
-    guard let window else { return }
+    guard let window, otherField.window === window else { return }
     window.makeFirstResponder(otherField)
     let end = NSRange(location: (otherField.stringValue as NSString).length, length: 0)
     otherField.currentEditor()?.selectedRange = range ?? end

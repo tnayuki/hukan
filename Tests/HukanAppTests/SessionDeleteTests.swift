@@ -146,4 +146,26 @@ final class SessionDeleteTests: XCTestCase {
     XCTAssertTrue(ClaudeSessionStore.delete(id: id, worktree: worktree))
     XCTAssertTrue(ClaudeSessionStore.delete(id: id, worktree: worktree))
   }
+
+  /// A Codex delete waits on the engine and on Codex, and the desk going with it must not take an
+  /// edit typed, undone or redone meanwhile — so the editor takes none while the hold says so, and
+  /// gives its undo history back after.
+  @MainActor
+  func testAHeldEditorTakesNoEditAndKeepsItsUndoHistory() {
+    let (_, view) = makeEditorTextView()
+    let editor = view as! EditorTextView
+    editor.isEditable = true
+    var held = false
+    editor.isEditingHeld = { held }
+    editor.insertText("a", replacementRange: NSRange(location: 0, length: 0))
+    XCTAssertEqual(editor.string, "a")
+    held = true
+    XCTAssertFalse(
+      editor.shouldChangeText(in: NSRange(location: 0, length: 0), replacementString: "b"))
+    XCTAssertNil(editor.undoManager)
+    held = false
+    XCTAssertTrue(
+      editor.shouldChangeText(in: NSRange(location: 1, length: 0), replacementString: "b"))
+    XCTAssertTrue(editor.undoManager === editor.ownUndoManager)
+  }
 }

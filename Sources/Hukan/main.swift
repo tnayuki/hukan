@@ -1,6 +1,11 @@
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+  func applicationDidBecomeActive(_ notification: Notification) {
+    guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+    CodexAvailability.shared.refresh()
+  }
+
   func applicationWillFinishLaunching(_ notification: Notification) {
     // Wind libgit2 up before window restoration, which runs next and asks git about its
     // worktrees. Every git query hukan makes goes through libgit2 in-process — no subprocess.
@@ -38,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // Under XCTest the app is only a host for the unit tests — don't open a window, ask for
     // notification permission, or steal focus. (Xcode sets this env var for the test run.)
     if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+    CodexAvailability.shared.refresh()
 
     // A template or an image left half-made by the last run cannot be finished; what it holds is
     // only disk.
@@ -277,6 +283,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
       withTitle: "New Scratch Session",
       action: #selector(WorkspaceWindowController.newScratchSession(_:)), keyEquivalent: "n")
     scratch.keyEquivalentModifierMask = [.command, .option]
+    fileMenu.addItem(
+      withTitle: "New Codex Session",
+      action: #selector(WorkspaceWindowController.newCodexSession(_:)),
+      keyEquivalent: "")
+    fileMenu.addItem(
+      withTitle: "New Codex Scratch Session",
+      action: #selector(WorkspaceWindowController.newCodexScratchSession(_:)),
+      keyEquivalent: "")
     fileMenu.addItem(
       withTitle: "New Window", action: #selector(AppDelegate.newWindow(_:)), keyEquivalent: "N")
     fileMenu.addItem(

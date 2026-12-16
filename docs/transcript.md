@@ -62,6 +62,11 @@ and the reasoning behind it; read the file before changing the area it covers.
   The thumbnail fits the column and copies as the original Markdown. Inline images, missing
   files and remote images use the label or filename. Rendering a message never fetches a
   web image.
+- **A picture Codex inspected can be checked in place.** A native `imageView` event carries
+  the path. Keep the tool line and add a thumbnail below it when the local file is readable.
+  Clicking the thumbnail opens Quick Look for the original. Its file menu also offers Open
+  on the desk, and Copy of the thumbnail gives the path. The thumbnail is rebuilt from the
+  current file when the transcript is restored. A missing file leaves the tool line intact.
 - **A table in the transcript is selected in, and what it copies is tab-separated.** It is drawn
   rather than laid out — the cells are fitted to the pane, and the pane's width is known to
   nothing but the layout — so no range in the storage can name a cell, and the selection is the

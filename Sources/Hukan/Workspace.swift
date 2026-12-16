@@ -36,6 +36,7 @@ final class Workspace {
   /// Whether Claude Code still has a conversation, which is what lets a note go. A property so a
   /// test's made-up sessions can say yes.
   var transcriptExists: (UUID) -> Bool = ClaudeSessionStore.transcriptExists
+  var deleteCodexThread = CodexHistory.delete
   /// This window's terminals, each a tab on one session's desk. A desk shows
   /// `terminals(inDesk:)`; the array is the one store, so a terminal outlives tab switches.
   var terminals: [TerminalSession] = []
@@ -77,6 +78,12 @@ final class Workspace {
   /// session (see `AgentSession.markHeldElsewhere`): a crash leaves the file behind and fires no
   /// delete here, so the directory watch cannot be trusted for release.
   var sessionsRegistryWatcher: DirectoryWatcher?
+  var codexDiscovery: CodexDiscovery?
+  var incomingCodexThreads = Set<String>()
+  var onCodexAccountUsage: ((CodexUsage) -> Void)?
+  /// XCTest supplies its own CLI fixture when exercising discovery.
+  var codexReaderProcess: (() -> Process)? =
+    ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil ? { Process() } : nil
 
   /// The watcher over Claude Code's transcript store, up only while a row taken off the registry
   /// is still nameless — see `syncTranscriptWatcher()`. Nothing else would ever name one: reading
@@ -162,9 +169,8 @@ final class Workspace {
   ///
   /// `realpath` rather than `resolvingSymlinksInPath`, which answers a different question: it
   /// *strips* `/private` rather than following the link, so it hands back the very spelling that
-  /// does not match what FSEvents said. Only ever asked of a worktree's own directory, which
-  /// exists — a path whose leaf has just been deleted has no canonical form to give.
-  private static func canonicalPath(_ path: String) -> String? {
+  /// does not match what FSEvents said. Only ask for directories that still exist.
+  static func canonicalPath(_ path: String) -> String? {
     var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
     guard realpath(path, &buffer) != nil else { return nil }
     return String(cString: buffer)
@@ -374,7 +380,7 @@ final class Workspace {
       for child in self.sessions
       where child.origin?.parentID == parent && child.origin?.detached == false
         && !ids.contains(child.id) && !child.isWorking && child.railState != .needsAttention
-        && child.heldByPID == nil
+        && !child.isHeldElsewhere
       {
         ids.insert(child.id)
         result.append(child)
@@ -436,12 +442,22 @@ final class Workspace {
   /// What the window saved of each session's dot (`DotFacts`), keyed by session id — and what a
   /// repository closed this run left of its sessions', carried for when it opens again.
   private var restoredDots: [String: DotFacts] = [:]
-  /// The model roster each session last saw the engine advertise, keyed by session id. Held per
-  /// session, not shared — so a restored session that has not connected yet shows the list it
-  /// itself saw, and seeds its own picker with it (see `applyRestoredPrefs`) rather than borrowing
-  /// another session's. A New Session eager-starts and learns its own; a session's live reply wins
-  /// the moment it arrives (`seedModels` never overwrites it).
-  private var restoredRosters: [String: [ClaudeModel]] = [:]
+  /// A snapshot for the picker while the session is detached. The actual
+  /// model and effort choices belong to the session's note.
+  private struct SavedRoster: Codable {
+    let sessionID: String
+    let models: [AgentModel]
+    let resolvedDefault: String?
+  }
+  private var restoredRosters: [String: SavedRoster] = [:]
+
+  private func roster(for session: AgentSession) -> SavedRoster? {
+    guard !session.availableModels.isEmpty else { return nil }
+    return SavedRoster(
+      sessionID: session.id.uuidString, models: session.availableModels,
+      resolvedDefault: session.engine == .codex && session.model == "default"
+        ? session.reportedModel : nil)
+  }
 
   /// Terminals decoded from restoration state, waiting for the window controller to turn them into
   /// live `TerminalSession`s (it owns the callback wiring). Each carries the desk to reopen on
@@ -540,7 +556,7 @@ final class Workspace {
     // restored session stays lazy, so without this its picker would flash the fallback until the
     // first send).
     if let roster = restoredRosters[session.id.uuidString] {
-      session.seedModels(roster)
+      session.seedModels(roster.models, resolvedDefault: roster.resolvedDefault)
     }
   }
 
@@ -573,6 +589,12 @@ final class Workspace {
   /// so a stranded session's conversation reads, searches and names itself like any other.
   func transcriptHome(of session: AgentSession) -> URL? {
     session.goneWorktree?.url ?? worktree(id: session.worktreeID)?.url
+  }
+
+  /// A Codex history reader runs in the surviving checkout. It addresses the old thread
+  /// by id and needs a working directory that still exists after a worktree disappears.
+  func historyDirectory(of session: AgentSession) -> URL? {
+    session.engine == .codex ? worktree(id: session.worktreeID)?.url : transcriptHome(of: session)
   }
 
   /// A stranded session's mark as the restorable state carries it across a relaunch: the
@@ -786,6 +808,25 @@ final class Workspace {
     addWorktree(try Scratch.make())
   }
 
+  /// The login shell in a particular checkout may no longer find a CLI the probe found.
+  /// Remove only an untouched creation. In particular neither a failed resume nor a draft
+  /// carrying an unsent message is disposable.
+  func discardUnstartedCodex(_ session: AgentSession) {
+    guard session.engine == .codex, session.codexThread == nil, !session.hasLiveEngine,
+      session.previousCodexThreads.isEmpty,
+      !session.hasSent, session.draft.isEmpty, session.draftAttachments.isEmpty,
+      session.queuedMessages.isEmpty, session.tags.isEmpty, session.pullRequests.isEmpty,
+      session.origin == nil, session.title == nil, terminals(inDesk: session.id).isEmpty,
+      MachineStore.sessions(of: session.id).isEmpty, self.session(id: session.id) === session,
+      let tree = worktree(id: session.worktreeID)
+    else { return }
+    sessions.removeAll { $0 === session }
+    if selectedSessionID == session.id { selectedSessionID = nil }
+    notes.remove(session.id, inRepository: tree.repositoryID)
+    if tree.repository.isScratch, Scratch.isEmpty(tree.url) { retireScratch(tree.repository) }
+    onSessionsChanged?()
+  }
+
   /// A scratch directory leaves once nothing is left in it to come back to: no session of this
   /// window stands in it and no conversation is filed under it. It goes from the window and from
   /// the disk, whatever files it holds — it was made for the session, and deleting the session is
@@ -962,6 +1003,7 @@ final class Workspace {
       if session.isRunning { session.stop() }
       // The dot's facts, kept for the repository opening again (`applyRestoredPrefs`).
       restoredDots[session.id.uuidString] = session.dotFacts
+      restoredRosters[session.id.uuidString] = roster(for: session)
     }
     sessions.removeAll { doomed.contains($0.worktreeID) }
     // A terminal is a tab on its session's desk, so it leaves with the session.
@@ -1016,8 +1058,39 @@ final class Workspace {
   /// the delete was refused).
   @discardableResult
   func deleteSession(_ session: AgentSession, unlinked: ((Bool) -> Void)? = nil) -> Bool {
-    guard session.heldByPID == nil else { return false }
+    guard !session.isHeldElsewhere, session.canDelete else { return false }
     guard let home = transcriptHome(of: session) else { return false }
+    if session.engine == .codex {
+      session.isDeleting = true
+      session.stop { [weak self] in
+        guard let self else {
+          unlinked?(false)
+          return
+        }
+        func finish(_ deleted: Bool) {
+          session.isDeleting = false
+          guard deleted, self.session(id: session.id) === session else {
+            session.note("Codex could not delete this thread. Its session and files were kept.")
+            self.onSessionsChanged?()
+            unlinked?(false)
+            return
+          }
+          self.codexDiscovery?.invalidateListing()
+          self.removeSession(session, home: home, unlinked: unlinked)
+        }
+        if let thread = session.codexThread, let url = self.worktree(id: session.worktreeID)?.url {
+          self.deleteCodexThread(thread, url, finish)
+        } else {
+          finish(session.codexThread == nil)
+        }
+      }
+    } else {
+      removeSession(session, home: home, unlinked: unlinked)
+    }
+    return true
+  }
+
+  private func removeSession(_ session: AgentSession, home: URL, unlinked: ((Bool) -> Void)?) {
     let owner = worktree(id: session.worktreeID)?.repository
     let repository = owner?.id
     sessions.removeAll { $0 === session }
@@ -1049,15 +1122,17 @@ final class Workspace {
       // their own only because its note says so, and the note goes below — left behind, each
       // would come back on the next scan as a session nobody kept. One another process has
       // resumed, or a row of this window has taken, is that holder's now and stays.
-      let owners = ClaudeSessionStore.liveProcessOwners()
+      let owners = session.engine == .claude ? ClaudeSessionStore.liveProcessOwners() : [:]
       let previous = session.previousConversationIDs.filter { id in
         owners[id] == nil && self?.sessions.contains { $0.id == id } != true
       }
       // Only once the transcripts are gone: a delete that fails brings the session back on the
       // next discovery, and it should come back as it was.
-      let gone = ([session.id] + previous).reduce(true) { gone, id in
-        ClaudeSessionStore.delete(id: id, worktree: home) && gone
-      }
+      let gone =
+        session.engine == .codex
+        || ([session.id] + previous).reduce(true) { gone, id in
+          ClaudeSessionStore.delete(id: id, worktree: home) && gone
+        }
       if gone, let repository {
         self?.notes.remove(session.id, inRepository: repository)
       }
@@ -1068,7 +1143,6 @@ final class Workspace {
       unlinked?(gone)
     }
     onSessionsChanged?()
-    return true
   }
 
   /// One deleted session's engine is gone from a scratch directory. The last one out removes the
@@ -1106,8 +1180,13 @@ final class Workspace {
     guard !repository.isReadingPromptHistory else { return [] }
     repository.isReadingPromptHistory = true
     let worktrees = repository.worktrees.map(\.url)
+    let threads = sessions.compactMap { session in
+      repository.worktrees.contains(where: { $0.id == session.worktreeID })
+        ? session.codexThread : nil
+    }
     DispatchQueue.global(qos: .utility).async {
-      let history = PromptCompletion.index(PromptHistory.read(worktrees: worktrees))
+      let history = PromptCompletion.index(
+        PromptHistory.read(worktrees: worktrees, codexThreads: threads))
       DispatchQueue.main.async {
         repository.promptHistory = history
         repository.isReadingPromptHistory = false
@@ -1263,10 +1342,9 @@ final class Workspace {
     static let strandedBranches = "stranded.branches"
     static let strandedHomes = "stranded.homes"
     static let strandedRepositories = "stranded.repositories"
-    // Each session's last-seen model roster, keyed by session id — not one
-    // shared list. `ids` names the sessions; the three field arrays are nested (one inner array per
-    // session), the same shape `queue.messages` uses (secure restorable state keeps only strings,
-    // numbers and arrays).
+    // Each model stays with its own capabilities in a per-session JSON string.
+    static let rosters = "roster.json"
+    // Earlier windows used parallel arrays without effort choices.
     static let rosterSessionIDs = "roster.ids"
     static let rosterValues = "roster.values"
     static let rosterNames = "roster.names"
@@ -1450,20 +1528,14 @@ final class Workspace {
     coder.encode(
       stranded.map(\.value.repositoryID) as NSArray, forKey: Key.strandedRepositories)
 
-    // Each session's own last-seen roster, so next launch its picker shows the real list before it
-    // reconnects. Kept per session (not one shared list), nested arrays keyed by session id — a
-    // stale entry for a session that is gone is simply ignored on restore.
-    let withRoster = sessions.filter { !$0.availableModels.isEmpty }
-    coder.encode(withRoster.map(\.id.uuidString) as NSArray, forKey: Key.rosterSessionIDs)
-    coder.encode(
-      withRoster.map { $0.availableModels.map(\.value) as NSArray } as NSArray,
-      forKey: Key.rosterValues)
-    coder.encode(
-      withRoster.map { $0.availableModels.map(\.displayName) as NSArray } as NSArray,
-      forKey: Key.rosterNames)
-    coder.encode(
-      withRoster.map { $0.availableModels.map(\.resolvedModel) as NSArray } as NSArray,
-      forKey: Key.rosterResolved)
+    let encoder = JSONEncoder()
+    let rosters = sessions.compactMap { session -> String? in
+      guard let roster = roster(for: session), let data = try? encoder.encode(roster) else {
+        return nil
+      }
+      return String(decoding: data, as: UTF8.self)
+    }
+    coder.encode(rosters as NSArray, forKey: Key.rosters)
 
     coder.encode(terminals.map(\.deskID.uuidString) as NSArray, forKey: Key.terminalDeskIDs)
     coder.encode(terminals.map(\.currentDirectoryPath) as NSArray, forKey: Key.terminalDirectories)
@@ -1630,25 +1702,7 @@ final class Workspace {
         home: home, repositoryID: strandedRepositories[index])
     }
 
-    // Rebuild each session's roster before discovery, so `applyRestoredPrefs` can seed it into that
-    // session's own picker. Nested arrays keyed by session id; a short field going missing falls
-    // back to the value string.
-    let rosterIDs = strings(coder, Key.rosterSessionIDs)
-    let rosterValues = nestedStrings(coder, Key.rosterValues)
-    let rosterNames = nestedStrings(coder, Key.rosterNames)
-    let rosterResolved = nestedStrings(coder, Key.rosterResolved)
-    restoredRosters = [:]
-    for (index, idString) in rosterIDs.enumerated() where index < rosterValues.count {
-      let values = rosterValues[index]
-      let names = index < rosterNames.count ? rosterNames[index] : []
-      let resolved = index < rosterResolved.count ? rosterResolved[index] : []
-      restoredRosters[idString] = values.enumerated().map { i, value in
-        ClaudeModel(
-          value: value,
-          displayName: i < names.count ? names[i] : value,
-          resolvedModel: i < resolved.count ? resolved[i] : value)
-      }
-    }
+    restoreRosters(from: coder)
 
     // The tabs, each keyed by the desk it stands on. A state saved before desks were sessions'
     // names a worktree in that slot instead; it is read the same way and handed over below, once
@@ -1827,6 +1881,38 @@ final class Workspace {
     pendingRestoredTabSelection = selection
   }
 
+  private func restoreRosters(from coder: NSCoder) {
+    restoredRosters = [:]
+    if coder.containsValue(forKey: Key.rosters) {
+      let decoder = JSONDecoder()
+      for json in strings(coder, Key.rosters) {
+        guard let roster = try? decoder.decode(SavedRoster.self, from: Data(json.utf8)) else {
+          continue
+        }
+        restoredRosters[roster.sessionID] = roster
+      }
+      return
+    }
+    // Legacy archives can have short name or resolved-id arrays.
+    let rosterIDs = strings(coder, Key.rosterSessionIDs)
+    let rosterValues = nestedStrings(coder, Key.rosterValues)
+    let rosterNames = nestedStrings(coder, Key.rosterNames)
+    let rosterResolved = nestedStrings(coder, Key.rosterResolved)
+    for (index, idString) in rosterIDs.enumerated() where index < rosterValues.count {
+      let values = rosterValues[index]
+      let names = index < rosterNames.count ? rosterNames[index] : []
+      let resolved = index < rosterResolved.count ? rosterResolved[index] : []
+      let models = values.enumerated().map { i, value in
+        AgentModel(
+          value: value,
+          displayName: i < names.count ? names[i] : value,
+          resolvedModel: i < resolved.count ? resolved[i] : value)
+      }
+      restoredRosters[idString] = SavedRoster(
+        sessionID: idString, models: models, resolvedDefault: nil)
+    }
+  }
+
   private func strings(_ coder: NSCoder, _ key: String) -> [String] {
     (coder.decodeArrayOfObjects(ofClass: NSString.self, forKey: key) ?? []).map { $0 as String }
   }
@@ -1863,6 +1949,21 @@ extension Workspace {
 
   /// What `session` would be written down as.
   func note(for session: AgentSession) -> SessionNote {
+    var codex: SessionNote.Codex?
+    if session.engine == .codex,
+      let directory = transcriptHome(of: session)?.standardizedFileURL.path
+    {
+      guard
+        session.codexThread != nil || !session.previousCodexThreads.isEmpty
+          || !session.draft.isEmpty || !session.queuedMessages.isEmpty
+      else {
+        return SessionNote()
+      }
+      codex = SessionNote.Codex(
+        directory: directory, thread: session.codexThread,
+        sandbox: session.codexSandbox.rawValue,
+        previous: session.previousCodexThreads.isEmpty ? nil : session.previousCodexThreads)
+    }
     return SessionNote(
       tags: session.tags.isEmpty ? nil : session.tags,
       pullRequests: session.pullRequests.isEmpty ? nil : session.pullRequests,
@@ -1876,11 +1977,10 @@ extension Workspace {
       permissionMode: session.permissionMode == AgentSession.defaultPermissionMode
         ? nil : session.permissionMode.rawValue,
       effort: session.effort == "default" ? nil : session.effort,
-      // A picked model is display continuity only — the engine remembers its own across a
-      // resume, and this is never forced onto it (see `applyNote`).
+      // Claude remembers its own model on resume. A Codex turn carries the explicit choice.
       model: session.model == "default" ? nil : session.model,
       previousConversations: session.previousConversationIDs.isEmpty
-        ? nil : session.previousConversationIDs)
+        ? nil : session.previousConversationIDs, codex: codex)
   }
 
   /// Give a session discovery just built its note. `fallback` is the rail's sort key when the note
@@ -1892,6 +1992,10 @@ extension Workspace {
   /// rows on every restart.
   func applyNote(to session: AgentSession, inRepository repository: String?, fallback: Date) {
     let note = repository.flatMap { notes.note(for: session.id, inRepository: $0) } ?? SessionNote()
+    if session.engine == .codex { session.previousCodexThreads = note.codex?.previous ?? [] }
+    if let sandbox = note.codex?.sandbox.flatMap(CodexSandbox.init(rawValue:)) {
+      session.codexSandbox = sandbox
+    }
     if let mode = note.permissionMode.flatMap(PermissionMode.init(rawValue:)) {
       session.permissionMode = mode
     }
@@ -1954,6 +2058,12 @@ extension Workspace {
     for session: AgentSession,
     owners: [UUID: ClaudeSessionStore.SessionOwner] = ClaudeSessionStore.liveProcessOwners()
   ) -> Bool {
+    if session.engine == .codex {
+      guard let target = session.previousCodexThreads.last,
+        codexDiscovery?.hasWriter(target.id) != true
+      else { return false }
+      return !sessions.contains { $0 !== session && $0.codexListingID == target.id }
+    }
     guard let target = session.previousConversationIDs.last else { return false }
     if let owner = owners[target], owner.pid != session.enginePID { return false }
     return !sessions.contains { $0 !== session && $0.id == target }

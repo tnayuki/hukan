@@ -15,6 +15,39 @@ final class CardSnapshotTests: XCTestCase {
     .deletingLastPathComponent()
     .appendingPathComponent("Snapshots")
 
+  @MainActor
+  func testCodexCommandApprovalShowsItsQuestionAboveTheLiteralCommand() throws {
+    let question = "プロジェクトをビルドして、入力欄の候補とセッション一覧のテストを実行してもよいですか？"
+    let command = "xcodebuild test -project hukan.xcodeproj -scheme Hukan\nprintf '%s' '*OK*'"
+    let decision = try XCTUnwrap(
+      CodexDecision(
+        id: 17, method: "item/commandExecution/requestApproval",
+        params: ["cwd": "/Users/me/hukan", "command": command, "reason": " \(question)\n"]))
+    XCTAssertEqual(decision.title, question)
+    XCTAssertEqual(decision.detail, "/Users/me/hukan\n" + command)
+    XCTAssertEqual(decision.toolName, "Command")
+    let approval = PendingApproval(
+      requestID: decision.key, toolName: decision.toolName, title: decision.title,
+      detail: decision.detail, showsFullDetail: true, input: [:])
+    XCTAssertTrue(approval.report.contains(question))
+    XCTAssertTrue(approval.report.contains(command))
+    let card = ApprovalCard(approval: approval, onDecision: { _ in XCTFail("Unexpected decision") })
+    let data = pngOfView(card, width: 380)
+    let stack = try XCTUnwrap(card.subviews.compactMap { $0 as? NSStackView }.first)
+    let header = try XCTUnwrap(stack.arrangedSubviews.first as? NSStackView)
+    let title = try XCTUnwrap(header.arrangedSubviews.compactMap { $0 as? NSTextField }.first)
+    XCTAssertEqual(title.stringValue, question)
+    XCTAssertGreaterThan(title.frame.height, 20)
+    XCTAssertEqual((stack.arrangedSubviews.last as? ScrollBox)?.content.string, decision.detail)
+    XCTAssertEqual(
+      header.arrangedSubviews.compactMap { ($0 as? NSButton)?.title }, ["Deny", "Allow"])
+    if ProcessInfo.processInfo.environment["HUKAN_PREVIEW"] == "codex-command" {
+      try data.write(
+        to: FileManager.default.temporaryDirectory.appendingPathComponent(
+          "hukan-preview-codex-command.png"))
+    }
+  }
+
   /// The approval card for an ExitPlanMode with a plan long enough to scroll: the plan reads in
   /// the card's own scroll box, so the plan — not a bare tool name — is what you decide on.
   func testExitPlanApprovalCard() throws {

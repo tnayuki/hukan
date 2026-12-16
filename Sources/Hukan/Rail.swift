@@ -28,7 +28,7 @@ final class RailNode: NSObject {
   /// A session row's dot (`SessionDot`): drawn from the session when the row is built, and
   /// replaced by the roll-up when a folded family speaks for what is inside it.
   var dot: SessionDot?
-  /// Another live process owns this session (see `AgentSession.heldByPID`): the row greys and
+  /// Another live process owns this session (see `AgentSession.isHeldElsewhere`): the row greys and
   /// cannot be started, but stays selectable so its transcript still reads and searches.
   var heldElsewhere: Bool
   /// A folded family's row stands for a side session under it that is working (see `families`),
@@ -132,19 +132,49 @@ final class RailNode: NSObject {
   }
 }
 
-/// A rail row. Nothing is drawn here any more: worktrees used to sit *beside* their repository
-/// heading rather than under it, and a hairline down the gutter was what said "these belong to
-/// HUKAN" in place of the level the tree did not have. Now that every child of a repository is a
-/// worktree and every child of a worktree is a session, the outline's own indentation says it,
-/// and a rule that is always on regardless is furniture rather than a signal.
-///
-/// The subclass stays because the rail asks for it in `rowViewForItem`, and because the one
-/// constant below is still where every row's leading inset is read from.
+/// AppKit draws the selection and supplies the outline's per-level indentation.
 final class RailRowView: NSTableRowView {
-  /// How far in from the rail's leading edge a row's content starts. Levels past the first are
-  /// already clear of it by the outline's own `indentationPerLevel`, so this is added once, to
-  /// every row, rather than accumulated per level the way the old sibling layout had to.
+  /// The heading inset. The outline adds its own indentation for each level.
   static let headingInset: CGFloat = 12
+}
+
+/// The logo stays still while the status at its lower right can pulse independently.
+final class RailAgentIcon: NSView {
+  static let size = NSSize(width: 23, height: 23)
+  private static let badge = NSRect(x: 10, y: 0, width: 13, height: 13)
+  let image: NSImage?
+  private let dimmed: Bool
+
+  init(engine: SessionEngine, dot: NSImageView, state: String, dimmed: Bool) {
+    image = NSImage(named: "rail-\(engine.rawValue)")
+    self.dimmed = dimmed
+    super.init(frame: NSRect(origin: .zero, size: Self.size))
+    dot.frame = Self.badge
+    dot.imageScaling = .scaleProportionallyUpOrDown
+    dot.setAccessibilityElement(false)
+    addSubview(dot)
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.required, for: .horizontal)
+    let label = "\(engine.name) · \(state)"
+    setAccessibilityElement(true)
+    setAccessibilityRole(.image)
+    setAccessibilityLabel(label)
+    toolTip = label
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { Self.size }
+
+  override func draw(_ dirtyRect: NSRect) {
+    image?.draw(
+      in: NSRect(x: 0, y: 5, width: 18, height: 18), from: .zero, operation: .sourceOver,
+      fraction: dimmed ? 0.55 : 1)
+    // Separate outlined symbols and the gaps in filled symbols from the logo.
+    NSColor.controlBackgroundColor.setFill()
+    NSBezierPath(ovalIn: Self.badge).fill()
+  }
 }
 
 /// The rail's outline view, subclassed only to turn Return/Enter into an "enter this session"
@@ -226,12 +256,13 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   /// A repository was dragged to a new place in the rail's order. The workspace has already been
   /// rearranged; this only asks the window to redraw and re-record its state.
   var onReorderRepositories: (() -> Void)?
-  var onNewSession: ((String) -> Void)?
+  var onNewSession: ((String, SessionEngine) -> Void)?
+  var exchangeItem: ((AgentSession, String) -> NSMenuItem?)?
   /// The window's Sort Sessions items, for the rail's own right-click.
   var fillSortMenu: ((NSMenu) -> Void)?
   /// The heading's New Session In: start a session in that specific worktree (the heading's `+`
   /// starts one in main).
-  var onNewSessionInWorktree: ((UUID) -> Void)?
+  var onNewSessionInWorktree: ((UUID, SessionEngine) -> Void)?
   /// A file row folded into the rail was picked (a single click): open it as a preview tab, the one
   /// reused by the next pick so tabs do not pile up.
   var onStartSession: ((AgentSession) -> Void)?
@@ -806,10 +837,10 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   }
 
   /// What a session is labelled with, lowercased, which the search reads beside its transcript:
-  /// the title, and the tags — the ticket id a person types into this field is exactly what one
-  /// of them says.
+  /// the agent name, the title and the tags.
   static func searchLabel(of session: AgentSession) -> String {
-    ([session.title ?? ""] + session.tags).joined(separator: "\n").lowercased()
+    ([session.engine.rawValue, session.title ?? ""] + session.tags).joined(separator: "\n")
+      .lowercased()
   }
 
   /// Whether a session whose label and gate (`gateText`) are these holds every term.
@@ -819,11 +850,13 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   }
 
   /// Snapshot what to scan on the main thread — session objects are not to be touched off it.
-  private func searchRequests() -> [(id: UUID, title: String, url: URL)] {
+  private typealias SearchRequest = (id: UUID, title: String, url: URL, codex: CodexThread?)
+
+  private func searchRequests() -> [SearchRequest] {
     guard let workspace else { return [] }
     return workspace.sessions.compactMap { session in
       guard let home = workspace.transcriptHome(of: session) else { return nil }
-      return (session.id, Self.searchLabel(of: session), home)
+      return (session.id, Self.searchLabel(of: session), home, session.codexThread)
     }
   }
 
@@ -831,16 +864,16 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   /// where the terms land in the rendered transcript. Runs on `searchQueue`, the only place the
   /// cache is touched. The gate and the hit offsets are two readings of one parse (see
   /// `cachedTranscript`), so a term that makes a session match can always be pointed at.
-  private func scan(terms: [String], requests: [(id: UUID, title: String, url: URL)])
+  private func scan(terms: [String], requests: [SearchRequest])
     -> (matches: Set<UUID>, hits: [UUID: [Hit]])
   {
     var found = Set<UUID>()
     var hits: [UUID: [Hit]] = [:]
     for request in requests {
-      let gate = cachedTranscript(id: request.id, url: request.url).gate
-      guard Self.matches(terms, label: request.title, gate: gate) else { continue }
+      let transcript = cachedTranscript(request)
+      guard Self.matches(terms, label: request.title, gate: transcript.gate) else { continue }
       found.insert(request.id)
-      hits[request.id] = renderedHits(id: request.id, url: request.url, terms: terms)
+      hits[request.id] = renderedHits(in: transcript.rendered as NSString, terms: terms)
     }
     return (found, hits)
   }
@@ -848,8 +881,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   /// Every occurrence of any term in the session's rendered transcript, in order, each with a
   /// one-line snippet for the results list. Empty when the match was on the title alone (the
   /// title is not part of the transcript). Runs on `searchQueue`.
-  private func renderedHits(id: UUID, url: URL, terms: [String]) -> [Hit] {
-    let rendered = cachedTranscript(id: id, url: url).rendered as NSString
+  private func renderedHits(in rendered: NSString, terms: [String]) -> [Hit] {
     guard rendered.length > 0 else { return [] }
     var found: [(offset: Int, length: Int)] = []
     for term in terms where !term.isEmpty {
@@ -894,10 +926,24 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
 
   /// One session's transcript, read once and kept two ways (see `searchCache`). Runs only on
   /// `searchQueue`, so the cache needs no further locking.
-  private func cachedTranscript(id: UUID, url: URL) -> (gate: String, rendered: String) {
-    let mtime = ClaudeSessionStore.lastModified(id: id, worktree: url) ?? .distantPast
+  private func cachedTranscript(_ request: SearchRequest) -> (gate: String, rendered: String) {
+    let (id, _, url, thread) = request
+    let mtime: Date
+    if let thread {
+      guard let path = thread.path else { return ("", "") }
+      mtime =
+        (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey])
+          .contentModificationDate) ?? .distantPast
+    } else {
+      mtime = ClaudeSessionStore.lastModified(id: id, worktree: url) ?? .distantPast
+    }
     if let entry = searchCache[id], entry.mtime == mtime { return (entry.gate, entry.rendered) }
-    let records = ClaudeSessionStore.history(id: id, worktree: url)?.records ?? []
+    let records: [HistoryRecord]
+    if let thread {
+      records = CodexHistory.snapshot(turns: CodexHistory.localTurns(thread) ?? []).records
+    } else {
+      records = ClaudeSessionStore.history(id: id, worktree: url)?.records ?? []
+    }
     let entry = (mtime, Self.gateText(records), Transcript.render(records).string)
     searchCache[id] = entry
     return (entry.1, entry.2)
@@ -951,7 +997,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         title: session.title ?? "New session",
         state: session.railState,
         dot: session.dot,
-        heldElsewhere: session.heldByPID != nil,
+        heldElsewhere: session.isHeldElsewhere,
         worktree: worktree,
         session: session)
     }
@@ -1668,8 +1714,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   {
     guard let node = item as? RailNode else { return nil }
     let cell = NSTableCellView()
-    // One inset for every row: the outline's own `indentationPerLevel` does the rest — HUKAN at
-    // 12, its sessions at 22, the Archived section beside them and its rows at 32.
+    // Headings and snippets use the standard inset. Session logos use part of it.
     let indent = RailRowView.headingInset
 
     if node.section == .archived, let sectionKey = node.sectionKey {
@@ -1840,7 +1885,9 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New session")
         add.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
         add.contentTintColor = .tertiaryLabelColor
-        add.toolTip = "New session"
+        add.toolTip =
+          SessionEngine.codex.unavailableReason == nil
+          ? "New Claude Code or Codex session" : "New Claude Code session"
         add.identifier = NSUserInterfaceItemIdentifier(repositoryID)
         add.target = self
         add.action = #selector(newSessionInRepository(_:))
@@ -1871,7 +1918,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     let shown =
       node.dot
       ?? SessionDot(
-        symbol: "circle.dashed", tint: .quaternaryLabelColor, label: "not running",
+        symbol: "circle.dashed", tint: .secondaryLabelColor, label: "not running",
         pulses: false)
     let dot = Self.statusDot(
       symbol: shown.symbol, tint: shown.tint, label: shown.label, thinking: shown.pulses)
@@ -1967,25 +2014,29 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       label.setContentCompressionResistancePriority(.required, for: .horizontal)
       age = label
     }
-    let row = NSStackView(views: [dot, name] + trailing)
+    let marker: NSView
+    if let session = node.session {
+      marker = RailAgentIcon(
+        engine: session.engine, dot: dot, state: shown.label, dimmed: node.heldElsewhere)
+    } else {
+      marker = dot
+    }
+    let row = NSStackView(views: [marker, name] + trailing)
     row.orientation = .horizontal
     row.alignment = .centerY
-    row.spacing = 6
+    row.spacing = Self.titleGap
     // The age sits in the trailing gravity area, so it lines up down the column at the edge —
     // the same edge the headings' chevrons keep — rather than following each title's length.
     if let age { row.addView(age, in: .trailing) }
     row.translatesAutoresizingMaskIntoConstraints = false
     cell.addSubview(row)
     NSLayoutConstraint.activate([
-      row.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: indent),
+      row.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.iconInset),
       row.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
       row.topAnchor.constraint(equalTo: cell.topAnchor),
       row.heightAnchor.constraint(equalToConstant: outlineView.rowHeight),
     ])
-    // The line under the title: the branch the session stands on, then its tags, wrapping as far
-    // as they need. Read off the session at draw time, like the age, so a change needs only a
-    // redraw and a new height (see `heightOfRowByItem`). Not on a hit row, which is a snippet of
-    // the transcript.
+    // The branch and tags wrap under the title, leaving the marker in its own column.
     if let detail = detail(of: node), let session = node.session {
       let flow = TagFlowView(tags: detail.tags, branch: detail.branch, status: detail.status) {
         [weak self] url in
@@ -1997,8 +2048,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       let flowHeight = TagFlowView.height(
         of: detail.tags, branch: detail.branch, status: detail.status, width: width)
       NSLayoutConstraint.activate([
-        flow.leadingAnchor.constraint(
-          equalTo: cell.leadingAnchor, constant: indent + Self.tagLeading),
+        flow.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.tagLeading),
         flow.widthAnchor.constraint(equalToConstant: width),
         flow.topAnchor.constraint(equalTo: cell.topAnchor, constant: Self.tagTop),
         flow.heightAnchor.constraint(equalToConstant: flowHeight),
@@ -2017,8 +2067,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
           Self.tagTop + flowHeight + CGFloat(index + 1) * Self.extraLineGap
           + CGFloat(index) * Self.extraLineHeight
         NSLayoutConstraint.activate([
-          line.leadingAnchor.constraint(
-            equalTo: cell.leadingAnchor, constant: indent + Self.tagLeading),
+          line.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.tagLeading),
           line.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4),
           line.topAnchor.constraint(equalTo: cell.topAnchor, constant: top),
           line.heightAnchor.constraint(equalToConstant: Self.extraLineHeight),
@@ -2145,10 +2194,10 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   }
   static let agentLimit = 3
 
-  /// Where the tags start, in from the row's content: under the title, past the status dot.
-  private static let tagLeading: CGFloat =
-    statusDot(symbol: "circle", tint: .labelColor, label: nil, thinking: false)
-    .intrinsicContentSize.width + 6
+  /// Spend part of the heading inset on the logo to preserve the title's width.
+  private static let iconInset: CGFloat = 4
+  private static let titleGap: CGFloat = 5
+  private static let tagLeading = iconInset + RailAgentIcon.size.width + titleGap
   /// The first tag line's top, tucked up under the title line rather than a whole row below it.
   private static let tagTop: CGFloat = 22
   private static let tagBottom: CGFloat = 6
@@ -2178,7 +2227,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     let cell =
       outlineView.bounds.width - Self.cellLeading - level * outlineView.indentationPerLevel
       - Self.cellTrailing
-    return cell - RailRowView.headingInset - Self.tagLeading - 4
+    return cell - Self.tagLeading - 4
   }
 
   /// Where the source-list outline puts a top-level cell, in from each edge of the rail. The
@@ -2265,6 +2314,15 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         let start = NSMenuItem(title: "New Session In", action: nil, keyEquivalent: "")
         start.submenu = submenu
         menu.addItem(start)
+        let codex = NSMenuItem(title: "New Codex Session In", action: nil, keyEquivalent: "")
+        let targets = NSMenu(title: codex.title)
+        for worktree in worktrees {
+          targets.addItem(codexSessionItem(worktree.displayName, target: worktree.id))
+        }
+        codex.toolTip = SessionEngine.codex.unavailableReason
+        codex.isEnabled = codex.toolTip == nil
+        if codex.toolTip == nil { codex.submenu = targets }
+        menu.addItem(codex)
         menu.addItem(.separator())
       }
       let submenu = NSMenu(title: "Move to Group")
@@ -2290,7 +2348,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     // rather than refusing outright. The copy items below act on the whole set instead, held rows
     // included: that narrowing is about acting, and naming a session is only reading it.
     // Nor another window's scratch session: what acts on it acts through the window holding it.
-    let clicked = sessions.filter { $0.heldByPID == nil && !isElsewhere($0) }
+    let clicked = sessions.filter { !$0.isHeldElsewhere && !isElsewhere($0) }
     /// `count` suffixes a batch and is left off a single: "Stop Session" reads better than
     /// "Stop 1 Session", and the singular is overwhelmingly the case.
     func label(_ verb: String, _ noun: String = "Session") -> String {
@@ -2312,21 +2370,31 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       // five rows are selected.
       if clicked.contains(where: \.isRunning) {
         add(label("Restart"), #selector(restartClickedSessions(_:)))
+        if !clicked.contains(where: { $0.isRunning && $0.canRestart }) {
+          menu.items.last?.action = nil
+          menu.items.last?.toolTip =
+            clicked.lazy.filter(\.isRunning).compactMap(\.lifecycleUnavailableReason).first
+        }
         add(label("Stop"), #selector(stopClickedSessions(_:)))
       }
       if clicked.contains(where: { !$0.isRunning }) {
         add(label("Start"), #selector(startClickedSessions(_:)))
+        if !clicked.contains(where: { !$0.isRunning && $0.canStart }) {
+          menu.items.last?.action = nil
+          menu.items.last?.toolTip =
+            clicked.lazy.filter { !$0.isRunning }.compactMap(\.lifecycleUnavailableReason).first
+        }
       }
       // Back to the conversation a reset replaced — the desktop app's "Resume previous session".
       // One session's, and only while nothing is under way that the swap would cut. Not asked:
       // nothing is deleted, and the conversation left becomes the previous one, a click away.
-      if clicked.count == 1, let session = clicked.first, session.canResumePreviousConversation,
-        let previous = session.previousConversationIDs.last
-      {
+      if clicked.count == 1, let session = clicked.first, session.canResumePreviousConversation {
         add("Resume Previous Conversation", #selector(resumeClickedPreviousConversation(_:)))
         let home = workspace?.transcriptHome(of: session)
         if let item = menu.items.last {
-          if !(home.map { ClaudeSessionStore.isResumable(id: previous, worktree: $0) } ?? false) {
+          if let previous = session.previousConversationIDs.last, session.engine == .claude,
+            !(home.map { ClaudeSessionStore.isResumable(id: previous, worktree: $0) } ?? false)
+          {
             item.action = nil
             item.toolTip = "The previous conversation left no transcript to resume."
           } else if workspace?.previousConversationIsFree(for: session) != true {
@@ -2416,11 +2484,22 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         // the engine is running: the name is the engine's to write, and starting one only to
         // rename is more than a rename is worth.
         copy("Rename…", #selector(renameClickedSession(_:)))
-        if let rename = menu.items.last, sessions.first?.isRunning != true {
-          rename.action = nil
-          rename.toolTip = "Start the session to rename it."
+        if let rename = menu.items.last, let session = sessions.first {
+          if !session.isRunning {
+            rename.action = nil
+            rename.toolTip = "Start the session to rename it."
+          } else if session.engine == .codex, session.codexThread == nil {
+            // Codex renames a thread, and there is none until the first message starts it.
+            rename.action = nil
+            rename.toolTip = "Send a message first; Codex names a conversation once it starts."
+          }
         }
         copy("Edit Tags…", #selector(editClickedTags(_:)))
+        if let session = clicked.first, let text = session.lastAnswer,
+          let item = exchangeItem?(session, text)
+        {
+          menu.addItem(item)
+        }
         // A side session worth keeping past the work that started it is moved out from under
         // that session rather than archived with it (see `SessionOrigin`).
         if let origin = sessions.first?.origin, !origin.detached {
@@ -2430,9 +2509,17 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       copy(
         count == 1 ? "Copy Transcript Path" : "Copy \(count) Transcript Paths",
         #selector(copyClickedTranscriptPaths(_:)))
+      if sessions.allSatisfy({ $0.engine == .codex && $0.codexThread?.path == nil }) {
+        menu.items.last?.action = nil
+        menu.items.last?.toolTip = "Codex has not reported a transcript path."
+      }
       copy(
         count == 1 ? "Copy Session ID" : "Copy \(count) Session IDs",
         #selector(copyClickedSessionIDs(_:)))
+      if sessions.allSatisfy({ $0.nativeID == nil }) {
+        menu.items.last?.action = nil
+        menu.items.last?.toolTip = "Codex has not saved a thread yet."
+      }
       // Counted by what will be copied rather than by the rows: only a session whose engine is up
       // has a name, and a batch of five with two running copies two. Off when none has one —
       // starting an engine to read a name off it would be acting where this item only reads.
@@ -2442,7 +2529,10 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         #selector(copyClickedAgentNames(_:)))
       if names == 0, let item = menu.items.last {
         item.action = nil
-        item.toolTip = "A session has a name only while it is running."
+        item.toolTip =
+          sessions.allSatisfy { $0.engine == .codex }
+          ? "Codex sessions have no agent name."
+          : "A session has a name only while it is running."
       }
       menu.addItem(.separator())
     }
@@ -2476,7 +2566,23 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         item.representedObject = unarchived
         menu.addItem(item)
       }
-      add(label("Delete", "Session") + "…", #selector(deleteClickedSessions(_:)))
+      // As Start and Restart do, a batch acts on the rows it can: one row that cannot go yet
+      // does not hold the others back, and the item counts what will actually be deleted.
+      let deletable = clicked.filter(\.canDelete)
+      let held = clicked.lazy.filter { !$0.canDelete }.compactMap(\.lifecycleUnavailableReason)
+      let deleteTitle =
+        deletable.count == 1 || clicked.count == 1
+        ? "Delete Session…"
+        : "Delete \(deletable.isEmpty ? clicked.count : deletable.count) Sessions…"
+      add(deleteTitle, #selector(deleteClickedSessions(_:)))
+      if let item = menu.items.last {
+        if deletable.isEmpty {
+          item.action = nil
+        } else {
+          item.representedObject = deletable
+        }
+        item.toolTip = held.first
+      }
       menu.addItem(.separator())
     }
     // Offered on any row of the repository, not just its heading — with a rail this dense
@@ -2488,6 +2594,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       new.target = self
       new.representedObject = Scratch.railID
       menu.addItem(new)
+      menu.addItem(codexSessionItem("New Codex Scratch Session", target: Scratch.railID))
       menu.addItem(.separator())
     } else if let repositoryID = node?.repositoryID {
       let new = NSMenuItem(
@@ -2496,6 +2603,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       new.target = self
       new.representedObject = repositoryID
       menu.addItem(new)
+      menu.addItem(codexSessionItem("New Codex Session", target: repositoryID))
       let close = NSMenuItem(
         title: "Close \((repositoryID as NSString).lastPathComponent)",
         action: #selector(closeClickedRepository(_:)), keyEquivalent: "")
@@ -2513,6 +2621,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
           title: "New Scratch Session",
           action: #selector(WorkspaceWindowController.newScratchSession(_:)),
           keyEquivalent: ""))
+      menu.addItem(codexSessionItem("New Codex Scratch Session", target: Scratch.railID))
     }
     menu.addItem(
       NSMenuItem(
@@ -2565,18 +2674,21 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     let alert = NSAlert()
     alert.messageText = "Rename Session"
     alert.informativeText =
-      "Claude Code keeps the name in the conversation, so it is the one every list of it shows."
+      "\(session.engine.name) keeps the name in the conversation."
     let field = NSTextField(string: session.title ?? "")
     field.placeholderString = "What this session is for"
     let suggest = SuggestButton(title: "Suggest", target: nil, action: nil)
     suggest.bezelStyle = .rounded
-    suggest.toolTip = "Ask Claude Code for a name drawn up from the conversation"
+    suggest.toolTip = "Ask \(session.engine.name) for a name drawn up from the conversation"
+    suggest.isEnabled = session.canSuggestTitle
     suggest.onPress = { [weak self, weak field, weak suggest] in
       guard let self, let onSuggestTitle = self.onSuggestTitle else { return }
+      let previous = field?.stringValue
       suggest?.isEnabled = false
       onSuggestTitle(session) { title in
-        suggest?.isEnabled = true
+        suggest?.isEnabled = session.canSuggestTitle
         guard let title, let field else { return NSSound.beep() }
+        guard field.stringValue == previous else { return }
         field.stringValue = title
         field.currentEditor()?.selectAll(nil)
       }
@@ -2634,7 +2746,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     of sessions: [AgentSession], registry: URL = ClaudeSessionStore.registryDirectory
   ) -> [String] {
     let owners = ClaudeSessionStore.liveProcessOwners(in: registry)
-    return sessions.compactMap { owners[$0.id]?.name }
+    return sessions.compactMap { $0.engine == .claude ? owners[$0.id]?.name : nil }
   }
 
   /// Where each session's conversation is written, absolute and in that order.
@@ -2654,6 +2766,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     // only reading, so it is read off the row's entry rather than by taking the session over.
     let elsewhere = sessions.contains(where: isElsewhere) ? (scratchElsewhere?() ?? []) : []
     return sessions.compactMap { session in
+      if session.engine == .codex { return session.codexThread?.path }
       guard
         let home = workspace.transcriptHome(of: session)
           ?? elsewhere.first(where: { $0.entry.session === session })?.entry.worktree.url
@@ -2665,7 +2778,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   /// The ids, spelt the way Claude Code spells them — so what is pasted matches the store rather
   /// than only resolving against it (see `ClaudeSessionStore.name`).
   func sessionIDs(of sessions: [AgentSession]) -> [String] {
-    sessions.map { ClaudeSessionStore.name($0.id) }
+    sessions.compactMap(\.nativeID)
   }
 
   /// One a line, which is the shape a batch of anything goes onto the pasteboard as.
@@ -2700,7 +2813,7 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
         sessions, title: "Restart",
         detail: "Restarting interrupts the current turn, then brings the session back up.")
     else { return }
-    let restarting = sessions.filter(\.isRunning)
+    let restarting = sessions.filter { $0.isRunning && $0.canRestart }
     // An engine of an archived row is one still exiting from the archiving — a restart brings it
     // back, so it is a start by hand and takes the flag off as one.
     setArchived(false, restarting)
@@ -2816,6 +2929,13 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       }
     alert.informativeText =
       stopped + "\(deleted) will be deleted for good — this cannot be undone." + folders
+    if sessions.contains(where: { $0.codexThread != nil }) {
+      alert.informativeText +=
+        " Codex also deletes the thread's spawned subagents and their conversations."
+    }
+    if sessions.contains(where: { !$0.previousCodexThreads.isEmpty }) {
+      alert.informativeText += " Earlier Codex conversations are kept."
+    }
     alert.addButton(withTitle: "Delete").hasDestructiveAction = true
     alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
     guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -2850,9 +2970,31 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
 
   /// Making a session in a collapsed repository expands it first — otherwise the row you just
   /// created lands out of sight. The reload that follows creation redraws the chevron open.
-  private func newSession(inRepository repositoryID: String) {
+  private func newSession(inRepository repositoryID: String, engine: SessionEngine = .claude) {
+    guard engine.unavailableReason == nil else { return }
     collapsedRepositories.remove(repositoryID)
-    onNewSession?(repositoryID)
+    onNewSession?(repositoryID, engine)
+  }
+
+  func codexSessionItem(_ title: String, target: Any) -> NSMenuItem {
+    let item = NSMenuItem(title: title, action: #selector(newCodexSession(_:)), keyEquivalent: "")
+    item.target = self
+    item.representedObject = target
+    if let reason = SessionEngine.codex.unavailableReason {
+      item.action = nil
+      item.isEnabled = false
+      item.toolTip = reason
+    }
+    return item
+  }
+
+  @objc private func newCodexSession(_ sender: NSMenuItem) {
+    guard SessionEngine.codex.unavailableReason == nil else { return }
+    if let id = sender.representedObject as? String {
+      newSession(inRepository: id, engine: .codex)
+    } else if let id = sender.representedObject as? UUID {
+      onNewSessionInWorktree?(id, .codex)
+    }
   }
 
   /// A fold from the keyboard (see `RailOutlineView.onFold`): written into whichever exception
@@ -3099,13 +3241,23 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
   /// handles whichever heading was clicked.
   @objc private func newSessionInRepository(_ sender: NSButton) {
     guard let repositoryID = sender.identifier?.rawValue else { return }
-    newSession(inRepository: repositoryID)
+    guard SessionEngine.codex.unavailableReason == nil else {
+      return newSession(inRepository: repositoryID)
+    }
+    let menu = NSMenu(title: "New Session")
+    let claude = menu.addItem(
+      withTitle: "Claude Code", action: #selector(newSessionInClickedRepository(_:)),
+      keyEquivalent: "")
+    claude.target = self
+    claude.representedObject = repositoryID
+    menu.addItem(codexSessionItem("Codex", target: repositoryID))
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
   }
 
   /// The heading's New Session In: a session in that one worktree.
   @objc private func newSessionInClickedWorktree(_ sender: NSMenuItem) {
     guard let worktreeID = sender.representedObject as? UUID else { return }
-    onNewSessionInWorktree?(worktreeID)
+    onNewSessionInWorktree?(worktreeID, .claude)
   }
 
   /// Return/Enter in the rail: dive into the session navigation is on — the anchor, not the top of

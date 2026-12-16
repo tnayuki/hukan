@@ -9,8 +9,8 @@ import XCTest
 /// or just "Fable". hukan spliced a version off `resolvedModel` onto the label once, and it doubled
 /// up ("Fable 5 5") as soon as the engine started numbering a label itself.
 final class ClaudeModelLabelTests: XCTestCase {
-  private func model(_ value: String, _ name: String, _ resolved: String) -> ClaudeModel {
-    ClaudeModel(value: value, displayName: name, resolvedModel: resolved)
+  private func model(_ value: String, _ name: String, _ resolved: String) -> AgentModel {
+    AgentModel(value: value, displayName: name, resolvedModel: resolved)
   }
 
   func testMatchesToleratesContextSuffix() {

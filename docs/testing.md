@@ -46,6 +46,20 @@ on when they close, so `ScratchTests` listed one too many, and a leftover window
 repository the one-window tests made inside it. Running the leaking classes and the failing ones
 in one host with `-parallel-testing-enabled NO` reproduces the first.
 
+## Codex sessions
+
+`CodexTests` drives a local scripted child through the real stdio transport. It checks
+the restored header and slash completion, including the first turn after reconnecting.
+`RestorableStateTests` covers the previous archive format and effort choices across
+models and sessions. The optional [CLI smoke test](codex.md#verification) uses a temporary
+home and a loopback Responses server. Set `TEST_RUNNER_HUKAN_TEST_CODEX` to an absolute
+executable path to include it.
+The tests override CLI availability in the test host so the installed tools and the
+developer's account do not determine which menu actions are offered.
+`CodexParityTests` checks unopened rail summaries, offline task replay, token counts,
+subagent activity and dynamic tool routing. `SessionManagementTests` exercises engine
+boundaries and consent for calls between sessions.
+
 ## Iterating on the transcript's look
 
 Do not do it through the running app — launching, opening a repository and scrolling to the

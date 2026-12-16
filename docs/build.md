@@ -192,3 +192,9 @@ app shows it. Each file is written by whatever fetches that source — the Vendo
 archive, and `Vendor/build-licenses.sh` for the packages, at the commits Package.resolved pins,
 and for Zig — so a version bump that reruns the script refreshes its license with it. Homebrew's
 ripgrep and QEMU are not shipped, and have no file here.
+
+The Codex and Claude marks in `Sources/Hukan/SessionAgents.xcassets` come from
+[Lobe Icons](https://github.com/lobehub/lobe-icons/tree/master/packages/static-svg/icons).
+The two color SVGs use a 24-unit viewport. The Codex mark was reserialized with
+`rsvg-convert --format=svg` at that size because CoreSVG skips some of its compact arc
+commands. Keep `Resources/Licenses/lobe-icons.txt` with the assets on updates.

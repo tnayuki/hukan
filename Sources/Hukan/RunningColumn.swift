@@ -7,9 +7,7 @@ final class RunningColumnViewController: NSViewController {
   /// read it off the rail selection. The toolbar carries the worktree (repo/branch); this
   /// carries the session, which is the other half — what the agent is actually working on.
   private let titleLabel = NSTextField(labelWithString: "")
-  /// The session's estimated cost, sitting at the trailing edge of the header. A subscription
-  /// bills no dollars, so this is the "if it were API-metered" figure (see `AgentSession.costUSD`).
-  /// Empty (and so invisible) until a session with priceable usage is on screen.
+  /// The session's usage in dollars or credits. The tooltip identifies the source.
   private let costLabel = NSTextField(labelWithString: "")
   /// How much of this session's context window is gone. Hidden until the engine has answered
   /// once — a session that has never connected has no window to be a fraction of.
@@ -45,6 +43,7 @@ final class RunningColumnViewController: NSViewController {
   }
   /// The composer itself, for the `completions` scripting verb.
   var composerForScripting: ComposerInput { input }
+  var hasAttachments: Bool { !input.attachments.isEmpty }
   private let bottomArea = NSView()
   private let body = NSView()
   /// Pins the top of the composer stack; swapped to sit below the approval card when one shows.
@@ -230,10 +229,18 @@ final class RunningColumnViewController: NSViewController {
   private let remoteToggle = HeaderToggle(
     symbol: "antenna.radiowaves.left.and.right", label: "Remote")
   /// Reasoning effort choices. `default` passes no `--effort` (the model's own default).
-  private let efforts: [(title: String, id: String)] = [
+  private let claudeEfforts: [(title: String, id: String)] = [
     ("Default", "default"), ("Low", "low"), ("Medium", "medium"),
     ("High", "high"), ("xHigh", "xhigh"), ("Max", "max"),
   ]
+  private var efforts: [(title: String, id: String)] {
+    guard let session = attached, session.engine == .codex else { return claudeEfforts }
+    // Spelled from the Claude list where the two share an id, so `xhigh` reads xHigh on both.
+    return [("Default", "default")]
+      + session.codexEffortChoices.map { id in
+        (claudeEfforts.first { $0.id == id }?.title ?? id.capitalized, id)
+      }
+  }
   /// Type-ahead lines waiting for the turn to end, shown so a queued message is never invisible.
   private let queuedStack = NSStackView()
   /// The bordered card the whole queue rides inside. Hidden, with the stack, when nothing waits.
@@ -265,6 +272,7 @@ final class RunningColumnViewController: NSViewController {
   /// the message begins; branching and going back are the window's, which owns session creation
   /// and the confirmations.
   var onForkSession: ((AgentSession, String, NSRange) -> Void)?
+  var onNewCodexSession: (() -> Void)?
   var onRollBackSession: ((AgentSession, String, NSRange) -> Void)?
   /// A link clicked in the transcript. The column knows a URL was pressed and nothing else —
   /// which worktree's desk it belongs on, and whether it belongs in hukan at all, is the
@@ -272,6 +280,7 @@ final class RunningColumnViewController: NSViewController {
   var onOpenURL: ((URL) -> Bool)?
   /// The notice over a remembered band asked for the session to be started.
   var onStartSession: ((AgentSession) -> Void)?
+  var exchangeItem: ((AgentSession, String) -> NSMenuItem?)?
   /// A file named in the transcript, opened from the right-click menu. Where it opens is the
   /// window's, by the one resolution every outside path takes.
   var onOpenFile: ((URL) -> Void)?
@@ -317,12 +326,20 @@ final class RunningColumnViewController: NSViewController {
     }
     textView.onOpenFile = { [weak self] url in self?.onOpenFile?(url) }
     textView.opensFile = { FileContentViewController.shows(fileAt: $0) }
+    textView.exchangeItem = { [weak self] text in
+      guard let self, let session = self.attached else { return nil }
+      return self.exchangeItem?(session, text)
+    }
     textView.messageActions = [
-      ReadingView.MessageAction(title: "Fork Before This Message") {
-        [weak self] anchor, range in
-        guard let self, let session = self.attached else { return }
-        self.onForkSession?(session, anchor, range)
-      },
+      ReadingView.MessageAction(
+        title: "Fork Before This Message",
+        isEnabled: { [weak self] in
+          self?.attached?.engine.unavailableReason == nil
+        },
+        perform: { [weak self] anchor, range in
+          guard let self, let session = self.attached else { return }
+          self.onForkSession?(session, anchor, range)
+        }),
       ReadingView.MessageAction(
         title: "Roll Back to Before This Message",
         isEnabled: { [weak self] in self?.attached?.canRollBack ?? false },
@@ -360,6 +377,7 @@ final class RunningColumnViewController: NSViewController {
 
   override func loadView() {
     input.translatesAutoresizingMaskIntoConstraints = false
+    input.localCommand = { [weak self] in self?.codexCommand(in: $0) }
     input.onSend = { [weak self] text, attachments in
       guard let self else { return }
       // `/btw` is the composer's to read, never `send`'s (see `AgentSession.askAside`) — and an
@@ -421,16 +439,6 @@ final class RunningColumnViewController: NSViewController {
       guard let self else { return }
       if inside { self.openRemoteQR() } else { self.closeRemoteQR() }
     }
-    // Mode and effort lists are fixed; the model list is filled from the session roster (or the
-    // fallback) in refreshComposerAccessories, which also selects the value the session is on.
-    // Auto is a fresh session's mode (AgentSession.defaultPermissionMode), so it is the quiet,
-    // text-free state — the shield spells a mode only once it leaves that default.
-    modePicker.setTitles(
-      PermissionMode.allCases.map(\.label),
-      defaultAt: PermissionMode.allCases.firstIndex(of: AgentSession.defaultPermissionMode) ?? 0)
-    effortPicker.setTitles(
-      efforts.map(\.title), defaultAt: efforts.firstIndex(where: { $0.id == "default" }) ?? 0)
-
     queuedStack.orientation = .vertical
     queuedStack.alignment = .leading
     queuedStack.spacing = 4
@@ -831,6 +839,7 @@ final class RunningColumnViewController: NSViewController {
     // The draft belongs to the session being left, not the one arriving — snapshot it before
     // the field is repointed, then load the incoming session's own. So does the reader's place.
     attached?.draft = input.stringValue
+    attached?.draftAttachments = input.attachments.map(\.path)
     if let leaving = attached {
       readerPlaces[leaving.id] = anchorWasPinned ? nil : textView.readerAnchor()
     }
@@ -840,6 +849,14 @@ final class RunningColumnViewController: NSViewController {
     attached?.onReplace = nil
     attached?.onEdit = nil
     attached = session
+    if session?.engine == .codex {
+      modePicker.setTitles(CodexSandbox.allCases.map(\.label), defaultAt: 0)
+    } else {
+      modePicker.setTitles(
+        PermissionMode.allCases.map(\.label),
+        defaultAt: PermissionMode.allCases.firstIndex(of: AgentSession.defaultPermissionMode) ?? 0)
+    }
+    textView.allowsSideChat = session?.isSideChat != true
     // A different session invalidates any jump aimed at the previous one; a hit-click sets a
     // fresh one after this reload (see the window's onSelectMatch).
     pendingScrollOffset = nil
@@ -847,6 +864,7 @@ final class RunningColumnViewController: NSViewController {
     // identical offsets (see `TranscriptStorageMirror`).
     textView.mirror = session
     input.stringValue = session?.draft ?? ""
+    input.replaceAttachments(with: session?.draftAttachments ?? [])
     // Replacing the storage takes the wash with the text it rode on, so nothing is left to clear.
     hasPaintedHighlight = false
     // The replacement resizes the view; the placement below is what answers it.
@@ -940,7 +958,8 @@ final class RunningColumnViewController: NSViewController {
     // from the engine's store rather than restored from anything hukan saved. Unlike the
     // history this is not once-only: the store moves under a session nobody is watching (a
     // second window, an engine hukan does not own), so every open re-reads it.
-    if let session, let home = workspace?.transcriptHome(of: session) {
+    if let session, let home = workspace?.historyDirectory(of: session) {
+      if session.engine == .codex { workspace?.codexDiscovery?.prepare(session) }
       session.loadHistoryIfNeeded(at: home)
       session.refreshTasks()
       // Opening a session held by another process is what makes its file worth watching: from
@@ -1110,9 +1129,6 @@ final class RunningColumnViewController: NSViewController {
     placedClipHeight = scrollView.contentView.bounds.height
   }
 
-  /// The header's cost figure: `$1.23`, `<$0.01` for a nonzero sub-cent estimate, empty (hidden)
-  /// when there is no estimate (no session, unknown model, nothing sent yet). A `~` prefix marks
-  /// an approximate total — one where a message on a model we can't price was omitted.
   /// The context gauge: a dial glyph and the percentage, the same icon-and-digits idiom the
   /// toolbar's plan usage uses for the other budget being spent. No words — what it means is in
   /// the tooltip, which is where the toolbar puts its own.
@@ -1121,7 +1137,7 @@ final class RunningColumnViewController: NSViewController {
   /// warned about and then stopped at — it compacts, and a compaction is the agent forgetting
   /// the middle of the conversation — so the point of the colour is to be noticed while
   /// `/compact` on your own terms, a fork, or a fresh session are still choices.
-  private func applyContextUsage(_ usage: ContextUsage?) {
+  private func applyContextUsage(_ usage: ContextUsage?, total: Int?) {
     guard let usage else {
       contextLabel.attributedStringValue = NSAttributedString()
       contextLabel.toolTip = nil
@@ -1152,14 +1168,17 @@ final class RunningColumnViewController: NSViewController {
         ]))
     contextLabel.attributedStringValue = line
 
-    var lines = ["Context: \(tokens(usage.totalTokens)) of \(tokens(usage.maxTokens)) tokens"]
+    var lines = [
+      "Context: \(Self.tokens(usage.totalTokens)) of \(Self.tokens(usage.maxTokens)) tokens"
+    ]
     for category in usage.spent {
-      lines.append("  \(category.name): \(tokens(category.tokens))")
+      lines.append("  \(category.name): \(Self.tokens(category.tokens))")
     }
+    if let total { lines.append("Thread total: \(Self.tokens(total)) tokens") }
     contextLabel.toolTip = lines.joined(separator: "\n")
   }
 
-  private func tokens(_ count: Int) -> String {
+  private static func tokens(_ count: Int) -> String {
     Self.tokenFormatter.string(from: NSNumber(value: count)) ?? "\(count)"
   }
 
@@ -1171,11 +1190,48 @@ final class RunningColumnViewController: NSViewController {
       .withSymbolConfiguration(configuration)
   }
 
-  private static func formatCost(_ cost: Double?, approximate: Bool) -> String {
-    guard let cost, cost > 0 else { return "" }
-    let prefix = approximate ? "~" : ""
-    if cost < 0.01 { return "\(prefix)<$0.01" }
-    return String(format: "\(prefix)$%.2f", cost)
+  private func applyUsage(_ session: AgentSession?) {
+    let display = session.map(Self.costDisplay)
+    costLabel.stringValue = display?.label ?? ""
+    costLabel.toolTip = display?.tooltip
+    applyContextUsage(session?.contextUsage, total: session?.codexTotalTokens)
+  }
+
+  static func costDisplay(_ session: AgentSession) -> (label: String, tooltip: String?) {
+    let report = session.codexCostReport
+    let credits = report?.credits.flatMap { amount -> String? in
+      guard amount > 0 else { return nil }
+      return amount < 0.01 ? "<0.01" : String(format: "%.2f", amount)
+    }
+    let label: String
+    var lines: [String] = []
+    if let usd = session.costUSD, usd > 0 || report?.native == true {
+      let prefix = session.costApproximate ? "~" : ""
+      label = usd > 0 && usd < 0.01 ? "\(prefix)<$0.01" : String(format: "\(prefix)$%.2f", usd)
+      if let report, report.usd != nil {
+        lines.append(report.native ? "USD usage reported by Codex" : "Estimated cost from Codex")
+      } else {
+        let provider = session.engine == .codex ? "OpenAI" : "Anthropic"
+        lines.append("Estimated at standard \(provider) API rates")
+        if session.cost.approximate { lines.append("Some usage could not be priced.") }
+      }
+    } else if let credits {
+      label = "\(credits) cr"
+    } else {
+      return ("", nil)
+    }
+    if let credits { lines.append("Codex estimates \(credits) credits") }
+    lines.append("Your plan determines what you pay.")
+    if let detail = costTooltip(
+      byModel: session.cost.byModel, total: session.cost.tokens, models: session.availableModels)
+    {
+      lines.append(detail)
+    } else if let report {
+      for (model, total) in report.tokensByModel.sorted(by: { $0.key < $1.key }) {
+        lines.append("\(model) · \(tokens(total)) tokens")
+      }
+    }
+    return (label, lines.joined(separator: "\n"))
   }
 
   private static let tokenFormatter: NumberFormatter = {
@@ -1194,20 +1250,19 @@ final class RunningColumnViewController: NSViewController {
   /// to show. `byModel` is keyed by the resolved id the transcript records; `models` maps those
   /// back to the roster's display names when the session has connected.
   private static func costTooltip(
-    byModel: [String: ClaudeSessionStore.TokenTotals],
-    total: ClaudeSessionStore.TokenTotals?,
-    models: [ClaudeModel]
+    byModel: [String: TokenTotals],
+    total: TokenTotals,
+    models: [AgentModel]
   ) -> String? {
-    guard let total, !total.isEmpty else { return nil }
-    func n(_ value: Int) -> String { tokenFormatter.string(from: value as NSNumber) ?? "\(value)" }
-    func block(_ header: String?, _ t: ClaudeSessionStore.TokenTotals) -> [String] {
+    guard !total.isEmpty else { return nil }
+    func block(_ header: String?, _ t: TokenTotals) -> [String] {
       let indent = header == nil ? "" : "  "
       return (header.map { [$0] } ?? [])
         + [
-          "\(indent)Input \(n(t.input))",
-          "\(indent)Output \(n(t.output))",
-          "\(indent)Cache read \(n(t.cacheRead))",
-          "\(indent)Cache write \(n(t.cacheWrite))",
+          "\(indent)Input \(tokens(t.input))",
+          "\(indent)Output \(tokens(t.output))",
+          "\(indent)Cache read \(tokens(t.cacheRead))",
+          "\(indent)Cache write \(tokens(t.cacheWrite))",
         ]
     }
     func name(for id: String) -> String {
@@ -1219,15 +1274,12 @@ final class RunningColumnViewController: NSViewController {
       }
       // No roster match (a detached session, or a model the engine never advertised): the raw id,
       // minus the noisy vendor prefix and any `[1m]` suffix.
-      let bare = ClaudeModel.withoutContextSuffix(id)
+      let bare = AgentModel.withoutContextSuffix(id)
       return bare.hasPrefix("claude-") ? String(bare.dropFirst("claude-".count)) : bare
-    }
-    func weight(_ t: ClaudeSessionStore.TokenTotals) -> Int {
-      t.input + t.output + t.cacheRead + t.cacheWrite
     }
     let priced =
       byModel.filter { !$0.value.isEmpty }
-      .sorted { weight($0.value) > weight($1.value) }
+      .sorted { $0.value.total > $1.value.total }
     // No per-model split (an old transcript parsed before models were recorded): the bare totals.
     guard !priced.isEmpty else { return block(nil, total).joined(separator: "\n") }
     var lines = priced.flatMap { block(name(for: $0.key), $0.value) }
@@ -1260,9 +1312,7 @@ final class RunningColumnViewController: NSViewController {
       input.isEnabled = !sideChat.hasSideChatEnded
       input.commands = []
       titleLabel.stringValue = sideChat.title.map { "Side chat — \($0)" } ?? "Side chat"
-      costLabel.stringValue = Self.formatCost(sideChat.costUSD, approximate: false)
-      costLabel.toolTip = nil
-      applyContextUsage(sideChat.contextUsage)
+      applyUsage(sideChat)
       refreshComposerAccessories()
       return
     }
@@ -1272,6 +1322,7 @@ final class RunningColumnViewController: NSViewController {
     else {
       dropModBandCard()
       attach(nil)
+      applyUsage(nil)
       scrollView.isHidden = true
       bottomArea.isHidden = true
       // Open Recent beside the panel: an empty window is where the list is worth most, since
@@ -1298,24 +1349,24 @@ final class RunningColumnViewController: NSViewController {
     attach(workspace.selectedSession)
     // A held session is viewable but not sendable — another process owns its engine, so a send
     // would only be refused. Disable the field (the row is still selectable for reading/searching).
-    input.isEnabled = attached != nil && attached?.heldByPID == nil
-    // The engine's list, plus the two commands hukan runs itself and so is never told about. The
-    // engine's half is empty until some engine in this window has answered — which is what the
-    // seeded roster on a not-yet-started session is for — while hukan's own two are always
-    // offered, because the session that has no engine list is exactly the signed-out one, where
-    // `/login` is the only command that would help.
-    input.commands = (attached?.availableCommands ?? []) + CommandCompletion.intercepted
+    input.isEnabled = attached?.canStart == true && attached?.isHeldElsewhere != true
+    if let session = attached, session.engine == .codex {
+      input.commands = CommandCompletion.codex(for: session)
+    } else {
+      input.commands = (attached?.availableCommands ?? []) + CommandCompletion.intercepted
+    }
     titleLabel.stringValue =
       attached?.title
       ?? (workspace.selectedSession == nil
         ? workspace.worktree(id: worktreeID)?.displayName ?? "" : "New session")
-    costLabel.stringValue = Self.formatCost(
-      attached?.costUSD, approximate: attached?.costApproximate ?? false)
-    costLabel.toolTip = Self.costTooltip(
-      byModel: attached?.costTokensByModel ?? [:],
-      total: attached?.costTokens,
-      models: attached?.availableModels ?? [])
-    applyContextUsage(attached?.contextUsage)
+    // The title is the conversation's on either agent — the rail's logo says whose it is — and
+    // why the composer is off, when it is, rides on the title rather than replacing it.
+    titleLabel.toolTip = attached.flatMap { session in
+      session.isHeldElsewhere
+        ? "Open in another process"
+        : session.canStart ? nil : session.lifecycleUnavailableReason
+    }
+    applyUsage(attached)
     refreshComposerAccessories()
 
     // Only the session on screen, since the cards sit above its own composer. Decisions
@@ -1415,8 +1466,10 @@ final class RunningColumnViewController: NSViewController {
     let session = attached
     // A held session cannot be started, so the launch-time pickers have nothing to act on — an
     // effort change would try to respawn an engine we are not allowed to spawn.
-    let adjustable = session != nil && session?.heldByPID == nil
+    let adjustable = session?.canStart == true && session?.isHeldElsewhere != true
     modelPicker.isEnabled = adjustable
+    // Codex's sandbox included: a change mid-turn applies from the next turn, as an effort
+    // change does.
     modePicker.isEnabled = adjustable
     effortPicker.isEnabled = adjustable
 
@@ -1449,17 +1502,31 @@ final class RunningColumnViewController: NSViewController {
     let roster = session?.availableModels ?? []
     // The engine's own label, verbatim: it is the one party that knows whether this account needs
     // "Fable 5" to tell two Fables apart or just "Fable".
-    let choices =
-      roster.isEmpty ? fallbackModels : roster.map { (title: $0.displayName, id: $0.value) }
-    if choices.map(\.id) != modelChoices.map(\.id) {
+    let choices: [(title: String, id: String)]
+    if session?.engine == .codex {
+      // The configured provider can use a model outside the advertised list.
+      let current = session?.currentModel ?? "default"
+      let advertised = roster.map { (title: $0.displayName, id: $0.value) }
+      choices =
+        advertised.contains(where: { $0.id == current })
+        ? advertised
+        : [(current == "default" ? "Codex default" : current, current)] + advertised
+    } else {
+      choices =
+        roster.isEmpty ? fallbackModels : roster.map { (title: $0.displayName, id: $0.value) }
+    }
+    if choices.map(\.id) != modelChoices.map(\.id)
+      || choices.map(\.title) != modelChoices.map(\.title)
+    {
       modelChoices = choices
       modelPicker.setTitles(
         choices.map(\.title), defaultAt: choices.firstIndex(where: { $0.id == "default" }) ?? 0)
     }
     if let session {
-      // Show what is actually running: the engine's reported model (mapped from its resolved
-      // id back to a roster value) when known, else the session's own model.
+      // Codex uses the next turn's model id. Claude's resolved id can
+      // instead name a roster alias, including a context-window suffix.
       let selectedModelID: String = {
+        if session.engine == .codex { return session.currentModel }
         if let reported = session.reportedModel,
           let match = session.availableModels.first(where: { $0.matches(reported) })
         {
@@ -1470,9 +1537,12 @@ final class RunningColumnViewController: NSViewController {
       if let index = modelChoices.firstIndex(where: { $0.id == selectedModelID }) {
         modelPicker.select(index)
       }
-      if let index = PermissionMode.allCases.firstIndex(of: session.permissionMode) {
+      if session.engine == .codex {
+        modePicker.select(CodexSandbox.allCases.firstIndex(of: session.codexSandbox) ?? 0)
+      } else if let index = PermissionMode.allCases.firstIndex(of: session.permissionMode) {
         modePicker.select(index)
       }
+      effortPicker.setTitles(efforts.map(\.title), defaultAt: 0)
       if let index = efforts.firstIndex(where: { $0.id == session.effort }) {
         effortPicker.select(index)
       }
@@ -1497,7 +1567,7 @@ final class RunningColumnViewController: NSViewController {
   /// Mirror the session's bridge into the header's antenna.
   private func refreshRemoteControl(_ session: AgentSession?) {
     modePicker.isHidden = sideChat != nil
-    effortPicker.isHidden = sideChat != nil
+    effortPicker.isHidden = sideChat != nil || efforts.count <= 1
     let display = RemoteControlDisplay(session: session)
     remoteToggle.isHidden = !display.isShown || sideChat != nil
     remoteToggle.isEnabled = display.isEnabled
@@ -1540,7 +1610,11 @@ final class RunningColumnViewController: NSViewController {
   /// One held type-ahead line: its text, then send-now / edit / delete. The buttons carry their
   /// index in `tag`; the rows are rebuilt on every queue change, so the tags never go stale.
   private func queuedRow(index: Int, message: QueuedMessage) -> NSView {
-    let label = NSTextField(labelWithString: "⤷ " + queuedSummary(message))
+    let prefix = message.requiresExplicitSend ? "Held · " : "⤷ "
+    let label = NSTextField(labelWithString: prefix + queuedSummary(message))
+    if message.requiresExplicitSend {
+      label.toolTip = "Review this message and send it when ready. It will not send automatically."
+    }
     label.font = .systemFont(ofSize: 13)
     label.textColor = .secondaryLabelColor
     label.lineBreakMode = .byTruncatingTail
@@ -1549,9 +1623,21 @@ final class RunningColumnViewController: NSViewController {
     label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     label.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+    // While a card waits the press is not a steer but a redirect: it drops the decision and
+    // cuts the turn, so it says so.
+    let deciding =
+      attached?.pendingApproval != nil || attached?.pendingQuestion != nil
+      || attached?.pendingGrant != nil
     let send = queueButton(
-      "paperplane.fill", tip: "Send now",
+      "paperplane.fill",
+      tip: deciding
+        ? "Skip the decision and send this instead"
+        : attached?.engine == .codex && attached?.isTurnActive == true
+          ? "Add to the current Codex turn" : "Send now",
       action: #selector(queuedSendNow(_:)), index: index)
+    send.isEnabled =
+      attached?.canStart == true && attached?.state != .signedOut
+      && attached?.hasSideChatEnded != true
     let edit = queueButton(
       "pencil", tip: "Edit",
       action: #selector(queuedEdit(_:)), index: index)
@@ -1615,12 +1701,65 @@ final class RunningColumnViewController: NSViewController {
     view.window?.makeFirstResponder(input.focusTarget)
   }
 
+  /// A local action is only a complete command typed in this composer. Keep attachments,
+  /// ordinary paths and messages from other callers on their usual path.
+  private func codexCommand(in text: String) -> (() -> Void)? {
+    guard let session = attached, session.engine == .codex, !session.isSideChat, text.hasPrefix("/")
+    else { return nil }
+    let parts = text.dropFirst().split(maxSplits: 1, whereSeparator: \.isWhitespace)
+    guard let name = parts.first, text.hasPrefix("/" + name),
+      let command = CodexCommand(rawValue: String(name)),
+      parts.count == 1 || command == .rename
+    else { return nil }
+    if command == .login || command == .logout || command == .btw { return nil }
+    let argument = parts.dropFirst().first.map(String.init) ?? ""
+    return { [weak self, weak session] in
+      guard let self, let session, session === self.attached else { return }
+      guard command.available(in: session) else {
+        return session.note("/\(name) is unavailable in this session right now.")
+      }
+      switch command {
+      case .model: self.modelPicker.performClick(nil)
+      case .effort: self.effortPicker.performClick(nil)
+      case .permissions: self.modePicker.performClick(nil)
+      case .new: self.onNewCodexSession?()
+      case .compact: session.compactCodex()
+      case .clear: session.clearCodexConversation()
+      case .fork:
+        if let anchor = session.lastRecordUUID {
+          self.onForkSession?(
+            session, anchor, NSRange(location: session.transcript.length, length: 0))
+        }
+      case .rename:
+        guard !argument.isEmpty else { return session.note("Usage: /rename <name>") }
+        session.rename(to: argument) { [weak session] taken in
+          if !taken { session?.note("Codex could not rename this thread.") }
+        }
+      case .status:
+        var lines = [
+          "Codex", session.currentModel, session.effort,
+          session.codexSandbox.label,
+        ]
+        if let id = session.nativeID { lines.append(id) }
+        session.note(lines.joined(separator: " · "))
+      case .skills: self.input.browseSkills()
+      case .login, .logout, .btw: break
+      }
+    }
+  }
+
   private func selectModel(_ index: Int) {
     guard let session = attached, modelChoices.indices.contains(index) else { return }
     session.setModel(modelChoices[index].id)
   }
 
   private func selectMode(_ index: Int) {
+    if let session = attached, session.engine == .codex {
+      // Taken mid-turn too; it applies from the next turn (`AgentSession.codexTurnSandbox`).
+      guard CodexSandbox.allCases.indices.contains(index) else { return }
+      session.codexSandbox = CodexSandbox.allCases[index]
+      return
+    }
     let cases = PermissionMode.allCases
     guard let session = attached, cases.indices.contains(index) else { return }
     session.setPermissionMode(cases[index])
@@ -1663,7 +1802,7 @@ struct RemoteControlDisplay {
   init(session: AgentSession?) {
     self.init(
       availability: session?.remoteControl, bridge: session?.bridgeState ?? .off,
-      hasLiveEngine: session?.hasLiveEngine ?? false, isHeld: session?.heldByPID != nil,
+      hasLiveEngine: session?.hasLiveEngine ?? false, isHeld: session?.isHeldElsewhere == true,
       isAsking: session?.isSettingRemoteControl ?? false, url: session?.remoteControlURL)
   }
 

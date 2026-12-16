@@ -35,7 +35,7 @@ enum ExternalMCP {
   /// Read once by the client when it connects, alongside the tool descriptions. What hukan *is*
   /// lives here and in the descriptions, because this is the one client that has never heard of it.
   static let instructions =
-    "hukan is the developer's macOS window for git worktrees and the Claude Code sessions working "
+    "hukan is the developer's macOS window for git worktrees and the Claude Code and Codex sessions working "
     + "in them. These tools read what those coding sessions are doing — which are working, which "
     + "are waiting on the developer, what each was asked to do and what it last reported — and "
     + "can send a session a message, or start a new one, on the developer's behalf. They cannot "
@@ -131,6 +131,7 @@ enum ExternalMCP {
           "repository": [
             "type": "string", "description": "The repository, by the name hukan_sessions shows",
           ],
+          "engine": ["type": "string", "enum": ["claude", "codex"], "default": "claude"],
           "worktree": [
             "type": "string",
             "description":
@@ -273,7 +274,7 @@ enum ExternalMCP {
         return done(.error("no session with id \(text) is open in hukan"))
       }
       let header = sessionHeader(session, in: workspace)
-      guard let url = workspace.transcriptHome(of: session) else {
+      guard let url = workspace.historyDirectory(of: session) else {
         return done(.text(header))
       }
       let window = TurnWindow(
@@ -281,6 +282,21 @@ enum ExternalMCP {
         start: call.arguments["start"] as? Int, end: call.arguments["end"] as? Int)
       let working = session.state == .running
       let current = session.id
+      if session.engine == .codex {
+        guard let thread = session.codexThread else { return done(.text(header)) }
+        if let reason = session.engine.unavailableReason { return done(.error(reason)) }
+        return CodexHistory.read(thread: thread, directory: url) { result in
+          switch result {
+          case .failure(let error): done(.error(error.message))
+          case .success(let saved):
+            let records = CodexHistory.snapshot(turns: saved).records
+            done(
+              .text(
+                header + "\n\n"
+                  + render(turns(from: records), window: window, lastIsRunning: working)))
+          }
+        }
+      }
       DispatchQueue.global(qos: .userInitiated).async {
         let records = ClaudeSessionStore.history(id: current, worktree: url)?.records ?? []
         let conversation = render(turns(from: records), window: window, lastIsRunning: working)
@@ -326,7 +342,13 @@ enum ExternalMCP {
         return done(
           .error("\(repository) has no worktree named \(worktreeName ?? "for its main checkout")"))
       }
-      let session = controller.makeSession(in: worktree, selecting: false)
+      guard let engine = SessionEngine.requested(call.arguments["engine"]) else {
+        return done(.error("Expected engine claude or codex."))
+      }
+      guard let session = controller.makeSession(in: worktree, selecting: false, engine: engine)
+      else {
+        return done(.error(engine.unavailableReason ?? "Could not start the session."))
+      }
       session.note("Started from \(client ?? "outside hukan").")
       session.send(message)
       done(.text("Started session \(session.id.uuidString) in \(worktree.url.lastPathComponent)."))
@@ -346,11 +368,15 @@ enum ExternalMCP {
         "The session is waiting on the developer for \(waiting). That is theirs to answer in "
           + "hukan, so nothing was sent.")
     }
-    if session.heldByPID != nil {
+    if session.isHeldElsewhere {
       return .error("Another process has this session open, so hukan cannot send to it.")
     }
+    guard session.canStart else {
+      return .error(session.engine.unavailableReason ?? "The session is being deleted.")
+    }
     if session.state == .signedOut {
-      return .error("The session's Claude Code is signed out; the developer has to run /login.")
+      return .error(
+        "The session's \(session.engine.name) is signed out; the developer has to run /login.")
     }
     reattach?(session)
     let working = session.state == .running
@@ -399,7 +425,7 @@ enum ExternalMCP {
 
   /// What a session is doing, in the words the tool descriptions define.
   static func state(of session: AgentSession) -> String {
-    if session.heldByPID != nil { return "held elsewhere" }
+    if session.isHeldElsewhere { return "held elsewhere" }
     if session.isDetached { return "not started" }
     switch session.railState {
     case .running: return "working"
@@ -419,9 +445,7 @@ enum ExternalMCP {
   /// send to a session it marks blocked, from wherever it comes.
   static func waitingOn(_ session: AgentSession, includingWrapUp: Bool = true) -> String? {
     if let approval = session.pendingApproval {
-      let call =
-        approval.detail.isEmpty ? approval.toolName : "\(approval.toolName): \(approval.detail)"
-      return "approval of \(call)"
+      return "approval of \(approval.report)"
     }
     if let question = session.pendingQuestion {
       return "an answer to \"\(question.current.question)\""
@@ -461,6 +485,9 @@ enum ExternalMCP {
             let session = entry.session
             var row = "    - \(session.title ?? "New session")\n      id \(session.id.uuidString)"
             row += " · \(state(of: session))"
+            // On the id line with the rest of the row's facts, so a Codex row reads as a Claude
+            // Code row does with one more of them.
+            if session.engine == .codex { row += " · engine codex" }
             if let age = AgentSession.age(since: session.lastInstructedAt) {
               row += " · instructed \(age) ago"
             }
@@ -482,6 +509,7 @@ enum ExternalMCP {
 
   private static func sessionHeader(_ session: AgentSession, in workspace: Workspace) -> String {
     var lines = ["# \(session.title ?? "New session")"]
+    if session.engine == .codex { lines.append("engine: Codex") }
     if let worktree = workspace.worktree(id: session.worktreeID) {
       var place = "\(worktree.repositoryName), worktree \(worktree.url.lastPathComponent)"
       if let branch = worktree.branch { place += " (branch \(branch))" }

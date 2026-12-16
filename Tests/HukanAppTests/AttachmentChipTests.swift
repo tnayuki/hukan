@@ -50,6 +50,21 @@ final class AttachmentChipTests: XCTestCase {
   }
 
   @MainActor
+  func testAnEmptyAttachmentRowCanCollapseBetweenDrafts() throws {
+    let composer = ComposerInput(frame: NSRect(x: 0, y: 0, width: 520, height: 130))
+    let chips = try XCTUnwrap(composer.subviews.compactMap { $0 as? NSStackView }.first)
+    XCTAssertEqual(chips.edgeInsets.top + chips.edgeInsets.bottom, 0)
+    let path = try write("Model.swift")
+    for _ in 0..<2 {
+      composer.replaceAttachments(with: [path])
+      XCTAssertEqual(chips.edgeInsets.top, 6)
+      composer.replaceAttachments(with: [])
+      XCTAssertEqual(chips.edgeInsets.top + chips.edgeInsets.bottom, 0)
+      XCTAssertTrue(chips.arrangedSubviews.isEmpty)
+    }
+  }
+
+  @MainActor
   func testANonImageChipIsNamedAndAnImageChipIsItself() throws {
     let composer = ComposerInput(frame: NSRect(x: 0, y: 0, width: 520, height: 130))
     let file = try write("Model.swift")

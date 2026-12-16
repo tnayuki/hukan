@@ -31,22 +31,75 @@ final class TypeAheadTests: XCTestCase {
     XCTAssertEqual(empties, 2)
   }
 
-  /// The line sent now is the last one queued — the one the hand just left — and the rest of
-  /// the queue keeps its place. With nothing queued the press does nothing at all.
-  func testTheLastQueuedLineGoesNowAndTheRestWait() {
+  /// A restored queue sits on a stopped session. Sending a line now brings the engine up first,
+  /// and a line that has no engine to go to stays where it is: it used to be drawn into the
+  /// transcript and handed to no one. With nothing queued the press does nothing at all.
+  func testSendNowOnAStoppedSessionStartsItAndKeepsTheLine() {
     let session = AgentSession(worktreeID: UUID())
+    var starts = 0
+    session.onNeedsStart = { starts += 1 }
     session.restoreQueue(["first, typed ahead on purpose", "second, meant now"])
 
     session.sendLastQueuedNow()
-    XCTAssertEqual(session.queuedMessages.map(\.text), ["first, typed ahead on purpose"])
-    XCTAssertTrue(
-      session.transcript.string.contains("second, meant now"),
-      "the line sent now is recorded in the transcript like any other send")
+    XCTAssertEqual(starts, 1)
+    XCTAssertEqual(
+      session.queuedMessages.map(\.text), ["first, typed ahead on purpose", "second, meant now"])
+    XCTAssertFalse(session.transcript.string.contains("second, meant now"))
 
-    session.sendLastQueuedNow()
-    XCTAssertEqual(session.queuedMessages.count, 0)
-    session.sendLastQueuedNow()
-    XCTAssertEqual(session.queuedMessages.count, 0, "nothing queued, nothing to send")
+    let empty = AgentSession(worktreeID: UUID())
+    empty.onNeedsStart = { starts += 1 }
+    empty.sendLastQueuedNow()
+    XCTAssertEqual(starts, 1, "nothing queued, nothing to send")
+  }
+
+  /// What was typed ahead of a turn that a relaunch cut comes back held, on either agent: the
+  /// next turn's end must not send it on its own.
+  func testRestoredLinesAreHeldOnEitherAgent() {
+    for engine in [SessionEngine.claude, .codex] {
+      let session = AgentSession(worktreeID: UUID(), engine: engine)
+      session.restoreQueue(["typed ahead", "and another"])
+      XCTAssertEqual(session.queuedMessages.map(\.requiresExplicitSend), [true, true])
+    }
+  }
+
+  /// While a card waits, Send now on a queued line does what a line typed into the composer then
+  /// does: the decision is dropped, the turn is cut, and the line opens the next turn.
+  func testSendNowWhileACardWaitsAnswersItWithTheLine() {
+    let session = AgentSession(worktreeID: UUID())
+    session.apply(
+      ClaudeEvent(
+        type: "control_request", subtype: nil,
+        payload: [
+          "request_id": "r1",
+          "request": ["subtype": "can_use_tool", "tool_name": "Bash", "input": ["command": "ls"]],
+        ]))
+    XCTAssertNotNil(session.pendingApproval)
+    session.queueTypeAhead("wait for me")
+    session.queueTypeAhead("do this instead")
+
+    session.sendQueuedNow(at: 1)
+    XCTAssertNil(session.pendingApproval)
+    XCTAssertTrue(session.transcript.string.contains("→ denied Bash"))
+    XCTAssertEqual(session.queuedMessages.map(\.text), ["do this instead", "wait for me"])
+
+    session.apply(ClaudeEvent(type: "result", subtype: "error_during_execution", payload: [:]))
+    XCTAssertTrue(session.transcript.string.contains("do this instead"))
+    XCTAssertEqual(session.queuedMessages.map(\.text), ["wait for me"])
+  }
+
+  /// A held line waits for your send without holding back type-ahead queued after it, and the
+  /// turn a queued line opens is whoever's line it was — set when it opens, not when it queued.
+  func testHeldLinesDoNotBlockTypeAheadAndALineOpensItsOwnersTurn() {
+    let session = AgentSession(worktreeID: UUID())
+    session.restoreQueue(["held from before the relaunch"])
+    session.queueTypeAhead("another session's line", from: .peer)
+    XCTAssertEqual(session.turnInput, .person, "queuing does not change whose turn is running")
+
+    session.apply(ClaudeEvent(type: "result", subtype: "success", payload: [:]))
+    XCTAssertTrue(session.transcript.string.contains("another session's line"))
+    XCTAssertFalse(session.transcript.string.contains("held from before the relaunch"))
+    XCTAssertEqual(session.queuedMessages.map(\.text), ["held from before the relaunch"])
+    XCTAssertEqual(session.turnInput, .peer)
   }
 
   /// The stop button keeps what was typed ahead — it is text you typed, and nothing else would
@@ -54,7 +107,7 @@ final class TypeAheadTests: XCTestCase {
   /// queue where it stands rather than opening the next turn with it.
   func testStoppingATurnHoldsTypeAheadRatherThanDroppingOrSendingIt() {
     let session = AgentSession(worktreeID: UUID())
-    session.restoreQueue(["the line typed while it was working"])
+    session.queueTypeAhead("the line typed while it was working")
 
     session.interrupt()
     XCTAssertEqual(session.queuedMessages.count, 1, "the stop button is not a delete")
@@ -75,7 +128,7 @@ final class TypeAheadTests: XCTestCase {
   /// it opens the next turn the moment the cut turn's result lands.
   func testARedirectSendsItsQueuedLineWhenTheCutTurnEnds() {
     let session = AgentSession(worktreeID: UUID())
-    session.restoreQueue(["do this instead"])
+    session.queueTypeAhead("do this instead")
 
     session.interrupt(resending: true)
     session.apply(ClaudeEvent(type: "result", subtype: "error_during_execution", payload: [:]))

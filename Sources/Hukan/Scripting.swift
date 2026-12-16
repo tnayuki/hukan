@@ -109,13 +109,16 @@ final class RestartCommand: NSScriptCommand {
     // conversation); a bare `restart` — no session — relaunches the whole app, the dev-loop verb.
     if let proxy = argument("onSession", as: SDSession.self) {
       guard let session = proxy.agentSession else { return fail("no such session") }
-      if session.heldByPID != nil { return fail("session is held by another process") }
+      if session.isHeldElsewhere { return fail("session is held by another process") }
+      guard session.canRestart else {
+        return fail(session.engine.unavailableReason ?? "The session is being deleted.")
+      }
       proxy.controller?.reattachIfNeeded(session)
       session.restart()
       // Brings an engine up either way — a stopped session's is started, and one still exiting
       // from an archiving comes back once it has gone — so it is a start by hand, unless another
       // process turned the start away.
-      if session.heldByPID == nil { proxy.controller?.unarchiveOnInstruction(session) }
+      if !session.isHeldElsewhere { proxy.controller?.unarchiveOnInstruction(session) }
       return "ok"
     }
     // Relaunch the same bundle: a detached helper waits for us to exit, then reopens the .app
@@ -558,6 +561,7 @@ final class StatusCommand: NSScriptCommand {
   /// the run state: neither is something this window can act on, so saying "idle" would mislead.
   private static func state(of session: AgentSession) -> String {
     if let pid = session.heldByPID { return "held(pid \(pid))" }
+    if session.isHeldElsewhere { return "held" }
     if session.isDetached { return "detached" }
     if session.isRunning { return session.state.rawValue }
     return "\(session.state.rawValue)(stopped)"

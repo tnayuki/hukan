@@ -3,8 +3,8 @@
 Settled decisions, moved out of CLAUDE.md so it stays loadable. Each bullet is a decision
 and the reasoning behind it; read the file before changing the area it covers.
 
-- **hukan says when a newer hukan has been released, and Claude Code is not watched at all.** The
-  engine updates itself — the native installer writes `autoUpdates: false` to disable the *legacy*
+- **hukan says when a newer hukan has been released, and neither Claude Code nor Codex is watched
+  at all.** The engine updates itself — the native installer writes `autoUpdates: false` to disable the *legacy*
   npm updater and sets `autoUpdatesProtectedForNative`, which exempts its own — so there is nothing
   to tell you that will not have happened by morning anyway. The cask does not follow anything, so
   hukan is the one of the two that can go quietly stale.
@@ -23,6 +23,12 @@ and the reasoning behind it; read the file before changing the area it covers.
   is built network-less on purpose and
   the browser's traffic is the user's own; these are neither, so they are stated as a constraint
   rather than as a beginning.
+  **What a CLI fetches is the CLI's, even when hukan is the one that asked.** hukan starts `claude`
+  and `codex app-server` with no session behind them for readings only they can give — the plan
+  usage Claude Code reports (at most every five minutes), and Codex's thread list and rate limits
+  — and each of those processes talks to its own service, under its own login, as it would for a
+  session. hukan sends nothing of its own over them and opens no connection itself, so they are
+  not on the list above; what bounds them is the CLI's own behavior and how often hukan asks.
   **It reads the cask, not the tag's GitHub Release.** The two disagree for a minute at a time —
   `release.yml` publishes the Release and pushes the cask that points at it afterwards — so a check
   against the Release API lights up in a window where `brew` still has nothing to give, which is
