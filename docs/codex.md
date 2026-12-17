@@ -206,6 +206,27 @@ amount means the same on either engine: the total left out usage it could not pr
 figure is an estimate rather than a bill is the tooltip's to say, since nearly every figure is
 one; a mark on all of them would mark nothing.
 
+A Claude Code session's figure is its whole spending, put on what caused it. A subagent writes
+its conversation to a file of its own, and leaving it out read a subagent-heavy session as a
+fraction of what it spent; web searches are billed per search on top of their tokens. No record
+says what a tool result came to, so `CostLedger` reads it off the growth of the prompt from one
+request to the next, shared out by length and, for an image, by its 28-pixel squares — within 1%
+of the growth for an image read alone. A result is charged for every later request that carried
+it, until a compaction or a rollback drops it, since that and not its arrival is what it costs: in
+three long sessions tool results were 21–36% of the figure and images up to a quarter. Each
+request's cost is split between what arrived in it and what it carried, so no share can outgrow
+the request that paid it. What a call wrote is estimated from its length (2.4 UTF-8 bytes a
+token, measured), because the thinking that shares the response's output count is not kept — and
+it is carried too, a Write's file staying in the prompt as a Read's does. What the engine put in
+the conversation — reminders, summaries, other sessions' messages — is kept apart from what the
+person typed. Not counted, because nothing records it: the requests the engine makes inside
+WebSearch and WebFetch. A share's `~` means what the total's does: it left out usage it could not
+price.
+
+The breakdown is Claude Code's alone. A Codex rollout records each response's token counts, not
+the items that grew its prompt, and a thread's cost can come from Codex itself in dollars or
+credits, which no breakdown of ours would add up to.
+
 On a ChatGPT connection the writer requests `account/usage/read` for its thread
 when a turn settles. A history reader can make the same request after delivering
 the transcript. Only a matching `threadUsage` can supply a dollar amount. Native

@@ -1459,6 +1459,7 @@ final class AgentSession {
   /// when the id it was read by is still this session's — a reset names the new conversation only
   /// on the event after its frame.
   private var historyGeneration = 0
+  private var costRefresh = 0
 
   /// How much history renders at once: the tail shown on open, and the slice prepended per
   /// backward load. Renders and lays out in well under a frame's worth of anything a reader
@@ -1499,7 +1500,9 @@ final class AgentSession {
     let generation = historyGeneration
     let subagent = subagentRenderer
     DispatchQueue.global(qos: .userInitiated).async {
-      guard let history = ClaudeSessionStore.history(id: id, worktree: worktreeURL),
+      guard
+        let history = ClaudeSessionStore.history(
+          id: id, worktree: worktreeURL, pricing: true),
         !history.records.isEmpty
       else { return }
       let records = history.records
@@ -1945,6 +1948,10 @@ final class AgentSession {
       guard thread?.path != nil, codexUsageCursor == nil, codexTotalTokens != cost.tokens.total
       else { return }
     }
+    // A turn's end and a subagent's can ask at once; only the last one asked lands, so a scan
+    // that started earlier and finished later cannot put back an older total.
+    costRefresh += 1
+    let ticket = costRefresh
     let id = self.id
     let generation = historyGeneration
     DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -1953,7 +1960,7 @@ final class AgentSession {
       let estimate = saved?.cost ?? ClaudeSessionStore.cost(id: id, worktree: worktree)
       DispatchQueue.main.async {
         guard let self, self.id == id, self.historyGeneration == generation,
-          self.codexThread?.id == thread?.id
+          self.costRefresh == ticket, self.codexThread?.id == thread?.id
         else { return }
         if let saved {
           guard let total = saved.total, total >= (self.codexTotalTokens ?? 0),
@@ -4423,6 +4430,8 @@ final class AgentSession {
       else { break }
       backgroundTasks.remove(at: index)
       refreshSubagents()
+      // A background subagent's spending is in its own file, finished now; no turn may follow.
+      refreshCostEstimate()
       onStateChange?()
       guard backgroundTasks.isEmpty, !isTurnActive, state == .running else { break }
       // The last one has reported with no turn in flight. The engine is about to open a turn to

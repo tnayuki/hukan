@@ -1607,7 +1607,7 @@ enum ClaudeSessionStore {
     /// Estimated USD for the whole conversation, summed from each assistant message's `usage`
     /// via `Pricing` (see `estimate`). Nil when no priceable usage was found (unknown model, or nothing sent yet).
     /// A subscription bills no dollars — this is the "if it were API-metered" figure.
-    let cost: CostEstimate
+    var cost: CostEstimate
     /// Where this read left the file, so what is written next can be picked up without reading
     /// the whole thing again — see `historyTail`.
     let cursor: HistoryCursor
@@ -1690,14 +1690,16 @@ enum ClaudeSessionStore {
   private static func liveBranch(
     inTranscript data: Data, sidechain: Bool = false, through anchor: String? = nil
   ) -> [[String: Any]] {
-    walk(data, sidechain: sidechain, through: anchor).branch
+    walk(data, sidechain: sidechain, through: anchor, pricing: false).branch
   }
 
-  /// `liveBranch`, and beside it every assistant record of the file in the order written, on the
-  /// branch or off it, cut down to what `estimate` prices (`priceable`) — so a load reads the
-  /// file's usage from the same parse instead of decoding tens of megabytes twice.
+  /// `liveBranch`, and beside it every user and assistant record of the file in the order written,
+  /// on the branch or off it, cut down to what `estimate` prices (`CostLedger.reduce`) — so a load
+  /// reads the file's usage from the same parse instead of decoding tens of megabytes twice.
+  /// `pricing` false leaves the second list empty, for a caller that wants the branch alone and
+  /// should not pay for sizing every tool result.
   private static func walk(
-    _ data: Data, sidechain: Bool = false, through anchor: String? = nil
+    _ data: Data, sidechain: Bool = false, through anchor: String? = nil, pricing: Bool = true
   ) -> (branch: [[String: Any]], assistants: [[String: Any]]) {
     var byUUID: [String: [String: Any]] = [:]
     var assistants: [[String: Any]] = []
@@ -1710,7 +1712,7 @@ enum ClaudeSessionStore {
         let uuid = record["uuid"] as? String
       else { continue }
       byUUID[uuid] = record
-      if let priceable = priceable(record) { assistants.append(priceable) }
+      if pricing, let priceable = CostLedger.reduce(record) { assistants.append(priceable) }
       tip = uuid
     }
     guard var cursor = anchor ?? tip else { return ([], assistants) }
@@ -1737,8 +1739,15 @@ enum ClaudeSessionStore {
   /// (thinking, tool results), so a restored session and a running one look the same once
   /// `Transcript.render` styles these records. One record per rendered block, each carrying its
   /// timestamp, so the renderer can place separators exactly where the parse saw a pause.
-  static func history(id: UUID, worktree: URL) -> History? {
-    history(at: transcriptURL(id: id, worktree: worktree))
+  ///
+  /// `pricing` fills `cost` — the session's own spending and its subagents', a read of every file
+  /// of theirs — for the one caller that shows the figure; a search or a page of events reads the
+  /// records alone.
+  static func history(id: UUID, worktree: URL, pricing: Bool = false) -> History? {
+    guard var history = history(at: transcriptURL(id: id, worktree: worktree), pricing: pricing)
+    else { return nil }
+    if pricing { history.cost = withSubagents(history.cost, of: id, worktree: worktree) }
+    return history
   }
 
   /// The transcript of the subagent launched by the tool call `toolUseID` of session `id`, read the
@@ -1753,7 +1762,8 @@ enum ClaudeSessionStore {
     return history(at: url, sidechain: true)
   }
 
-  static func history(at url: URL, sidechain: Bool = false) -> History? {
+  /// `pricing` false leaves `cost` empty, for a reader that wants the records alone.
+  static func history(at url: URL, sidechain: Bool = false, pricing: Bool = false) -> History? {
     guard let data = try? Data(contentsOf: url) else { return nil }
 
     var records: [HistoryRecord] = []
@@ -1768,7 +1778,7 @@ enum ClaudeSessionStore {
     var outcomes: [String: ToolOutcome] = [:]
     // The cost is every assistant record's, not the branch's (see `cost(id:worktree:)`): a
     // compaction starts the branch over at its boundary, and a rollback leaves the abandoned one.
-    let (branch, assistants) = walk(data, sidechain: sidechain)
+    let (branch, assistants) = walk(data, sidechain: sidechain, pricing: pricing)
     for record in branch {
       let read = parsed(record)
       records.append(contentsOf: read.records)
@@ -2113,27 +2123,31 @@ enum ClaudeSessionStore {
   /// Estimated cost for a session, re-read from its transcript without building the styled
   /// conversation — cheap enough to call at each turn's end to refresh the header figure.
   /// `usd` is nil when the transcript is missing or has no priceable usage. Sums each assistant
-  /// message's `usage` via `Pricing` (see `estimate`), sidechain records skipped.
+  /// message's `usage` via `Pricing` (see `estimate`), the session's subagents included.
   ///
   /// Unlike the conversation `history` draws, this reads every line rather than the live branch:
   /// a rollback un-says a message and a compaction drops it from the agent's memory, but neither
   /// un-spends it, and the figure is what the conversation cost, not what is left of it.
   static func cost(id: UUID, worktree: URL) -> CostEstimate {
     let url = transcriptURL(id: id, worktree: worktree)
-    return cost(at: url)
+    return withSubagents(cost(at: url), of: id, worktree: worktree)
   }
 
-  static func cost(at url: URL) -> CostEstimate {
+  /// `sidechain` reads a subagent's file, where every record is marked as one.
+  static func cost(at url: URL, sidechain: Bool = false) -> CostEstimate {
     guard let file = try? FileHandle(forReadingFrom: url) else { return CostEstimate() }
     defer { try? file.close() }
+    // Every record, not only the assistant's: what a tool result came to is read off the prompt
+    // growing around it (`CostLedger`). Each is cut down as it is read (`CostLedger.reduce`), so a
+    // transcript tens of megabytes long is not held whole, tool results and all.
     var records: [[String: Any]] = []
-    let assistant = Data(#""assistant""#.utf8)
     do {
       try TranscriptLines.read(file, to: file.seekToEnd(), includeFinalLine: true) { line in
-        guard line.range(of: assistant) != nil,
-          let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-          record["isSidechain"] as? Bool != true,
-          let entry = priceable(record)
+        // The records `walk` keeps for a load, so a refresh and a load read the same chain.
+        guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+          (record["isSidechain"] as? Bool == true) == sidechain,
+          let type = record["type"] as? String, conversationTypes.contains(type),
+          record["uuid"] is String, let entry = CostLedger.reduce(record)
         else { return }
         records.append(entry)
       }
@@ -2141,17 +2155,21 @@ enum ClaudeSessionStore {
     return estimate(records)
   }
 
-  /// An assistant record cut down to what `estimate` reads — the message's id, model and usage —
-  /// or nil for any other record. What it was cut from — thinking, text, tool inputs — is not
-  /// held until the file is summed.
-  private static func priceable(_ record: [String: Any]) -> [String: Any]? {
-    guard record["type"] as? String == "assistant",
-      let message = record["message"] as? [String: Any]
-    else { return nil }
-    return [
-      "type": "assistant",
-      "message": message.filter { ["id", "model", "usage"].contains($0.key) },
-    ]
+  /// `estimate` with the session's subagents added in. Their conversations are in files of their
+  /// own beside the session's (`subagents/agent-<id>.jsonl`), which is why the session's file alone
+  /// left out what a subagent-heavy session spent.
+  static func withSubagents(_ estimate: CostEstimate, of id: UUID, worktree: URL) -> CostEstimate {
+    let folder = directory(for: worktree).appendingPathComponent(name(id))
+      .appendingPathComponent("subagents")
+    guard
+      let files = try? FileManager.default.contentsOfDirectory(
+        at: folder, includingPropertiesForKeys: nil)
+    else { return estimate }
+    var total = estimate
+    for file in files where file.pathExtension == "jsonl" {
+      total.add(subagent: cost(at: file, sidechain: true))
+    }
+    return total
   }
 
   /// Sum the usage of `records`, counting each API message once.
@@ -2178,6 +2196,13 @@ enum ClaudeSessionStore {
       let response = Pricing.response(model: model, usage: usage)
       estimate.add(response.tokens, model: model, cost: response.cost)
     }
+    let spent = CostLedger.attribute(records)
+    if spent.webSearches > 0 {
+      estimate.usd = (estimate.usd ?? 0) + Double(spent.webSearches) * Pricing.webSearch
+    }
+    estimate.breakdown = CostBreakdown(
+      byTool: spent.byTool, messages: spent.messages, context: spent.context,
+      webSearches: spent.webSearches)
     return estimate
   }
 

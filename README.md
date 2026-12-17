@@ -410,7 +410,10 @@ without saving aborts. A profile that exports its own `EDITOR` still wins.
 **Cost & usage.** The context gauge shows how full the session's context window is. It turns
 amber past three quarters and red past nine tenths. Hover for a breakdown by category.
 The amount beside the gauge covers the current conversation. Hover over it for the
-source and token counts by model. Claude Code uses API rates. Codex shows reported
+source and token counts by model. Claude Code uses API rates, its subagents and web searches
+included, and its tooltip also shows where the money went: what each tool's results and calls
+cost, images and every later re-read counted, beside your own messages and what the engine
+added. Codex shows reported
 dollar usage when available, then a Codex estimate or an estimate at standard OpenAI
 API rates. A `~` marks a total that left out usage it could not price, on either agent.
 If Codex reports only credits and no dollar

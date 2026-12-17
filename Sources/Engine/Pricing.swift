@@ -27,6 +27,10 @@ struct CostEstimate: Equatable {
   private(set) var tokens = TokenTotals()
   private(set) var byModel: [String: TokenTotals] = [:]
 
+  /// Where a Claude Code session's spending went (`CostLedger`); nil on Codex, whose rollout
+  /// does not say which tool a response's prompt grew by.
+  var breakdown: CostBreakdown?
+
   mutating func add(_ counts: TokenTotals, model: String?, cost: Double?) {
     guard !counts.isEmpty else { return }
     tokens.add(counts)
@@ -36,6 +40,23 @@ struct CostEstimate: Equatable {
     } else {
       approximate = true
     }
+  }
+
+  /// Add a subagent's estimate in: a subagent is the conversation's spending too, made by one of
+  /// its tool calls, and Claude Code writes it to a file of its own. Usage it could not price
+  /// leaves the total short, which is what `approximate` says.
+  mutating func add(subagent other: CostEstimate) {
+    tokens.add(other.tokens)
+    byModel.merge(other.byModel) { mine, theirs in
+      var sum = mine
+      sum.add(theirs)
+      return sum
+    }
+    if let spent = other.usd { usd = (usd ?? 0) + spent }
+    approximate = approximate || other.approximate
+    var mine = breakdown ?? CostBreakdown()
+    mine.add(subagent: other)
+    breakdown = mine
   }
 }
 
@@ -55,13 +76,17 @@ struct ModelPricing {
   var longPrompt: (threshold: Int, input: Double, output: Double)?
 
   func cost(_ tokens: TokenTotals, extraWriteUnits: Double = 0) -> Double {
-    let prompt = Double(tokens.input) + Double(tokens.cacheRead) + Double(tokens.cacheWrite)
-    let long = longPrompt.flatMap { prompt > Double($0.threshold) ? $0 : nil }
+    let rates = rates(prompt: Double(tokens.input + tokens.cacheRead + tokens.cacheWrite))
     let units =
       Double(tokens.input) + Double(tokens.cacheRead) * cacheRead
       + Double(tokens.cacheWrite) * cacheWrite + extraWriteUnits
-    return (units * (long?.input ?? input) + Double(tokens.output) * (long?.output ?? output))
-      / 1_000_000
+    return (units * rates.input + Double(tokens.output) * rates.output) / 1_000_000
+  }
+
+  /// The input and output rates a response is billed at when its prompt holds `prompt` tokens.
+  func rates(prompt: Double) -> (input: Double, output: Double) {
+    guard let long = longPrompt, prompt > Double(long.threshold) else { return (input, output) }
+    return (long.input, long.output)
   }
 }
 
@@ -130,4 +155,9 @@ enum Pricing {
   static func cost(model: String, usage: [String: Any]) -> Double? {
     response(model: model, usage: usage).cost
   }
+
+  /// What one search of the web search tool costs on top of its tokens: $10 per 1,000 searches
+  /// on the Claude API. A search that failed is not billed, and the engine counts only the ones
+  /// it ran (`searchCount` on a WebSearch result).
+  static let webSearch = 0.01
 }

@@ -1231,7 +1231,92 @@ final class RunningColumnViewController: NSViewController {
         lines.append("\(model) · \(tokens(total)) tokens")
       }
     }
+    // Claude Code's only: a Codex rollout does not say which tool a prompt grew by. Shown when the
+    // figure is the estimate the breakdown divides, not a dollar amount Codex reported.
+    if report?.usd == nil, let breakdown = session.cost.breakdown {
+      lines += spending(breakdown)
+    }
     return (label, lines.joined(separator: "\n"))
+  }
+
+  /// The tooltip's lines on where a Claude Code session's money went (`costDisplay`): the costliest
+  /// tools, then the person's messages, what the engine added, the web searches and the subagents. A tool's figure counts every later
+  /// request that read its results again, which is why a screenshot early in a long conversation
+  /// can outweigh a hundred commands — and why it is the figure worth showing.
+  static func spending(_ estimate: CostBreakdown) -> [String] {
+    /// A figure that left out a model with no price is a floor, and one that is nothing but such a
+    /// model is not a figure at all.
+    func dollars(_ usd: Double, unpriced: Bool = false) -> String {
+      if unpriced, usd < 0.01 { return "unpriced" }
+      return (unpriced ? "~" : "") + (usd < 0.01 ? "<$0.01" : String(format: "$%.2f", usd))
+    }
+    func short(_ tokens: Double) -> String {
+      switch tokens {
+      case 1_000_000...: return String(format: "%.1fM", tokens / 1_000_000)
+      case 1_000...: return String(format: "%.0fK", tokens / 1_000)
+      default: return String(format: "%.0f", tokens)
+      }
+    }
+    func detail(_ cost: ToolCost) -> String {
+      var parts: [String] = []
+      if cost.calls > 0 { parts.append(cost.calls == 1 ? "1 call" : "\(cost.calls) calls") }
+      if cost.input >= 1 { parts.append("\(short(cost.input)) in") }
+      if cost.output >= 1 { parts.append("\(short(cost.output)) out") }
+      if cost.images > 0 { parts.append(cost.images == 1 ? "1 image" : "\(cost.images) images") }
+      return "  " + parts.joined(separator: " · ")
+    }
+    /// The tool's own name, without the `mcp__<server>__` an MCP tool is spelled with.
+    func label(_ tool: String) -> String {
+      if tool.isEmpty { return "Unknown tool" }
+      guard tool.hasPrefix("mcp__"), let last = tool.components(separatedBy: "__").last,
+        !last.isEmpty
+      else { return tool }
+      return last
+    }
+
+    var lines: [String] = []
+    let tools = estimate.byTool.filter { !$0.value.isEmpty }.sorted { $0.value.usd > $1.value.usd }
+    let shown = 6
+    if !tools.isEmpty || !estimate.messages.isEmpty || !estimate.context.isEmpty {
+      lines.append("By tool, with later re-reads")
+      for (tool, cost) in tools.prefix(shown) {
+        lines += [
+          "  \(label(tool)) \(dollars(cost.usd, unpriced: cost.unpriced))", "  " + detail(cost),
+        ]
+      }
+      let rest = tools.dropFirst(shown)
+      if !rest.isEmpty {
+        lines.append(
+          "  \(rest.count) other tools "
+            + dollars(
+              rest.reduce(0) { $0 + $1.value.usd }, unpriced: rest.contains { $0.value.unpriced }))
+      }
+      if !estimate.messages.isEmpty {
+        lines += [
+          "  Your messages \(dollars(estimate.messages.usd, unpriced: estimate.messages.unpriced))",
+          "  " + detail(estimate.messages),
+        ]
+      }
+      if !estimate.context.isEmpty {
+        lines += [
+          "  Added context \(dollars(estimate.context.usd, unpriced: estimate.context.unpriced))",
+          "  " + detail(estimate.context),
+        ]
+      }
+    }
+    if estimate.webSearches > 0 {
+      let searches = estimate.webSearches
+      lines.append(
+        "\(searches == 1 ? "1 web search" : "\(searches) web searches") "
+          + dollars(Double(searches) * Pricing.webSearch))
+    }
+    if estimate.subagents > 0 {
+      let count = estimate.subagents
+      lines.append(
+        "\(count == 1 ? "1 subagent" : "\(count) subagents") "
+          + dollars(estimate.subagentsUSD, unpriced: estimate.subagentsApproximate))
+    }
+    return lines
   }
 
   private static let tokenFormatter: NumberFormatter = {
