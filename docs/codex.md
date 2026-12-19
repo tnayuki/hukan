@@ -95,6 +95,17 @@ the turn those lines were typed ahead of is gone on either engine. While a card 
 on a queued line drops the decision and opens the next turn with that line, as a line typed into
 the composer does.
 
+A [`!` line](composer.md) goes to `thread/shellCommand`, which runs it in the thread's shell
+outside the sandbox — as Codex's own `!` does — and opens a turn of its own with no model call:
+`turn/started`, a `commandExecution` item whose `source` is `userShell` (its `command` wrapped as
+`/bin/zsh -lc '…'`, unquoted back for display), the output as deltas, then `turn/completed`. The
+thread files it as a `<user_shell_command>` user message that `thread/read` does not return, so
+the item is the one record of it; the rollout spells it `CommandExecution` with `source:
+"user_shell"` and the shell's argv, which the local reads take too. Its turn checks off no plan
+step, live or replayed. Like a report it never steers a running turn. Interrupting it
+ends the turn, but Codex leaves the command's process running to its end (measured with
+`sleep`, 0.178.0).
+
 The composer offers workspace write access (the default) and a read-only sandbox. The
 selection persists per session, applies on the next turn and follows a fork. It can be changed
 mid-turn like the model and effort; host tools keep to the sandbox the running turn started with. Both modes

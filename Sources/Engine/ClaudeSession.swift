@@ -143,6 +143,10 @@ final class ClaudeSession {
   private var hasDrainedReplies = false
 
   var onEvent: ((ClaudeEvent) -> Void)?
+  /// What to do when each record `recordUserShell` wrote is answered, oldest first. Each is
+  /// answered by a `system/init` and an empty `result` of no turn, which are not a turn of the
+  /// session's and are kept from it. Main queue only.
+  private var recordAnswers: [() -> Void] = []
   var onExit: ((Int32) -> Void)?
   /// The model roster carried by the initialize reply. Fires once, on the main thread.
   var onModels: (([AgentModel]) -> Void)?
@@ -671,6 +675,43 @@ final class ClaudeSession {
     write(["type": "user", "message": ["role": "user", "content": content]])
   }
 
+  /// File a `!` command the person ran (`UserShell`) in the conversation, starting no turn: the
+  /// command and what it printed in the tags Claude Code's bash mode writes, with
+  /// `shouldQuery: false` — the engine appends it and calls no model, and the model reads it with
+  /// the next message, as it would have in the terminal UI. One message of two blocks, since the
+  /// engine may fold two messages written back to back into one, which would leave one answer
+  /// owed that never comes. The record is filed under `uuid`, so the conversation's tip is known.
+  /// `answered` runs once the engine has filed it; nothing else may be written before then, or the
+  /// engine could fold that into it too. Main queue only.
+  func recordUserShell(
+    command: String, stdout: String, stderr: String, exitCode: Int32?, uuid: String,
+    answered: @escaping () -> Void
+  ) {
+    recordAnswers.append(answered)
+    var output = "<bash-stdout>\(stdout)</bash-stdout><bash-stderr>\(stderr)</bash-stderr>"
+    if let exitCode, exitCode != 0 { output += "<bash-exit-code>\(exitCode)</bash-exit-code>" }
+    write([
+      "type": "user", "shouldQuery": false, "uuid": uuid,
+      "message": [
+        "role": "user",
+        "content": [
+          ["type": "text", "text": "<bash-input>\(command)</bash-input>"],
+          ["type": "text", "text": output],
+        ],
+      ],
+    ])
+  }
+
+  /// Whether an event is the answer to a record `recordUserShell` wrote, which nobody else sees.
+  /// Nothing is written while one is owed, so the next `init` and turnless `result` are its.
+  private func answersRecord(_ event: ClaudeEvent) -> Bool {
+    guard !recordAnswers.isEmpty else { return false }
+    if event.type == "system", event.subtype == "init" { return true }
+    guard event.type == "result", (event.payload["num_turns"] as? Int) == 0 else { return false }
+    recordAnswers.removeFirst()()
+    return true
+  }
+
   /// Read an image file into a base64 image content block. Anything the Messages API does not take
   /// directly (tiff, heic…) is re-encoded to PNG, which it does.
   static func imageBlock(path: String) -> [String: Any]? {
@@ -1054,7 +1095,10 @@ final class ClaudeSession {
       if type == "control_response", consumeInitializeReply(object) { continue }
       if type == "control_response", consumePendingReply(object) { continue }
       let event = ClaudeEvent(type: type, subtype: object["subtype"] as? String, payload: object)
-      DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, !self.answersRecord(event) else { return }
+        self.onEvent?(event)
+      }
     }
   }
 
@@ -1782,6 +1826,7 @@ enum ClaudeSessionStore {
     for record in branch {
       let read = parsed(record)
       records.append(contentsOf: read.records)
+      attach(read.shellOutput, to: &records)
       outcomes.merge(read.outcomes) { $1 }
       if let stamp = read.records.compactMap(\.stamp).last { lastStamp = stamp }
     }
@@ -1863,6 +1908,10 @@ enum ClaudeSessionStore {
     /// What each tool call's result said, by the call's id — a line of its own after the call's,
     /// so it is put on the call's record by whoever holds both.
     var outcomes: [String: ToolOutcome] = [:]
+    /// What a `!` command printed, when the line is the message after the command's own (the
+    /// terminal UI files the two apart, and other records can come between them): it belongs to
+    /// the last command read that has no output yet.
+    var shellOutput: ClaudeSessionStore.ShellOutput?
   }
 
   /// What a call's result says about it: the lines it changed, and what it returned.
@@ -1968,6 +2017,20 @@ enum ClaudeSessionStore {
       .first { $0["type"] as? String == "tool_result" }?["tool_use_id"] as? String
   }
 
+  /// Put a `!` command's output, read on a later line than the command, on the last command in
+  /// `records` that has none. Lost when that command was read in an earlier pass — a transcript
+  /// being followed whose two lines arrived apart.
+  private static func attach(_ output: ShellOutput?, to records: inout [HistoryRecord]) {
+    guard let output,
+      let index = records.lastIndex(where: {
+        if case .userShell = $0.kind { return $0.result == nil }
+        return false
+      }), case .userShell(let command, _) = records[index].kind
+    else { return }
+    records[index].kind = .userShell(command: command, exitCode: output.exitCode)
+    records[index].result = ToolResult(text: output.text, isError: (output.exitCode ?? 0) != 0)
+  }
+
   private static func parsed(_ record: [String: Any]) -> ParsedRecord {
     var out = ParsedRecord()
     let at = stamp(of: record)
@@ -2005,6 +2068,23 @@ enum ClaudeSessionStore {
           continue
         }
         out.outcomes[id, default: ToolOutcome()].result = returned
+      }
+      // A `!` command and what it printed: one message as hukan files it, two as the terminal
+      // UI does, and one record either way.
+      let blocks = textBlocks(in: message["content"])
+      if let first = blocks.first, let command = bashInput(first) {
+        var shell = HistoryRecord(
+          kind: .userShell(command: command, exitCode: nil), stamp: at, lineUUID: line)
+        if let output = blocks.dropFirst().lazy.compactMap(bashOutput).first {
+          shell.kind = .userShell(command: command, exitCode: output.exitCode)
+          shell.result = ToolResult(text: output.text, isError: (output.exitCode ?? 0) != 0)
+        }
+        out.records.append(shell)
+        return out
+      }
+      if let first = blocks.first, let output = bashOutput(first) {
+        out.shellOutput = output
+        return out
       }
       // A message that was only an image is still a message — the turn below answers it.
       let texts = userTexts(in: message["content"])
@@ -2111,6 +2191,7 @@ enum ClaudeSessionStore {
       last = uuid
       let read = parsed(record)
       records.append(contentsOf: read.records)
+      attach(read.shellOutput, to: &records)
       outcomes.merge(read.outcomes) { $1 }
       planEvents += TurnPlan.events(inRecord: record)
     }
@@ -2222,6 +2303,64 @@ enum ClaudeSessionStore {
       return []
     }
     return candidates.filter { !$0.hasPrefix("<") && !$0.isEmpty }
+  }
+
+  /// What a `!` command printed — stdout then stderr — and its exit code when one was filed.
+  struct ShellOutput {
+    let text: String
+    let exitCode: Int?
+  }
+
+  /// The command a message's first text block records, when it is a `!` command's — Claude Code's
+  /// bash mode writes it, and hukan writes the same tags (`recordUserShell`) — or nil.
+  static func bashInput(in content: Any?) -> String? {
+    textBlocks(in: content).first.flatMap(bashInput)
+  }
+
+  /// The tags are written unescaped, so a command or output holding a closing tag is read to the
+  /// last one: what is inside is taken as it is, never cut at the first look-alike.
+  static func bashInput(_ text: String) -> String? {
+    let open = "<bash-input>"
+    guard text.hasPrefix(open), let close = text.range(of: "</bash-input>", options: .backwards),
+      close.lowerBound >= text.index(text.startIndex, offsetBy: open.count)
+    else { return nil }
+    return String(text[text.index(text.startIndex, offsetBy: open.count)..<close.lowerBound])
+  }
+
+  static func bashOutput(_ text: String) -> ShellOutput? {
+    let open = "<bash-stdout>"
+    guard text.hasPrefix(open) else { return nil }
+    var rest = text[text.index(text.startIndex, offsetBy: open.count)...]
+    var exitCode: Int?
+    if rest.hasSuffix("</bash-exit-code>"),
+      let start = rest.range(of: "<bash-exit-code>", options: .backwards)
+    {
+      exitCode = Int(rest[start.upperBound..<rest.index(rest.endIndex, offsetBy: -17)])
+      rest = rest[..<start.lowerBound]
+    }
+    let stdout: Substring
+    var stderr: Substring = ""
+    if let split = rest.range(of: "</bash-stdout><bash-stderr>", options: .backwards) {
+      stdout = rest[..<split.lowerBound]
+      stderr = rest[split.upperBound...]
+      if let close = stderr.range(of: "</bash-stderr>", options: .backwards) {
+        stderr = stderr[..<close.lowerBound]
+      }
+    } else if let close = rest.range(of: "</bash-stdout>", options: .backwards) {
+      stdout = rest[..<close.lowerBound]
+    } else {
+      return nil
+    }
+    return ShellOutput(
+      text: [stdout, stderr].filter { !$0.isEmpty }.joined(separator: "\n"), exitCode: exitCode)
+  }
+
+  /// A message's text blocks, in order — a bare string being one.
+  private static func textBlocks(in content: Any?) -> [String] {
+    if let text = content as? String { return [text] }
+    return (content as? [[String: Any]] ?? []).compactMap {
+      $0["type"] as? String == "text" ? $0["text"] as? String : nil
+    }
   }
 
   /// The base64 image blocks of one content list, decoded, in order. Only that list's own — an

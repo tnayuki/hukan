@@ -1444,6 +1444,56 @@ public enum Transcript {
     return built
   }
 
+  /// A command the person ran after `!`, as a conversation read back draws it: the command, then
+  /// what it printed. The live path draws the two halves apart — the command as it starts, the
+  /// output once it has ended — and the halves concatenate to this.
+  static func userShell(_ command: String, output: String?, exitCode: Int?) -> NSAttributedString {
+    let block = NSMutableAttributedString(attributedString: userShellCommand(command))
+    block.append(userShellOutput(output, exitCode: exitCode))
+    return block
+  }
+
+  /// The command half: the person's tint, since they typed it, and the code face behind the `!`
+  /// that ran it — what tells it apart from a message, and from a command the agent ran.
+  public static func userShellCommand(_ command: String) -> NSAttributedString {
+    let body = NSMutableAttributedString(
+      string: "! " + command,
+      attributes: [
+        .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .medium),
+        .foregroundColor: NSColor.labelColor,
+      ])
+    return slab(
+      body,
+      BlockStyle(
+        fill: .controlAccentColor.withAlphaComponent(0.14),
+        accent: .controlAccentColor.withAlphaComponent(0.7), indent: 14), margin: 10)
+  }
+
+  /// The lines of a command's output the transcript draws; the rest is counted in a note. The
+  /// engine was given all of it — this only keeps a `find` or a build log from flooding the pane.
+  static let userShellLines = 200
+
+  /// The output half: a code slab, open rather than folded behind a disclosure as an agent's
+  /// command is, since reading it is why the person ran it. A failure is said by the exit code the
+  /// engine recorded, and a command that printed nothing says so, or nothing would show it ended.
+  public static func userShellOutput(_ output: String?, exitCode: Int?) -> NSAttributedString {
+    // `isNewline`, not "\n": a CRLF is one Character, which a split on "\n" alone never matches.
+    var lines = (output ?? "").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+      .map(String.init)
+    while lines.last?.isEmpty == true { lines.removeLast() }
+    let block = NSMutableAttributedString()
+    if !lines.isEmpty { block.append(codeBlock(Array(lines.prefix(userShellLines)))) }
+    if lines.count > userShellLines {
+      block.append(note("… \(lines.count - userShellLines) more lines"))
+    }
+    if let exitCode, exitCode != 0 {
+      block.append(note("Exit code \(exitCode)"))
+    } else if lines.isEmpty {
+      block.append(note("No output"))
+    }
+    return block
+  }
+
   public static func note(_ string: String) -> NSAttributedString {
     NSAttributedString(
       string: string + "\n",
