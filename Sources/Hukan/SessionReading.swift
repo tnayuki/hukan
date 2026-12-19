@@ -88,6 +88,12 @@ enum SessionReading {
       return time + "API error (the turn failed):\n" + indented(cut(body, at: messageCap))
     case .conversationReset(let trigger):
       return time + Transcript.conversationResetNote(trigger: trigger)
+    case .userShell(let command, let exitCode):
+      var head = time + "shell command the user ran with `!`, outside a turn"
+      if let exitCode { head += " (exit code \(exitCode))" }
+      head += ":\n" + indented(cut(command, at: messageCap), by: "    ")
+      guard let output = record.result?.text, !output.isEmpty else { return head }
+      return head + "\n  output:\n" + indented(cut(output, at: resultCap), by: "    ")
     case .toolUse(let name, let input):
       var call = name
       if let argument = Transcript.toolArgument(tool: name, input: input) {

@@ -161,6 +161,7 @@ final class ForkTests: XCTestCase {
       case .apiError(let text): return text
       case .conversationReset: return nil
       case .toolUse: return nil
+      case .userShell: return nil
       }
     }
     XCTAssertEqual(said, ["first", "one", "kept", "remembered"])

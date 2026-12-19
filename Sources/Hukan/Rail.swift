@@ -967,6 +967,8 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
       return [body]
     case .conversationReset(let trigger):
       return [Transcript.conversationResetNote(trigger: trigger)]
+    case .userShell(let command, _):
+      return ["! " + command] + (record.result.map { [$0.text] } ?? [])
     case .toolUse(let name, let input):
       var parts = [name]
       if let argument = Transcript.toolArgument(tool: name, input: input) {

@@ -386,7 +386,13 @@ final class RunningColumnViewController: NSViewController {
         self.attached?.askAside(question, attachments: attachments)
         return
       }
-      self.attached?.send(text, attachments: attachments)
+      // `!` runs a command, and only from here: the composer is the one input that is only ever
+      // the person's typing (see `AgentSession.runShell`). With a file attached it is a message.
+      if self.sideChat == nil, attachments.isEmpty, AgentSession.shellCommand(in: text) != nil {
+        self.attached?.runShell(text)
+      } else {
+        self.attached?.send(text, attachments: attachments)
+      }
       // Nor is a question typed in a side chat.
       if self.sideChat != nil { return }
       // What was just sent is a past prompt from here on. The history is read once when the

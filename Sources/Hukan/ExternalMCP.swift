@@ -590,6 +590,10 @@ enum ExternalMCP {
         // The note heading a conversation that replaced another: nobody said it, and it opens
         // no turn.
         continue
+      case .userShell:
+        // A command the person ran with `!` opens no turn: the engine reads it with the next
+        // message, which is the turn it belongs to.
+        continue
       case .toolUse(let name, _):
         guard !turns.isEmpty else { continue }
         if let index = turns[turns.count - 1].tools.firstIndex(where: { $0.name == name }) {

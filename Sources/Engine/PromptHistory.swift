@@ -25,7 +25,12 @@ enum PromptHistory {
     }
     for thread in codexThreads {
       for record in CodexHistory.snapshot(turns: CodexHistory.localTurns(thread) ?? []).records {
-        guard case .userText(let text) = record.kind else { continue }
+        let text: String
+        switch record.kind {
+        case .userText(let typed): text = typed
+        case .userShell(let command, _): text = "!" + command
+        default: continue
+        }
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, prompt.count <= lengthLimit else { continue }
         newest[prompt] = max(newest[prompt] ?? .distantPast, record.stamp ?? .distantPast)
@@ -77,7 +82,10 @@ enum PromptHistory {
         let message = record["message"] as? [String: Any]
       else { continue }
       let at = (record["timestamp"] as? String).flatMap(Self.timestamp) ?? .distantPast
-      for text in ClaudeSessionStore.userTexts(in: message["content"]) {
+      let command = ClaudeSessionStore.bashInput(in: message["content"]).map { "!" + $0 }
+      for text in ClaudeSessionStore.userTexts(in: message["content"])
+        + (command.map { [$0] } ?? [])
+      {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, prompt.count <= lengthLimit, !isInjected(prompt) else { continue }
         if let seen = newest[prompt], seen >= at { continue }

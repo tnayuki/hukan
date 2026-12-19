@@ -82,7 +82,10 @@ above the composer for the turn to end, each with its own send-now, edit and del
 the empty composer sends the last one queued now. Interrupting the turn keeps them: they go on
 waiting for you rather than opening the next turn. Lines left when the engine stops, or brought
 back by a relaunch, come back Held. While an approval or a question waits, sending a queued line
-now drops that decision and opens the next turn with the line. A session's rail row starts, stops, restarts
+now drops that decision and opens the next turn with the line. A line starting with `!` runs a command in the session's checkout,
+outside the agent's turn and sandbox — Claude Code's bash mode, Codex's `!` — and shows what it
+printed; the agent reads the output with your next message. Only a line typed in the composer
+runs. A session's rail row starts, stops, restarts
 and deletes it, or archives it out of the way; a stopped session resumes on the next send. The
 rail takes several rows at once, and one act reaches all of them. A turn that leaves a subagent
 working in the background does not show the green check: the row stays working until the

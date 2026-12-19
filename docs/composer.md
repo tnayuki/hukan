@@ -93,3 +93,53 @@ and the reasoning behind it; read the file before changing the area it covers.
   were ever typed twice, and the ones that repeat — `どう`, `続けて`, `yes` — are far too short to
   be worth completing. What is long enough to complete was typed once. So it is for recalling how
   something was asked, not for typing it again faster, and it is scoped and shaped accordingly.
+- **A line that starts with `!` runs a command, on either engine, and the engine is told what it
+  printed.** Claude Code tells the person to type `! <command>` — its system prompt and its own
+  tool results say so, for a login or anything its sandbox refused — and the terminal UI runs the
+  command itself and files it in the conversation, where the model reads it with the next message.
+  That last part is what a terminal tab cannot do and why this is here at all. `-p` has no such
+  mode: a `!` line sent over it is a message, and the model answers it by running the command
+  through its own Bash, past the permission gate. **So for Claude Code hukan runs the command**
+  (`UserShell`: the login shell `-ilc`, as the engine is started, so the PATH is the terminal's;
+  in the directory the engine is working in, which is not always the one its transcript is filed
+  under; stdin closed, since nothing could answer it; each stream capped at 30,000 characters
+  for the model, as the terminal UI caps it, and only that much held while it runs; over when
+  the shell exits, not when a process it left in the background lets go of the pipes) **and
+  files it in bash mode's tags**: `<bash-input>` and `<bash-stdout>…<bash-stderr>`, plus
+  `<bash-exit-code>` on a failure, as two blocks of one message with `shouldQuery: false`, which
+  the engine appends without calling a model. One message, not the terminal UI's two, because
+  the engine folds messages written back to back into one and answers it once — two left an
+  answer owed forever and the session busy. That answer, an `init` and an empty `result` of no
+  turn, is swallowed rather than read as a turn, and nothing else is written until it has come:
+  a send right behind it would be folded in too. The record is written once no turn of the
+  engine's own is open (a subagent's report can open one under the command), carries a uuid of
+  hukan's so the next message forks after it, and dies with the engine — a stop, a restart or
+  quitting hukan kills the command's process group and ignores its end, and a command still
+  queued is held rather than run after the stop. A stopped command is filed as one, with a
+  failing status and a line saying the person stopped it, so a cut-off build does not read as
+  one that passed. It waits for a folder change in flight, since it runs where the engine is
+  going, and is held if the change fails. While it runs or is being filed, the conversation
+  cannot be rolled back under it. Its output is drawn as it prints, on either engine — a login
+  that prints a code and waits must be readable before it ends. The transcript reads either shape back as one command
+  with its output, the output found as the latest command's without one, since the engine's
+  attachment records can come between the terminal UI's two messages. In a transcript being
+  followed whose two messages land in separate reads, the command keeps "No output" until it is
+  read again. Codex has its own (`thread/shellCommand`, [Codex sessions](codex.md)),
+  and its model is never told about `!`, which is only a tip its terminal UI shows people; it is
+  offered there for the same reason it is here, the output reaching the next turn. The command
+  is drawn in the person's tint behind the `!` that ran it, and its output open under it rather
+  than folded as an agent's command is, since reading it is why it was run — at most 200 lines,
+  the rest counted. **Only the composer runs one.** The command runs with the person's whole
+  authority, outside any sandbox, so a line arriving any other way — a script's `send`, an outside
+  client, another session's brief, Remote Control — is a message whatever it starts with; that is
+  `/btw`'s rule for the same reason. A side chat runs nothing, and a `!` line with a file attached
+  is a message. Mid-turn it waits in the queue like type-ahead and runs when the turn ends; it
+  cannot ride into the engine's own queue as a message does, so Send now on it cuts the turn. The
+  other way round, Send now on a message while a command runs waits for it to end: there is no
+  agent turn to join, and handed over at once the message would open one under the command,
+  ahead of the command's record, or steer the command's Codex turn.
+  A queued one does not survive a relaunch as a command: restored lines are text. Its run is a
+  turn to the rail and the stop button — the session is busy — but not to the session's reports:
+  no answer, no plan step checked off, nothing told to the session above a side session, and the
+  owner of the last model turn stays its owner. A report waiting for the session to settle goes
+  once it ends.

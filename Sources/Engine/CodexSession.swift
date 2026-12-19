@@ -95,6 +95,8 @@ final class CodexSession: SessionRunner {
     let text: String
     let attachments: [Attachment]
     let isReport: Bool
+    /// A command the person typed after `!`, run with `thread/shellCommand` rather than sent.
+    var isShell = false
   }
 
   var model = "default"
@@ -109,8 +111,15 @@ final class CodexSession: SessionRunner {
   var onCost: ((CodexCostReport?) -> Void)?
   var onLoginRequired: (() -> Void)?
   var onFailure: ((String) -> Void)?
+  /// `shell` marks a `!` command's line (`text` is the command), which goes back as one.
   var onRejected:
-    ((_ text: String, _ attachments: [Attachment], _ message: String, _ steering: Bool) -> Void)?
+    (
+      (
+        _ text: String, _ attachments: [Attachment], _ message: String, _ steering: Bool,
+        _ shell: Bool
+      )
+        -> Void
+    )?
   var onEvent: ((_ method: String, _ params: Object) -> Void)?
   var onSubagents: (([CodexSubagents.Agent]) -> Void)?
   var onDecision: ((CodexDecision) -> Void)?
@@ -524,6 +533,17 @@ final class CodexSession: SessionRunner {
     submit()
   }
 
+  /// Run a command the person typed after `!` in the thread's checkout. Codex opens a turn of its
+  /// own for it — no model call — streams the output as a `commandExecution` item whose source is
+  /// `userShell`, and files the result in the thread, where the model reads it with the next
+  /// message. It runs outside the sandbox, as Codex's own `!` does. Waits for a running turn.
+  func runShell(_ command: String) {
+    var submission = Submission(text: command, attachments: [], isReport: false)
+    submission.isShell = true
+    unsent.append(submission)
+    submit()
+  }
+
   func sendReport(_ text: String) {
     unsent.append(Submission(text: text, attachments: [], isReport: true))
     submit()
@@ -566,9 +586,26 @@ final class CodexSession: SessionRunner {
     {
       return
     }
-    if steering && unsent[0].isReport { return }
+    if steering && (unsent[0].isReport || unsent[0].isShell) { return }
     let message = unsent.removeFirst()
     unconfirmed.append(message)
+    if message.isShell {
+      // The turn it opens is announced by `turn/started`, which `started` takes as this one's.
+      openingTurn = message.id
+      server.request(
+        "thread/shellCommand", ["threadId": thread.id, "command": message.text]
+      ) { [weak self] result in
+        guard let self, !self.stopping, case .failure(let failure) = result,
+          let index = self.unconfirmed.firstIndex(where: { $0.id == message.id })
+        else { return }
+        self.unconfirmed.remove(at: index)
+        self.openingTurn = nil
+        self.interrupted = false
+        self.returnToQueue([message] + self.unsent, message: failure.message)
+        self.unsent = []
+      }
+      return
+    }
     var params: Object = [
       "threadId": thread.id,
       "input": Self.input(message.text, attachments: message.attachments, skills: skills),
@@ -621,7 +658,8 @@ final class CodexSession: SessionRunner {
           self.onFailure?(failure.message)
           self.onEvent?("turn/completed", ["turn": ["status": "failed"]])
         } else {
-          self.onRejected?(message.text, message.attachments, failure.message, steering)
+          self.onRejected?(
+            message.text, message.attachments, failure.message, steering, message.isShell)
         }
       case .success(let result):
         if steering {
@@ -842,7 +880,7 @@ final class CodexSession: SessionRunner {
   private func returnToQueue(_ messages: [Submission], message: String) {
     // The host prepends each recovered input to any later type-ahead.
     for submission in messages.reversed() where !submission.isReport {
-      onRejected?(submission.text, submission.attachments, message, false)
+      onRejected?(submission.text, submission.attachments, message, false, submission.isShell)
     }
   }
 

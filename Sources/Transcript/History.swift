@@ -18,8 +18,13 @@ struct HistoryRecord {
     /// `trigger`, nil when it gave none. Read off the `derived-from` record the engine heads the
     /// new transcript with, which is outside the conversation's chain.
     case conversationReset(trigger: String?)
+    /// A command the person ran after `!`, outside the agent's turn: Claude Code's bash mode or
+    /// Codex's user shell. What it printed is the record's `result`, which can arrive on a later
+    /// line than the command (Claude Code files the two as two messages); `exitCode` is the one
+    /// the engine recorded, nil where it records none.
+    case userShell(command: String, exitCode: Int?)
   }
-  let kind: Kind
+  var kind: Kind
   /// The record's own timestamp, so `render` can place a time separator wherever the
   /// conversation paused — nil when the jsonl line carried none.
   let stamp: Date?
@@ -154,6 +159,8 @@ extension Transcript {
         result.append(text("\n"))
       case .conversationReset(let trigger):
         result.append(note(conversationResetNote(trigger: trigger)))
+      case .userShell(let command, let exitCode):
+        result.append(userShell(command, output: record.result?.text, exitCode: exitCode))
       case .toolUse(let name, let input):
         let child = record.toolUseID.flatMap { id in subagent.map { find in { find(id) } } }
         result.append(

@@ -136,6 +136,9 @@ struct QueuedMessage {
   var requiresExplicitSend = false
   /// Whose line it is, which becomes whose turn it opens — the person's, or another session's.
   var input: TurnInput = .person
+  /// A `!` command typed in the composer (`text` is the whole line, `!` included): it runs as one
+  /// when it leaves the queue. Not kept across a quit — a restored line is only text.
+  var shell = false
 
   /// Text with the attachment paths appended — the lossy form, and the only place it is still
   /// used: restorable state keeps strings, so a line that has to survive a quit carries its
@@ -293,6 +296,36 @@ final class AgentSession {
   private(set) var heldByPID: pid_t?
   /// The macOS lock used by Codex reports whether there is a writer, with no PID.
   var codexWriterPresent = false
+  /// The `!` command hukan is running for a Claude Code session (`runShell`).
+  private var userShell: UserShell?
+  /// Which run `userShell` is, so a run a teardown abandoned cannot finish into the next engine.
+  private var shellRun = 0
+  /// A Claude Code `!` command that has ended, waiting for the engine to be free of a turn of its
+  /// own before its record is written (`recordShellIfFree`).
+  private var unrecordedShell: (command: String, outcome: UserShell.Outcome)?
+  /// The record is written and the engine has not yet filed it; nothing else may go in first.
+  private var awaitingShellRecord = false
+  /// A turn of the Claude Code engine is open — from its `init` to its `result` — whoever opened
+  /// it, so a `!` command's end does not free the session under a turn a subagent's report opened.
+  private var claudeTurnOpen = false
+  /// Where the Claude Code engine is working now — the checkout it was started in, then wherever
+  /// a worktree move or a folder change took it. Not `lastKnownWorktree`, which is where its
+  /// transcript is filed and can be a checkout that is gone.
+  private var engineDirectory: URL?
+  /// A folder change of the Claude Code engine has been asked for and not answered: a `!` command
+  /// waits for it, since it runs where the engine will be.
+  private var movingFolder = false
+  /// A `!` command of a Claude Code session is still running or not yet filed.
+  private var claudeShellBusy: Bool {
+    userShell != nil || unrecordedShell != nil || awaitingShellRecord
+  }
+  /// The Codex turn running now is a `!` command's, opened by `thread/shellCommand`: not the
+  /// agent's, so its end is no answer to report or plan step to check off.
+  private var codexShellTurn = false
+  /// The Codex `!` command printing now, and what it has printed, drawn as it arrives.
+  private var codexShellItem: String?
+  private var codexShellPrinted = ""
+  private var codexShellRedrawPending = false
   var isHeldElsewhere: Bool { heldByPID != nil || codexWriterPresent }
   /// Fired whenever `heldByPID` changes, so the rail can re-grey the row. Distinct from
   /// `onStateChange`, which is wired only on a session the window has attached — the held state
@@ -464,7 +497,8 @@ final class AgentSession {
   var onTurnEnded: ((_ report: String?, _ failed: Bool) -> Void)?
 
   /// A child that outlives its turn can be the last thing holding a family
-  /// report back. Its exit releases that wait without reporting the turn twice.
+  /// report back. Its exit releases that wait without reporting the turn twice. A `!` command's
+  /// end does the same: it reports nothing, but a report waiting on this session may now go.
   var onSubagentsSettled: (() -> Void)?
 
   /// What the sessions this one started reported while it could not be told — mid-turn, or with
@@ -2098,6 +2132,7 @@ final class AgentSession {
     // No live owner: drop any stale hold (the exit watch normally beat us to it) before spawning.
     clearHeldElsewhere()
     let session = ClaudeSession(id: id, worktree: url)
+    engineDirectory = url
     session.onEvent = { [weak self] event in self?.apply(event) }
     session.onModels = { [weak self] in self?.takeModels($0) }
     session.onCommands = { [weak self] commands in self?.takeCommands(commands) }
@@ -2553,7 +2588,9 @@ final class AgentSession {
   /// typed it: the transcript gets `shown` as a note, and the engine the text written for it.
   /// Only when the turn is free; a send would cut one, and the window waits for it to end.
   func deliverReports(_ text: String, shown: String) {
-    guard !isTurnActive, state != .signedOut, !changingCodexConversation else { return }
+    guard !isTurnActive, !claudeShellBusy, state != .signedOut, !changingCodexConversation else {
+      return
+    }
     if runner == nil {
       onNeedsStart?()
       guard runner != nil else { return }
@@ -2581,7 +2618,16 @@ final class AgentSession {
     completion: @escaping (WorkingDirectoryChange?) -> Void
   ) {
     guard let runner else { return completion(nil) }
+    if engine == .claude { movingFolder = true }
     runner.setWorkingDirectory(path, trustedDirectory: trustedDirectory) { [weak self] change in
+      // The engine is somewhere else now even when its transcript stayed where it was filed.
+      if let self, case .moved(let path, true, _) = change {
+        self.engineDirectory = URL(fileURLWithPath: path)
+      }
+      if let self, self.movingFolder {
+        self.movingFolder = false
+        self.releaseShellAfterMove(moved: { if case .moved = change { true } else { false } }())
+      }
       if let self, case .moved(let path, true, true) = change {
         self.lastKnownWorktree = URL(fileURLWithPath: path)
         if self.engine == .codex {
@@ -2594,6 +2640,22 @@ final class AgentSession {
       }
       completion(change)
     }
+  }
+
+  /// A Claude Code folder change has been answered: the commands that waited for it run there now,
+  /// or, when it did not happen, are held for an explicit send — typed for the checkout the
+  /// session was going to.
+  private func releaseShellAfterMove(moved: Bool) {
+    guard queuedMessages.contains(where: \.shell) else { return }
+    if !moved {
+      for index in queuedMessages.indices where queuedMessages[index].shell {
+        queuedMessages[index].requiresExplicitSend = true
+      }
+      onStateChange?()
+      return
+    }
+    if !isTurnActive { flushQueue() }
+    onStateChange?()
   }
 
   /// Stamp the rail's sort key and let the window take the row out of the Archived fold — for a
@@ -2661,7 +2723,8 @@ final class AgentSession {
         return
       }
     }
-    if isTurnActive {
+    // A `!` command running or being filed holds the session as a turn does.
+    if isTurnActive || claudeShellBusy {
       // The turn is only truly waiting on you once the agent has asked — a permission prompt
       // or a question. Blocked like that it never ends on its own, so a queued line would
       // wait forever: take the send as the reply, resolve the prompt, and let this line open
@@ -2686,6 +2749,198 @@ final class AgentSession {
       return
     }
     deliver(text, attachments: attachments, input: input)
+  }
+
+  /// The command of a composer line that runs one — `!` and something after it — or nil.
+  static func shellCommand(in text: String) -> String? {
+    guard text.hasPrefix("!") else { return nil }
+    let command = text.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
+    return command.isEmpty ? nil : command
+  }
+
+  /// Run what the person typed after `!` in the session's checkout, outside the agent's turn and
+  /// its sandbox, as Claude Code's bash mode and Codex's `!` do in their terminals; the engine is
+  /// given the command and what it printed, and the model reads them with the next message.
+  ///
+  /// Only the composer calls this. A message from a script, another session or Remote Control
+  /// is a message whatever it starts with: a command run with the person's whole authority is
+  /// theirs to type. A side chat answers questions and runs nothing.
+  ///
+  /// Mid-turn the line waits in the queue as type-ahead does, and runs when the turn ends.
+  func runShell(_ line: String) {
+    guard let command = Self.shellCommand(in: line), !codexWriterPresent, !isSideChat else {
+      return
+    }
+    // Held, not dropped, as a message is: the composer has already let go of it.
+    if state == .signedOut {
+      queuedMessages.append(
+        QueuedMessage(text: line, attachments: [], requiresExplicitSend: true, shell: true))
+      onStateChange?()
+      return
+    }
+    guard canStart else { return }
+    noteInstruction()
+    wakesSincePerson = 0
+    if runner == nil {
+      onNeedsStart?()
+      guard runner != nil else {
+        queuedMessages.append(
+          QueuedMessage(text: line, attachments: [], requiresExplicitSend: true, shell: true))
+        onStateChange?()
+        return
+      }
+    }
+    if isTurnActive || (engine == .claude && movingFolder) {
+      // As a line typed while the agent waits on you: the decision is dropped, the turn is cut,
+      // and this opens the next one.
+      if pendingApproval != nil || pendingQuestion != nil || pendingGrant != nil {
+        queuedMessages.insert(
+          QueuedMessage(text: line, attachments: [], shell: true), at: 0)
+        interrupt(resending: true)
+        return
+      }
+      queuedMessages.append(QueuedMessage(text: line, attachments: [], shell: true))
+      onStateChange?()
+      return
+    }
+    startShell(command)
+  }
+
+  /// Open a `!` command's run: a turn as the rail and the stop button see it, though no model is
+  /// called. Codex runs it and draws it through its own items (`applyCodex`); for Claude Code it
+  /// is run here and filed when it ends (`finishShell`).
+  private func startShell(_ command: String) {
+    guard !command.isEmpty else { return flushQueue() }
+    // `turnInput` stays the last model turn's: a command opens none, and a turn the engine opens
+    // later of its own — a background task reporting — is still that turn's owner's.
+    hasSent = true
+    notePrompted()
+    state = .running
+    isTurnActive = true
+    if let codex {
+      codexShellTurn = true
+      codex.runShell(command)
+      onStateChange?()
+      return
+    }
+    guard let claude else {
+      isTurnActive = false
+      state = .idle
+      onStateChange?()
+      return
+    }
+    markTime()
+    append(Transcript.userShellCommand(command))
+    shellRun += 1
+    let run = shellRun
+    userShell = UserShell(
+      command, in: engineDirectory ?? claude.worktree,
+      progress: { [weak self] printed in
+        guard let self, self.shellRun == run, self.userShell != nil else { return }
+        self.showShellOutput(printed, exitCode: nil, final: false)
+      },
+      completion: { [weak self] outcome in
+        guard let self, self.shellRun == run, self.userShell != nil else { return }
+        self.finishShell(command, outcome)
+      })
+    onStateChange?()
+  }
+
+  /// Where the output of the `!` command running now is drawn, while it is still being redrawn as
+  /// it prints. Cleared once it is final, or when a turn of the engine's own opens, whose stream
+  /// would then run on past it — what was drawn stays, and the final output follows.
+  private var shellOutput: NSRange?
+
+  /// Draw a `!` command's output under it, over what was drawn of it so far. Nothing is drawn of
+  /// a command that has printed nothing yet.
+  private func showShellOutput(_ output: String?, exitCode: Int?, final: Bool) {
+    if !final, output?.isEmpty ?? true { return }
+    let drawn = Transcript.userShellOutput(output, exitCode: exitCode)
+    if let range = shellOutput, NSMaxRange(range) <= transcript.length {
+      editTranscript(in: range, with: drawn)
+      shellOutput = NSRange(location: range.location, length: drawn.length)
+    } else {
+      shellOutput = NSRange(location: transcript.length, length: drawn.length)
+      append(drawn)
+    }
+    if final { shellOutput = nil }
+  }
+
+  /// What a stopped command is filed with, so neither the next turn nor a reopened conversation
+  /// reads a cut-off build as one that passed: the conventional status of a command ended by a
+  /// signal, and a line saying who stopped it.
+  private static let stoppedStatus: Int32 = 143
+  private static let stoppedNote = "Stopped by the user."
+
+  /// A Claude Code session's `!` command has ended. Its output and record wait, if a turn of the
+  /// engine's own opened meanwhile, for that turn to end (`recordShellIfFree`): drawn into the
+  /// turn's stream they would be taken back out with it, and written into the turn they would
+  /// be read as input to it. Filed whether it ended or was stopped, since what it printed before
+  /// the stop is what the person saw, and the terminal UI files that too.
+  private func finishShell(_ command: String, _ outcome: UserShell.Outcome) {
+    userShell = nil
+    if outcome.cancelled {
+      unrecordedShell = (
+        command,
+        UserShell.Outcome(
+          stdout: outcome.stdout,
+          stderr: [outcome.stderr, Self.stoppedNote].filter { !$0.isEmpty }.joined(
+            separator: "\n"),
+          status: outcome.status != 0 ? outcome.status : Self.stoppedStatus, cancelled: true)
+      )
+    } else {
+      unrecordedShell = (command, outcome)
+    }
+    recordShellIfFree()
+  }
+
+  /// Draw the ended command's output and write its record once no turn of the engine's own is
+  /// open. The session stays busy until the engine has filed it.
+  private func recordShellIfFree() {
+    guard let (command, outcome) = unrecordedShell, !claudeTurnOpen else { return }
+    unrecordedShell = nil
+    let output = [outcome.stdout, outcome.stderr].filter { !$0.isEmpty }.joined(separator: "\n")
+    showShellOutput(output, exitCode: Int(outcome.status), final: true)
+    if outcome.cancelled { append(Transcript.note("Interrupted")) }
+    guard let claude else { return shellSettled() }
+    awaitingShellRecord = true
+    let run = shellRun
+    let uuid = UUID().uuidString
+    claude.recordUserShell(
+      command: command, stdout: outcome.stdout, stderr: outcome.stderr, exitCode: outcome.status,
+      uuid: uuid
+    ) { [weak self] in
+      guard let self, self.shellRun == run, self.awaitingShellRecord else { return }
+      self.awaitingShellRecord = false
+      // The record is the conversation's tip now: a fork or rollback from the next message
+      // keeps it, as the transcript above that message shows it.
+      self.lastRecordUUID = uuid
+      self.refreshContextUsage()
+      self.shellSettled()
+    }
+  }
+
+  /// The command is done with: the session is free for the next queued line, unless a turn of the
+  /// engine's own is still open, whose end frees it. No `onTurnEnded` — nobody waits on an answer
+  /// — but whatever waited for the session to settle is told.
+  private func shellSettled() {
+    if !claudeTurnOpen {
+      state = backgroundTasks.isEmpty ? .idle : .running
+      flushQueue()
+    }
+    onStateChange?()
+    onSubagentsSettled?()
+  }
+
+  /// Stop the `!` command of a Claude Code session whose engine is being stopped or restarted, or
+  /// whose conversation is being cut, and forget it: nothing of it may finish into what follows.
+  private func abandonShell() {
+    userShell?.cancel()
+    userShell = nil
+    shellRun += 1
+    shellOutput = nil
+    unrecordedShell = nil
+    awaitingShellRecord = false
   }
 
   /// Record a message in the transcript and hand it to the engine. Shared by the paths that
@@ -2740,7 +2995,9 @@ final class AgentSession {
     if engine == .codex {
       return canClearCodex && engine.unavailableReason == nil && lastKnownWorktree != nil
     }
-    return heldByPID == nil
+    // A command running or being filed belongs to the conversation as it stands: cut under it,
+    // it would be filed into the conversation the cut left.
+    return heldByPID == nil && !claudeShellBusy
   }
 
   /// Cut this conversation back to just before one of its messages, and bring the engine with it.
@@ -2883,6 +3140,13 @@ final class AgentSession {
   /// One turn ended. Send the next queued line if there is one, which opens the next turn;
   /// otherwise the session is genuinely idle and ready for fresh input.
   private func flushQueue() {
+    // A `!` command is still running or being filed: the session is not free, whatever turn
+    // just ended — one a subagent's report opened under it, say.
+    if claudeShellBusy {
+      isTurnActive = true
+      state = .running
+      return
+    }
     isTurnActive = false
     // The turn was stopped by hand, so what is queued waits for you rather than going out on
     // the stop button's behalf. One turn's hold only: a later turn flushes as it always did.
@@ -2895,7 +3159,15 @@ final class AgentSession {
     guard let first = queuedMessages.firstIndex(where: { !$0.requiresExplicitSend }) else {
       return
     }
+    // A command waits out a folder move, and is held when the engine is going: run then, it
+    // would run in a checkout the session is leaving, or after the stop that should have ended it.
+    if queuedMessages[first].shell, engine == .claude, movingFolder { return }
+    if queuedMessages[first].shell, deliberateStop || pendingRestart {
+      queuedMessages[first].requiresExplicitSend = true
+      return
+    }
     let next = queuedMessages.remove(at: first)
+    if next.shell { return startShell(Self.shellCommand(in: next.text) ?? "") }
     deliver(next.text, attachments: next.attachments, input: next.input)
   }
 
@@ -2933,6 +3205,26 @@ final class AgentSession {
     // then — so sending it now is the instruction, with what that does to the rail's order and
     // the archive.
     if message.requiresExplicitSend { noteInstruction() }
+    // While a `!` command runs there is no agent turn to join: a line handed to the engine now
+    // would open one under the command, ahead of its record (Claude Code), or steer the command's
+    // turn (Codex). Now means next, the moment the command ends.
+    if claudeShellBusy || codexShellTurn {
+      var next = message
+      next.requiresExplicitSend = false
+      queuedMessages.insert(next, at: 0)
+      onStateChange?()
+      return
+    }
+    if message.shell {
+      // A command cannot ride into the engine's own queue as a message does: run it now if the
+      // session is free, and otherwise cut the turn and let it open the next one.
+      guard isTurnActive else { return startShell(Self.shellCommand(in: message.text) ?? "") }
+      var first = message
+      first.requiresExplicitSend = false
+      queuedMessages.insert(first, at: 0)
+      interrupt(resending: true)
+      return
+    }
     if !isTurnActive {
       return deliver(message.text, attachments: message.attachments, input: .person)
     }
@@ -3509,6 +3801,15 @@ final class AgentSession {
   /// restores into.
   func interrupt(resending: Bool = false) {
     queueHeldByInterrupt = !resending
+    if let userShell {
+      // Its end — `finishShell` — frees the session and takes the next queued line. A turn of the
+      // engine's own open beside it is stopped too, with whatever decision it waits on.
+      userShell.cancel()
+      guard claudeTurnOpen else { return }
+    } else if awaitingShellRecord && !claudeTurnOpen {
+      // Being filed, which takes a moment and cannot be stopped: nothing is running.
+      return
+    }
     isTurnActive = false
     interruptedTurn = true
     if let codex {
@@ -3537,6 +3838,13 @@ final class AgentSession {
     // and cleared here, once, so it cannot outlive this engine into the next.
     let asked = self.deliberateStop
     self.deliberateStop = false
+    codexShellTurn = false
+    // A `!` command dies with the engine it was for: stopped, and its end ignored, so it cannot
+    // finish into a restarted engine's turn.
+    abandonShell()
+    claudeTurnOpen = false
+    movingFolder = false
+    codexShellItem = nil
     // Read before the runner goes: the tail lives on it.
     if engine == .codex {
       finishCodexStream()
@@ -3694,6 +4002,8 @@ final class AgentSession {
       downReason = reason
       onStateChange?()
     }
+    // Stopped with its engine, now rather than when the engine has gone.
+    abandonShell()
     guard let runner else { return }
     deliberateStop = true
     runner.terminate()
@@ -3745,6 +4055,7 @@ final class AgentSession {
       return
     }
     pendingRestart = true
+    abandonShell()
     runner?.terminate()
   }
 
@@ -3775,9 +4086,11 @@ final class AgentSession {
   /// session on one shared deadline — the background waiters `stop()` spawns would die with
   /// the process before ever escalating. These expose the three ends of that sequence; the
   /// final SIGKILL is what keeps a mid-turn engine from being orphaned to launchd on our exit.
+  /// A `!` command hukan runs is a process of its own, not the engine's, and goes with them.
   func beginStop() {
     codexRollback?.closeInput()
     runner?.closeInput()
+    userShell?.cancel()
   }
   func forceStop() {
     codexRollback?.forceTerminate()
@@ -3786,6 +4099,7 @@ final class AgentSession {
   func killStop() {
     codexRollback?.forceKill()
     runner?.forceKill()
+    userShell?.forceKill()
   }
 
   /// Where an `EnterWorktree` put the session. The result's structured half says it as a field
@@ -4143,11 +4457,13 @@ final class AgentSession {
         case "EnterWorktree":
           guard let path = Self.enteredWorktree(result: result, text: text) else { continue }
           lastKnownWorktree = path
+          engineDirectory = path
           append(Transcript.note("→ worktree: \(path.path)"))
           onEnterWorktree?(path)
         case "ExitWorktree":
           guard let path = Self.exitedCwd(result: result, text: text) else { continue }
           lastKnownWorktree = path
+          engineDirectory = path
           append(Transcript.note("→ back in: \(path.path)"))
           onExitWorktree?(path)
         default:
@@ -4230,6 +4546,9 @@ final class AgentSession {
       onStateChange?()
 
     case "result":
+      claudeTurnOpen = false
+      // A `!` command that ended during this turn is written now that the engine is free.
+      recordShellIfFree()
       pendingApproval = nil
       pendingQuestion = nil
       declinePendingGrant()
@@ -4357,6 +4676,9 @@ final class AgentSession {
       }
 
     case "system" where event.subtype == "init":
+      claudeTurnOpen = true
+      // A command's output drawn so far stays where it is; its stream runs on below it.
+      shellOutput = nil
       // The starting point, before any worktree the agent may create. Moves are detected separately.
       state = .running
       // Usually a turn a send opened, but the engine opens one of its own when a background
@@ -4555,7 +4877,7 @@ extension AgentSession {
       self.append(Transcript.error(message))
       self.onEngineFailed?(message)
     }
-    session.onRejected = { [weak self] text, attachments, message, steering in
+    session.onRejected = { [weak self] text, attachments, message, steering, shell in
       guard let self else { return }
       // A turn that never opened takes the lines queued behind it with it: each was typed for
       // after that turn — in the checkout a failed move would have reached — so none may go out
@@ -4566,10 +4888,21 @@ extension AgentSession {
         }
       }
       self.queuedMessages.insert(
-        QueuedMessage(text: text, attachments: attachments, requiresExplicitSend: true), at: 0)
+        QueuedMessage(
+          text: shell ? "!" + text : text, attachments: attachments, requiresExplicitSend: true,
+          shell: shell), at: 0)
       if !steering {
         self.isTurnActive = false
         self.interruptedTurn = false
+        if shell {
+          // A stop before the command went out is answered by a completion of no turn that
+          // follows at once, and it is still the command's; a refusal has none to follow.
+          DispatchQueue.main.async { [weak self] in
+            if self?.isTurnActive == false { self?.codexShellTurn = false }
+          }
+        } else {
+          self.codexShellTurn = false
+        }
         if self.state != .signedOut { self.state = .failed }
         self.lastTurnEnd = .failed
       }
@@ -4959,9 +5292,43 @@ extension AgentSession {
       codexStreamID = id
       pendingStreamText += delta
       scheduleStreamFlush()
+    case "item/started":
+      // A `!` command is drawn as it starts, so a long one shows what is running; its output
+      // follows when it completes. Every other item is drawn once, complete.
+      guard let item = params["item"] as? Object, item["type"] as? String == "commandExecution",
+        item["source"] as? String == "userShell"
+      else { return }
+      finishCodexStream()
+      markTime()
+      append(
+        Transcript.userShellCommand(
+          CodexHistory.userShellCommand(item["command"] as? String ?? "")))
+      codexShellItem = item["id"] as? String
+      codexShellPrinted = ""
+      shellOutput = nil
+    case "item/commandExecution/outputDelta":
+      guard let id = params["itemId"] as? String, id == codexShellItem,
+        let delta = params["delta"] as? String
+      else { return }
+      // Held to what the transcript can draw; the item's own output is what is drawn at the end.
+      if codexShellPrinted.utf8.count < UserShell.byteLimit { codexShellPrinted += delta }
+      guard !codexShellRedrawPending else { return }
+      codexShellRedrawPending = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + UserShell.progressInterval) {
+        [weak self] in
+        guard let self else { return }
+        self.codexShellRedrawPending = false
+        guard self.codexShellItem == id else { return }
+        self.showShellOutput(self.codexShellPrinted, exitCode: nil, final: false)
+      }
     case "item/completed":
       guard let item = params["item"] as? Object, let kind = item["type"] as? String else { return }
-      if kind == "agentMessage" {
+      if kind == "commandExecution", item["source"] as? String == "userShell" {
+        codexShellItem = nil
+        codexShellPrinted = ""
+        showShellOutput(
+          item["aggregatedOutput"] as? String, exitCode: item["exitCode"] as? Int, final: true)
+      } else if kind == "agentMessage" {
         if let id = codexStreamID, item["id"] as? String != id { finishCodexStream() }
         let text = item["text"] as? String
         finishCodexStream(text: text)
@@ -5042,8 +5409,11 @@ extension AgentSession {
             (turn["error"] as? Object)?["message"] as? String
               ?? "Stopped (\(turn["status"] as? String ?? "unknown"))"))
       }
-      let answer = cut || failed ? nil : codexTurnAnswer
-      if !failed && !cut { endPlanTurn() }
+      // A `!` command's turn is the person's own: no answer, no plan step, nobody to tell.
+      let shellTurn = codexShellTurn
+      codexShellTurn = false
+      let answer = cut || failed || shellTurn ? nil : codexTurnAnswer
+      if !failed && !cut && !shellTurn { endPlanTurn() }
       if let answer { lastAnswer = answer }
       turnReportedFailure = false
       turnReportedRetry = false
@@ -5052,7 +5422,8 @@ extension AgentSession {
       refreshCostEstimate()
       flushQueue()
       onStateChange?()
-      onTurnEnded?(answer, failed)
+      // No report for a command, but whatever waited for the session to settle is told.
+      if shellTurn { onSubagentsSettled?() } else { onTurnEnded?(answer, failed) }
     default: break
     }
   }

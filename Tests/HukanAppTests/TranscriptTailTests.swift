@@ -55,6 +55,7 @@ final class TranscriptTailTests: XCTestCase {
       case .apiError(let text): return text
       case .conversationReset: return nil
       case .toolUse(let name, _): return name
+      case .userShell(let command, _): return "!" + command
       }
     }
   }

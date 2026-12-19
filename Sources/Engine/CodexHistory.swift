@@ -131,11 +131,17 @@ enum CodexHistory {
 
   private static func planEvents(inTurn turn: Object) -> [TurnPlan.Event] {
     var events: [TurnPlan.Event] = [.prompted]
-    for item in turn["items"] as? [Object] ?? [] where item["type"] as? String == "dynamicToolCall"
-    {
+    let items = turn["items"] as? [Object] ?? []
+    for item in items where item["type"] as? String == "dynamicToolCall" {
       if let event = planEvent(item) { events.append(event) }
     }
-    if turn["status"] as? String == "completed" { events.append(.turnEnded) }
+    // A `!` command's turn is the person's, and checks off no step the agent left, as live.
+    let shellOnly =
+      !items.isEmpty
+      && items.allSatisfy {
+        $0["type"] as? String == "commandExecution" && $0["source"] as? String == "userShell"
+      }
+    if turn["status"] as? String == "completed", !shellOnly { events.append(.turnEnded) }
     return events
   }
 
@@ -167,6 +173,59 @@ enum CodexHistory {
       }
     }
     return history
+  }
+
+  /// What the person typed after `!`, out of the command Codex reports having run: it wraps the
+  /// line as one argument of its shell (`/bin/zsh -lc '…'`), so the last word is unquoted back.
+  /// The line itself when it is not in that shape.
+  static func userShellCommand(_ reported: String) -> String {
+    for flag in [" -lc ", " -c "] {
+      guard let range = reported.range(of: flag),
+        !reported[..<range.lowerBound].contains(" "),
+        let word = unquotedWord(reported[range.upperBound...])
+      else { continue }
+      return word
+    }
+    return reported
+  }
+
+  /// One POSIX shell word, unquoted, when `text` is exactly one: single quotes taken literally,
+  /// double quotes and bare text with their backslash escapes.
+  private static func unquotedWord(_ text: Substring) -> String? {
+    var word = ""
+    var index = text.startIndex
+    while index < text.endIndex {
+      let character = text[index]
+      index = text.index(after: index)
+      switch character {
+      case "'":
+        guard let close = text[index...].firstIndex(of: "'") else { return nil }
+        word += text[index..<close]
+        index = text.index(after: close)
+      case "\"":
+        while true {
+          guard index < text.endIndex else { return nil }
+          let next = text[index]
+          index = text.index(after: index)
+          if next == "\"" { break }
+          if next == "\\", index < text.endIndex, "\"\\$`".contains(text[index]) {
+            word.append(text[index])
+            index = text.index(after: index)
+          } else {
+            word.append(next)
+          }
+        }
+      case "\\":
+        guard index < text.endIndex else { return nil }
+        word.append(text[index])
+        index = text.index(after: index)
+      case " ", "\t", "\n":
+        return nil
+      default:
+        word.append(character)
+      }
+    }
+    return word
   }
 
   /// The same conversion handles an item/completed notification and a saved turn.
@@ -206,6 +265,17 @@ enum CodexHistory {
     case "agentMessage", "plan":
       guard let text = item["text"] as? String, !text.isEmpty else { return nil }
       return HistoryRecord(kind: .assistantText(text), stamp: date, lineUUID: id)
+    case "commandExecution" where item["source"] as? String == "userShell":
+      var record = HistoryRecord(
+        kind: .userShell(
+          command: item["typedCommand"] as? String
+            ?? userShellCommand(item["command"] as? String ?? ""),
+          exitCode: item["exitCode"] as? Int),
+        stamp: date, lineUUID: id)
+      if let output = item["aggregatedOutput"] as? String {
+        record.result = ToolResult(text: output, isError: (item["exitCode"] as? Int ?? 0) != 0)
+      }
+      return record
     case "commandExecution":
       return tool(
         "Command", ["command": item["command"] as? String ?? ""],
@@ -470,6 +540,16 @@ extension CodexHistory {
         case "DynamicToolCall" where includeImageViews && planEvent(item) != nil:
           visible["type"] = "dynamicToolCall"
         case "ImageView" where includeImageViews: visible["type"] = "imageView"
+        case "CommandExecution" where item["source"] as? String == "user_shell":
+          // A `!` command, in the rollout's spelling: the shell's argv rather than a line, so
+          // the typed command is its last argument.
+          visible = [
+            "type": "commandExecution", "source": "userShell", "id": item["id"] ?? "",
+            "typedCommand": (item["command"] as? [String])?.last ?? "",
+          ]
+          visible["aggregatedOutput"] = item["aggregated_output"] as? String
+          visible["exitCode"] = item["exit_code"] as? Int
+          visible["status"] = item["status"] as? String
         case "AgentMessage":
           visible["type"] = "agentMessage"
           visible["text"] = (item["content"] as? [Object])?.compactMap { $0["text"] as? String }
