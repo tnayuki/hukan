@@ -156,6 +156,8 @@ final class PricingTests: XCTestCase {
 
   func testPointReleasesHaveTheirOwnRates() {
     let usage: [String: Any] = ["input_tokens": million, "output_tokens": million]
+    XCTAssertEqual(cost("claude-opus-5-6", usage) ?? 0, 24, accuracy: 1e-9)
+    XCTAssertEqual(cost("claude-sonnet-5-6", usage) ?? 0, 12, accuracy: 1e-9)
     XCTAssertEqual(cost("claude-opus-5-5", usage) ?? 0, 24, accuracy: 1e-9)
     XCTAssertEqual(cost("claude-opus-5", usage) ?? 0, 30, accuracy: 1e-9)
     XCTAssertEqual(cost("claude-fable-5-2", usage) ?? 0, 48, accuracy: 1e-9)
