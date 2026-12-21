@@ -109,6 +109,7 @@ enum CostLedger {
     var link: [String: Any] = ["reduced": true, "type": "link"]
     if let uuid = record["uuid"] { link["uuid"] = uuid }
     if let parent = record["parentUuid"] { link["parent"] = parent }
+    if let stamp = record["timestamp"] { link["timestamp"] = stamp }
     let message = record["message"] as? [String: Any]
     switch record["type"] as? String {
     case "assistant" where message != nil:

@@ -1692,8 +1692,11 @@ enum ClaudeSessionStore {
   /// not guaranteed, and ISO8601DateFormatter refuses the string when the option does not
   /// match what is there, so both spellings are tried.
   private static func stamp(of record: [String: Any]) -> Date? {
-    guard let text = record["timestamp"] as? String else { return nil }
-    return isoWithFraction.date(from: text) ?? isoPlain.date(from: text)
+    (record["timestamp"] as? String).flatMap(date(of:))
+  }
+
+  private static func date(of text: String) -> Date? {
+    isoWithFraction.date(from: text) ?? isoPlain.date(from: text)
   }
 
   private static let isoWithFraction: ISO8601DateFormatter = {
@@ -2284,7 +2287,98 @@ enum ClaudeSessionStore {
     estimate.breakdown = CostBreakdown(
       byTool: spent.byTool, messages: spent.messages, context: spent.context,
       webSearches: spent.webSearches)
+    estimate.carried = carriedPrompt(records)
     return estimate
+  }
+
+  /// What the next message sends again, and until when the cache holds it: the last request's
+  /// prompt, for the lifetime its cache was written with. The clock runs from the record before
+  /// the response, which is about when the request went out — the response's own stamp is later by
+  /// however long it took to write.
+  ///
+  /// Nil when no one price and time say it: after a compaction or a rollback no request has
+  /// followed, since nothing yet says how large what is left is; when the last request used no
+  /// cache; and when parts of the prompt were cached for different lifetimes.
+  static func carriedPrompt(_ records: [[String: Any]]) -> CarriedPrompt? {
+    var last: (model: String, counts: TokenTotals, sent: String?)?
+    // What each model's cache holds of the prompt, as runs up to a token count and the lifetime
+    // each was written with. A request keeps what it read of them and adds what it wrote.
+    typealias Runs = [(end: Int, lifetime: TimeInterval)]
+    var cached: [String: Runs] = [:]
+    var response: String?
+    var sent: String?
+    var previous: String?
+    // Which measured prompt each record stands on. A record hung off one that stands on an
+    // earlier prompt is a rollback, and what came between is not sent again.
+    var prompt = 0
+    var standing: [String: (prompt: Int, cached: [String: Runs])] = [:]
+    for raw in records {
+      guard let record = CostLedger.reduce(raw) else { continue }
+      let stamp = record["timestamp"] as? String
+      defer {
+        previous = stamp ?? previous
+        if let uuid = record["uuid"] as? String { standing[uuid] = (prompt, cached) }
+      }
+      // A tool result hangs off its own call, wherever the response has got to since.
+      if (record["results"] as? [Any] ?? []).isEmpty, let parent = record["parent"] as? String,
+        let at = standing[parent], at.prompt != prompt
+      {
+        last = nil
+        cached = at.cached
+        prompt += 1
+      }
+      if record["type"] as? String == "boundary" {
+        last = nil
+        prompt += 1
+        continue
+      }
+      guard record["type"] as? String == "assistant",
+        let message = record["message"] as? [String: Any],
+        let model = message["model"] as? String, let usage = message["usage"] as? [String: Any]
+      else { continue }
+      let counts = Pricing.response(model: model, usage: usage).tokens
+      // A record the engine made up, or a response cut off before its usage, measured nothing.
+      guard counts.input + counts.cacheRead + counts.cacheWrite > 0 else { continue }
+      // One response is several records; its request went out before the first of them.
+      let id = message["id"] as? String
+      if id == nil || id != response {
+        response = id
+        sent = previous ?? stamp
+        prompt += 1
+      }
+      guard counts.cacheRead + counts.cacheWrite > 0 else {
+        last = nil
+        continue
+      }
+      var runs: Runs = []
+      for run in cached[model] ?? [] where (runs.last?.end ?? 0) < counts.cacheRead {
+        runs.append((min(run.end, counts.cacheRead), run.lifetime))
+      }
+      func wrote(_ tokens: Int, for lifetime: TimeInterval) {
+        guard tokens > 0 else { return }
+        let end = max(runs.last?.end ?? 0, counts.cacheRead) + tokens
+        if runs.last?.lifetime == lifetime { runs.removeLast() }
+        runs.append((end, lifetime))
+      }
+      // The API takes the longer lifetime first in a prompt.
+      let creation = usage["cache_creation"] as? [String: Any]
+      let extended = creation?["ephemeral_1h_input_tokens"] as? Int ?? 0
+      wrote(extended, for: 3600)
+      wrote(counts.cacheWrite - extended, for: 300)
+      cached[model] = runs
+      last = (model, counts, sent)
+    }
+    guard let last, let date = last.sent.flatMap(date(of:)) else {
+      return nil
+    }
+    let lifetimes = Set((cached[last.model] ?? []).map(\.lifetime))
+    guard lifetimes.count < 2 else { return nil }
+    // Five minutes is the API's default, for a transcript that opens on a read.
+    let lifetime = lifetimes.first ?? 300
+    return CarriedPrompt(
+      model: last.model,
+      tokens: last.counts.input + last.counts.cacheRead + last.counts.cacheWrite,
+      uncached: last.counts.input, lifetime: lifetime, expires: date.addingTimeInterval(lifetime))
   }
 
   /// What the person actually typed. Content is either a bare string or a block list that

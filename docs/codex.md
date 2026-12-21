@@ -234,6 +234,26 @@ person typed. Not counted, because nothing records it: the requests the engine m
 WebSearch and WebFetch. A share's `~` means what the total's does: it left out usage it could not
 price.
 
+### The next message's price
+
+What a conversation has cost says nothing about whether to go on with it, so between turns the
+header also prices the next message: the last request's prompt, at the cache price while the cache
+lasts and at the write price after. Over 30 days of this user's transcripts, priced per model, 53%
+of the spending was re-reading conversations, and 22% was writing them to the cache again after an
+hour or more away — 635 times, at a median of 274K tokens. On the current models with the one-hour
+cache that second price is forty times the first, which is why the countdown is in the label and not
+only in the tooltip.
+
+It is a floor: the person's words, the answer and the re-read each tool call makes are left out,
+since none can be known beforehand. The lifetime is read off the last write (an hour or five
+minutes, the engine's choice), and the clock runs from the record before the response, about when
+the request went out. A cache belongs to one model, so picking another shows the uncached price at
+once. Nothing is shown during a turn or while another process holds the session, after a compaction or a
+rollback until a request has followed, when parts of the prompt were cached for different lifetimes
+(one transcript in 506), or for Codex, whose rollout does not say how long its cache is kept.
+
+### What the breakdown leaves out
+
 The breakdown is Claude Code's alone. A Codex rollout records each response's token counts, not
 the items that grew its prompt, and a thread's cost can come from Codex itself in dollars or
 credits, which no breakdown of ours would add up to.

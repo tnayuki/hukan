@@ -380,8 +380,15 @@ final class AgentSession {
   /// The last model the engine reported running. A restored Codex row can show
   /// its resolved default without sending that id as an explicit model choice.
   var reportedModel: String? {
-    didSet { if reportedModel != oldValue { onNoteChange?() } }
+    didSet {
+      if reportedModel != nil { pickedModel = nil }
+      if reportedModel != oldValue { onNoteChange?() }
+    }
   }
+  /// The model the person picked since the engine last reported one, `default` included. Apart
+  /// from `model`, which cannot tell a picked Default from one never touched — and an untouched
+  /// one resumes on the model the conversation was already on.
+  private(set) var pickedModel: String?
   /// Codex sends an explicit selection with the next turn. A late resume
   /// reply can describe the model from before the user changed that selection.
   var currentModel: String {
@@ -555,7 +562,19 @@ final class AgentSession {
   /// queue gate, and it is deliberately *not* `state == .running`: `start()` sets `.running`
   /// optimistically before any turn exists, so gating on it would trap the first message
   /// forever. A turn is active only once something has actually been sent.
-  private(set) var isTurnActive = false
+  private(set) var isTurnActive = false {
+    // A turn moves both what the next message carries and when its cache goes, so the reading
+    // from before it is dropped; the re-read at its end brings the new one.
+    didSet {
+      guard isTurnActive, !oldValue else { return }
+      cost.carried = nil
+    }
+  }
+  /// A rollback took the last request's prompt and no request has followed. The transcript does not
+  /// show the cut until something is written after it, so a read of it — one already under way
+  /// included — would bring the prompt back. A turn alone does not end that: a local slash command
+  /// is one, and asks the model nothing.
+  private(set) var carriedWasCut = false
 
   /// The subagents and workflows this engine has running, by task id — started with
   /// `system/task_started`, retired by the `task_notification` that reports how each ended. One
@@ -1534,6 +1553,7 @@ final class AgentSession {
     let id = self.id
     let generation = historyGeneration
     let subagent = subagentRenderer
+    let costRead = costRefresh
     DispatchQueue.global(qos: .userInitiated).async {
       guard
         let history = ClaudeSessionStore.history(
@@ -1562,7 +1582,8 @@ final class AgentSession {
         if let start = self.streamStart { self.streamStart = start + rendered.length }
         if self.lastAnswer == nil { self.lastAnswer = Self.lastAssistantText(in: records) }
         if let title = history.title { self.title = title }
-        self.cost = history.cost
+        // A re-read asked for since this one began saw more of the file.
+        if self.costRefresh == costRead { self.cost = history.cost }
         self.adoptPlan(read: history.planEvents)
         // Only when nothing live has happened yet, or this would drag the clock
         // backwards and suppress the separator the next message deserves.
@@ -1700,6 +1721,7 @@ final class AgentSession {
     title = nil
     titleAsked = false
     cost = CostEstimate()
+    carriedWasCut = false
     codexCostReport = nil
     codexUsageCursor = nil
     historyCostRead = nil
@@ -1772,6 +1794,9 @@ final class AgentSession {
     hasLoadedHistory = false
     isDetached = true
     changeConversation(to: target)
+    // What the engine reported was the other conversation's; this one resumes on its own.
+    reportedModel = nil
+    pickedModel = modelPickedWhileDown
     if isRunning { restart() }
     if let home = lastKnownWorktree { loadHistoryIfNeeded(at: home) }
   }
@@ -1992,11 +2017,13 @@ final class AgentSession {
     DispatchQueue.global(qos: .utility).async { [weak self] in
       let saved = thread.flatMap { CodexHistory.usage($0) }
       guard thread == nil || saved != nil else { return }
-      let estimate = saved?.cost ?? ClaudeSessionStore.cost(id: id, worktree: worktree)
+      let read = saved?.cost ?? ClaudeSessionStore.cost(id: id, worktree: worktree)
       DispatchQueue.main.async {
         guard let self, self.id == id, self.historyGeneration == generation,
           self.costRefresh == ticket, self.codexThread?.id == thread?.id
         else { return }
+        var estimate = read
+        if self.carriedWasCut { estimate.carried = nil }
         if let saved {
           guard let total = saved.total, total >= (self.codexTotalTokens ?? 0),
             estimate.tokens.total >= self.cost.tokens.total
@@ -2818,7 +2845,10 @@ final class AgentSession {
     hasSent = true
     notePrompted()
     state = .running
+    // A command sends the model nothing, so what the next message carries still stands.
+    let carried = cost.carried
     isTurnActive = true
+    cost.carried = carried
     if let codex {
       codexShellTurn = true
       codex.runShell(command)
@@ -3069,6 +3099,9 @@ final class AgentSession {
     // The last answer may have been past the cut; quoting it would quote a reply the
     // conversation no longer holds. The branch read below finds the one it does.
     lastAnswer = nil
+    // Nor is the last request's prompt what the next one sends.
+    cost.carried = nil
+    carriedWasCut = true
     onReload?()
     onStateChange?()
     // The conversation just got shorter, which is the other thing that moves the context figure.
@@ -3276,6 +3309,7 @@ final class AgentSession {
     // the choice rather than snapping back to the reported model on the next refresh. Codex's
     // Default is a model of its own, which the effort is then checked against.
     reportedModel = engine == .codex && model == "default" ? codex?.defaultModel : nil
+    pickedModel = reportedModel == nil ? model : nil
     if let codex {
       codex.model = model
     } else if let runner = claude {
@@ -3915,6 +3949,8 @@ final class AgentSession {
     // A stopped session keeps queued input for review, including messages whose delivery the
     // engine never confirmed.
     self.isTurnActive = false
+    // A turn the engine died in has no `result` to bring the reading back.
+    if engine == .claude, cost.carried == nil, hasSent, !isDeleting { refreshCostEstimate() }
     // An interrupt still waiting on its turn's `result` waits for good: the next engine's first
     // turn is not the one that was cut, and must not end as `.cutByYou`.
     self.interruptedTurn = false
@@ -4090,6 +4126,8 @@ final class AgentSession {
     guard heldByPID != nil else { return }
     heldByPID = nil
     onHeldChange?()
+    // What the holder's turns spent, and what they left the next message to carry.
+    if hasLoadedHistory { refreshCostEstimate() }
   }
 
   /// The app-quit teardown drives the close-wait-SIGTERM-SIGKILL sequence itself, across every
@@ -4335,6 +4373,7 @@ final class AgentSession {
       let apiError = event.payload["is_api_error_message"] as? Bool == true
       if !Self.isSubagentMessage(event.payload) {
         turnClosedByAgent = Self.closesTurn(message, apiError: apiError)
+        if !apiError, message["model"] as? String != "<synthetic>" { carriedWasCut = false }
       }
 
       // A failed request is the exception: the engine reports it as a message of its own

@@ -553,6 +553,13 @@ final class SDSession: NSObject {
     }
     return lines.joined(separator: "\n")
   }
+  /// The header's price of the next message, label and tooltip; empty when it shows none.
+  @objc var nextMessage: String {
+    guard let session = agentSession,
+      let display = RunningColumnViewController.nextMessageDisplay(session)
+    else { return "" }
+    return display.label + "\n" + display.tooltip
+  }
   @objc var running: Bool { agentSession?.isRunning ?? false }
   @objc var detached: Bool { agentSession?.isDetached ?? false }
   /// The session's own dot in words (`SessionDot.label`), so a script can check what a row shows.

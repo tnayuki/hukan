@@ -12,6 +12,10 @@ final class RunningColumnViewController: NSViewController {
   /// How much of this session's context window is gone. Hidden until the engine has answered
   /// once — a session that has never connected has no window to be a fraction of.
   private let contextLabel = NSTextField(labelWithString: "")
+  /// What the next message costs before a word of it is read, and how long that holds.
+  private let nextLabel = NSTextField(labelWithString: "")
+  /// Counts `nextLabel` down while a session with a live cache is on screen.
+  private var nextTimer: Timer?
   private let scrollView: NSScrollView
   private let textView: ReadingView
   private let input = ComposerInput()
@@ -602,12 +606,19 @@ final class RunningColumnViewController: NSViewController {
     contextLabel.font = .systemFont(ofSize: 11, weight: .regular)
     contextLabel.textColor = .secondaryLabelColor
     contextLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+    nextLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    nextLabel.lineBreakMode = .byTruncatingTail
+    nextLabel.isHidden = true
+    // Gives way after the title and before the model picker.
+    nextLabel.setContentCompressionResistancePriority(.init(rawValue: 230), for: .horizontal)
     // Beside the cost, not in the toolbar: both are this session's own consumption, while the
     // toolbar's two readings are the account's plan and the app's footprint. And it lands next
     // to the model picker, which is what you reach for when the window is filling up.
     let header = HeaderBar(
       views: [titleLabel],
-      trailing: [contextLabel, costLabel, remoteToggle, modelPicker, modePicker, effortPicker])
+      trailing: [
+        contextLabel, costLabel, nextLabel, remoteToggle, modelPicker, modePicker, effortPicker,
+      ])
     // The header is to this column what the tab strip is to the desk: it names what is showing,
     // it survives the fold, and so it is where the maximize gesture goes. A conversation has no
     // preview state to leave, so the first double-click is already the maximize.
@@ -1201,6 +1212,86 @@ final class RunningColumnViewController: NSViewController {
     costLabel.stringValue = display?.label ?? ""
     costLabel.toolTip = display?.tooltip
     applyContextUsage(session?.contextUsage, total: session?.codexTotalTokens)
+    applyNextMessage(session)
+  }
+
+  /// The price of going on, in the header while there is still a choice about it. Amber for the
+  /// last fifth of the cache's life, when sending now rather than later is what saves the money.
+  private func applyNextMessage(_ session: AgentSession?) {
+    nextTimer?.invalidate()
+    nextTimer = nil
+    let display = session.flatMap { Self.nextMessageDisplay($0) }
+    nextLabel.isHidden = display == nil
+    nextLabel.stringValue = display?.label ?? ""
+    nextLabel.toolTip = display?.tooltip
+    nextLabel.textColor = display?.expiring == true ? .systemOrange : .secondaryLabelColor
+    guard let refresh = display?.refresh else { return }
+    let timer = Timer(timeInterval: refresh, repeats: false) { [weak self] _ in
+      self?.applyNextMessage(self?.attached)
+    }
+    // Common modes, so an open menu or a scroll does not hold the count.
+    RunLoop.main.add(timer, forMode: .common)
+    nextTimer = timer
+  }
+
+  struct NextMessageDisplay {
+    let label: String
+    let tooltip: String
+    let expiring: Bool
+    /// Seconds until the label reads differently; nil once the cache is gone.
+    let refresh: TimeInterval?
+  }
+
+  /// Nil while a turn, or another process holding the session, is moving both figures; with
+  /// nothing cached to read again; and for a chosen model with no price.
+  static func nextMessageDisplay(_ session: AgentSession, now: Date = Date())
+    -> NextMessageDisplay?
+  {
+    guard !session.isTurnActive, !session.isHeldElsewhere, let carried = session.cost.carried else {
+      return nil
+    }
+    // The cache is one model's: the next message on another writes the conversation anew. With no
+    // pick, a running engine is on the model it reported and a resumed one on the conversation's.
+    let chosen =
+      session.pickedModel ?? (session.isRunning ? session.reportedModel : nil) ?? carried.model
+    let model = session.availableModels.first { $0.matches(chosen) }?.resolvedModel ?? chosen
+    return nextMessageDisplay(carried, model: model, now: now)
+  }
+
+  static func nextMessageDisplay(_ carried: CarriedPrompt, model: String, now: Date)
+    -> NextMessageDisplay?
+  {
+    guard let warm = carried.usd(on: model, cached: true),
+      let cold = carried.usd(on: model, cached: false)
+    else { return nil }
+    func dollars(_ usd: Double) -> String { usd < 0.01 ? "<$0.01" : String(format: "$%.2f", usd) }
+    let switched =
+      AgentModel.withoutContextSuffix(model) != AgentModel.withoutContextSuffix(carried.model)
+    let left = carried.expires.timeIntervalSince(now)
+    let isCached = !switched && left > 0
+    let minutes = (left / 60).rounded(.up)
+
+    var lines = ["The next message sends \(tokens(carried.tokens)) tokens again"]
+    if isCached {
+      let time = carried.expires.formatted(date: .omitted, time: .shortened)
+      lines.append("  Until \(time), from the cache: \(dollars(warm))")
+      lines.append("  After that, cached anew: \(dollars(cold))")
+    } else {
+      lines.append(
+        switched
+          ? "  Not cached for the chosen model: \(dollars(cold))"
+          : "  The cache has expired: \(dollars(cold))")
+    }
+    lines.append("Each tool call sends them once more, from the cache.")
+    lines.append("What you write and the answer are extra.")
+    lines.append("Estimated at standard Anthropic API rates")
+    return NextMessageDisplay(
+      label: isCached
+        ? "next \(dollars(warm)) · \(Int(minutes))m" : "next \(dollars(cold)) · uncached",
+      tooltip: lines.joined(separator: "\n"),
+      expiring: isCached && left <= carried.lifetime / 5,
+      // Just past the minute, so the count is not read a moment before it changes.
+      refresh: isCached ? left - (minutes - 1) * 60 + 0.05 : nil)
   }
 
   static func costDisplay(_ session: AgentSession) -> (label: String, tooltip: String?) {

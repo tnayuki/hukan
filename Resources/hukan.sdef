@@ -90,6 +90,9 @@
             <property name="context" code="pCtx" type="text" access="r" description="How much of the session's context window is spent: a percentage line, then the breakdown by category">
                 <cocoa key="context"/>
             </property>
+            <property name="next message" code="pNxM" type="text" access="r" description="What the next message costs in sending the conversation again, and how long the cache that makes it cheap is kept: the header's label, then its tooltip. Empty when the header shows none">
+                <cocoa key="nextMessage"/>
+            </property>
             <property name="running" code="bRun" type="boolean" access="r" description="Whether the session's process is live">
                 <cocoa key="running"/>
             </property>

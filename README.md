@@ -422,6 +422,12 @@ API rates. A `~` marks a total that left out usage it could not price, on either
 If Codex reports only credits and no dollar
 estimate is available, the amount is shown in `cr`. Your plan determines what you pay.
 
+Between turns, a Claude Code session also shows what going on costs. `next $0.05 · 42m` means the
+next message sends the conversation again for about $0.05 while it is cached, which it stays for
+another 42 minutes; it turns amber near the end. `next $2.19 · uncached` means the cache has
+expired, or you picked another model, and the whole conversation is written to it anew. What you
+type, the answer and any tool calls are extra. Hover for both prices.
+
 The title bar shows Codex and Claude usage side by side, regardless of which session
 you select. Each appears when its CLI reports limits. A percentage beside the logo shows
 weekly usage. For example, `32% · 5h 8%` means you have used 32% of the weekly allowance

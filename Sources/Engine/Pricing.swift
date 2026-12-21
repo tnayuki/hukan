@@ -31,6 +31,10 @@ struct CostEstimate: Equatable {
   /// does not say which tool a response's prompt grew by.
   var breakdown: CostBreakdown?
 
+  /// What the next message sends again (`ClaudeSessionStore.carriedPrompt`); nil on Codex, whose
+  /// rollout does not say how long its cache is kept.
+  var carried: CarriedPrompt?
+
   mutating func add(_ counts: TokenTotals, model: String?, cost: Double?) {
     guard !counts.isEmpty else { return }
     tokens.add(counts)
@@ -57,6 +61,30 @@ struct CostEstimate: Equatable {
     var mine = breakdown ?? CostBreakdown()
     mine.add(subagent: other)
     breakdown = mine
+  }
+}
+
+/// The conversation as its last request sent it, which is what the next one sends again: read
+/// from the cache while that is kept, written to it anew afterwards — forty times the price on
+/// the current models with the one-hour cache. The next message's own words and the last answer
+/// come on top.
+struct CarriedPrompt: Equatable {
+  let model: String
+  let tokens: Int
+  /// The part of `tokens` the last request neither read from the cache nor wrote to it.
+  var uncached = 0
+  /// How long the engine asked for the cache to be kept: an hour, or five minutes.
+  let lifetime: TimeInterval
+  /// When the cache goes. Every request that reads it starts the lifetime over.
+  let expires: Date
+
+  /// What sending it on `model` costs, from the cache or without it. Nil for a model with no price.
+  func usd(on model: String, cached: Bool) -> Double? {
+    guard let rate = Pricing.rate(forModel: model) else { return nil }
+    if cached { return rate.cost(TokenTotals(input: uncached, cacheRead: tokens - uncached)) }
+    // One-hour writes cost twice the input rate in place of the default multiple.
+    let extra = lifetime > 300 ? Double(tokens) * (2 - rate.cacheWrite) : 0
+    return rate.cost(TokenTotals(cacheWrite: tokens), extraWriteUnits: extra)
   }
 }
 
