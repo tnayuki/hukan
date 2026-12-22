@@ -1515,6 +1515,37 @@ final class AgentSession {
   private var historyGeneration = 0
   private var costRefresh = 0
 
+  /// When a Claude Code engine of hukan's was up for what the pane shows, the last one open-ended
+  /// while it runs. What the transcript gained in between was drawn off the stream already, so
+  /// the first read leaves it out — a side session is at work before anyone opens it, and its
+  /// brief was drawn twice. Told by the time and not by the uuid, which the engine says only
+  /// after the line is in the file; a fork's inherited lines keep the times they were first
+  /// written at, so they stay.
+  private var streamedSpans: [(start: Date, end: Date)] = []
+
+  /// An engine is about to come up. Internal so a test can say so without spawning one.
+  func noteStreamBegan(at date: Date = Date()) {
+    streamedSpans.append((start: date, end: .distantFuture))
+  }
+
+  private func noteStreamEnded() {
+    guard let last = streamedSpans.indices.last, streamedSpans[last].end == .distantFuture
+    else { return }
+    streamedSpans[last].end = Date()
+  }
+
+  /// The records the stream has not drawn. One without a time goes with the one before it.
+  private func notStreamed(_ records: [HistoryRecord]) -> [HistoryRecord] {
+    guard !streamedSpans.isEmpty else { return records }
+    var streamed = false
+    return records.filter { record in
+      if let stamp = record.stamp {
+        streamed = streamedSpans.contains { $0.start <= stamp && stamp <= $0.end }
+      }
+      return !streamed
+    }
+  }
+
   /// How much history renders at once: the tail shown on open, and the slice prepended per
   /// backward load. Renders and lays out in well under a frame's worth of anything a reader
   /// notices (~200 ms for a heavy 300), where a long conversation rendered whole costs seconds
@@ -1560,38 +1591,54 @@ final class AgentSession {
           id: id, worktree: worktreeURL, pricing: true),
         !history.records.isEmpty
       else { return }
-      let records = history.records
-      let cut = max(0, records.count - Self.historySliceCount)
-      let prefix = Array(records[..<cut])
-      let rendered = Transcript.render(
-        Array(records[cut...]), previousStamp: Self.lastStamp(of: prefix), subagent: subagent)
       DispatchQueue.main.async { [weak self] in
         // A read of a conversation the session has since left is not what its pane shows.
         guard let self, self.id == id, self.historyGeneration == generation else { return }
-        self.pendingPrefix = prefix
-        self.historyCursor = history.cursor
-        // Only if nothing live has beaten this read to it: the session may have resumed on the
-        // same click and already have been answered, in which case the engine's own report is
-        // the newer of the two.
-        if self.lastRecordUUID == nil { self.lastRecordUUID = history.cursor.lastUUID }
-        self.noteUserMessageUUIDs(in: records)
-        // Inserted at the front, not appended: a session that resumed on the same
-        // click may already have produced live output while this was being read — in which
-        // case the streamed span just moved down by the insertion.
-        self.transcript.insert(rendered, at: 0)
-        if let start = self.streamStart { self.streamStart = start + rendered.length }
-        if self.lastAnswer == nil { self.lastAnswer = Self.lastAssistantText(in: records) }
-        if let title = history.title { self.title = title }
-        // A re-read asked for since this one began saw more of the file.
-        if self.costRefresh == costRead { self.cost = history.cost }
-        self.adoptPlan(read: history.planEvents)
-        // Only when nothing live has happened yet, or this would drag the clock
-        // backwards and suppress the separator the next message deserves.
-        if self.lastStamp == nil { self.lastStamp = history.lastStamp }
-        self.onReload?()
-        self.onStateChange?()
+        // Asked after the read, so an engine that came up while it was on its way counts.
+        let records = self.notStreamed(history.records)
+        DispatchQueue.global(qos: .userInitiated).async {
+          let cut = max(0, records.count - Self.historySliceCount)
+          let prefix = Array(records[..<cut])
+          let rendered = Transcript.render(
+            Array(records[cut...]), previousStamp: Self.lastStamp(of: prefix), subagent: subagent)
+          DispatchQueue.main.async { [weak self] in
+            guard let self, self.id == id, self.historyGeneration == generation else { return }
+            self.landHistory(
+              history, records: records, prefix: prefix, rendered: rendered, costRead: costRead)
+          }
+        }
       }
     }
+  }
+
+  /// Put the first read in the pane: `records` is what of it the stream had not drawn, `prefix`
+  /// the part of that left for the reader to scroll up to.
+  private func landHistory(
+    _ history: ClaudeSessionStore.History, records: [HistoryRecord], prefix: [HistoryRecord],
+    rendered: NSAttributedString, costRead: Int
+  ) {
+    pendingPrefix = prefix
+    historyCursor = history.cursor
+    // Only if nothing live has beaten this read to it: the session may have resumed on the
+    // same click and already have been answered, in which case the engine's own report is
+    // the newer of the two.
+    if lastRecordUUID == nil { lastRecordUUID = history.cursor.lastUUID }
+    noteUserMessageUUIDs(in: records)
+    // Inserted at the front, not appended: a session that resumed on the same
+    // click may already have produced live output while this was being read — in which
+    // case the streamed span just moved down by the insertion.
+    transcript.insert(rendered, at: 0)
+    if let start = streamStart { streamStart = start + rendered.length }
+    if lastAnswer == nil { lastAnswer = Self.lastAssistantText(in: history.records) }
+    if let title = history.title { self.title = title }
+    // A re-read asked for since this one began saw more of the file.
+    if costRefresh == costRead { cost = history.cost }
+    adoptPlan(read: history.planEvents)
+    // Only when nothing live has happened yet, or this would drag the clock
+    // backwards and suppress the separator the next message deserves.
+    if lastStamp == nil { lastStamp = history.lastStamp }
+    onReload?()
+    onStateChange?()
   }
 
   /// Whether there is a conversation to follow: one another live process is writing, that this
@@ -1676,6 +1723,7 @@ final class AgentSession {
   /// Read the conversation again from the top, replacing what is on screen. Only for the
   /// rollback case above — everything else extends what is there.
   private func reloadHistory(at worktreeURL: URL) {
+    streamedSpans = []
     transcript.deleteCharacters(in: NSRange(location: 0, length: transcript.length))
     pendingPrefix = []
     userMessages.removeAll()
@@ -1700,6 +1748,7 @@ final class AgentSession {
   /// the one it went back to.
   private func startOver() {
     historyGeneration += 1
+    streamedSpans = []
     codexHistoryDirty = false
     codexFollowAnchor = nil
     codexTailStart = nil
@@ -2200,6 +2249,7 @@ final class AgentSession {
     if let notesFolder, origin?.detached == false {
       try? FileManager.default.createDirectory(at: notesFolder, withIntermediateDirectories: true)
     }
+    noteStreamBegan()
     do {
       try session.start(
         model: model, permissionMode: permissionMode.rawValue, effort: effort,
@@ -2231,6 +2281,7 @@ final class AgentSession {
       // the way full of system prompt and tool schemas before a word is typed.
       refreshContextUsage()
     } catch {
+      noteStreamEnded()
       append(Transcript.error("Could not launch Claude Code: \(error.localizedDescription)"))
       // What the dot said before — a stop of the person's, say — is not why it is down now.
       downReason = .launchFailed
@@ -3898,6 +3949,7 @@ final class AgentSession {
     }
     let stderr = self.runner?.lastError
     self.runner = nil
+    noteStreamEnded()
     if self.isSideChat {
       self.hasSideChatEnded = true
       if !asked {

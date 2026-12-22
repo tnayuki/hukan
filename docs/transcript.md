@@ -54,6 +54,11 @@ and the reasoning behind it; read the file before changing the area it covers.
   drag that starts on one a selection; a click is the drag that never left the character it began
   on. The pointer turns to a hand over it for the same reason the code mark's turns to an arrow —
   the column's I-beam is the one thing that would say this text is there only to be selected.
+- **The first read of a transcript leaves out what the stream already drew.** The history is read
+  when a session is first opened, and a side session is at work before that, so its file already
+  holds the brief the pane drew. What was written while hukan's own engine was up is dropped by its
+  time: the uuid is said on the stream only after the line may be in the file, and a fork's
+  inherited lines keep their original times (measured on Claude Code 2.1.354), so they stay.
 - **A Markdown path in a conversation opens on the desk.** A click resolves the destination
   against the session's current checkout, using the same lookup as a right-click on a path.
   An absolute path also works outside the checkout. A Command-click sends the file URL to
