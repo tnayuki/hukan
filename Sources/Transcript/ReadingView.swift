@@ -410,10 +410,12 @@ public final class ReadingView: NSView {
     var index = segmentIndex(containing: range.location)
     while index < segments.count, segments[index].start < NSMaxRange(range) {
       let segment = segments[index]
-      let local = NSIntersectionRange(
-        NSRange(location: range.location - segment.start, length: range.length),
-        NSRange(location: 0, length: segment.length))
-      if local.length > 0 { body(segment, local) }
+      // In document offsets first: a range that began before this segment has no local location,
+      // and `NSIntersectionRange` reads a negative one as past the end.
+      let shared = NSIntersectionRange(range, segment.range)
+      if shared.length > 0 {
+        body(segment, NSRange(location: shared.location - segment.start, length: shared.length))
+      }
       index += 1
     }
   }

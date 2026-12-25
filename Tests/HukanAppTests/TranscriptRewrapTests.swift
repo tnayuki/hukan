@@ -61,4 +61,13 @@ final class TranscriptRewrapTests: XCTestCase {
     XCTAssertGreaterThan(textView.documentHeight, height, "a narrower column is a taller text")
     XCTAssertEqual(rewraps, 1, "once")
   }
+
+  /// A selection that starts in one slice of the conversation and ends in another is all of it.
+  func testASelectionReadsAcrossSlices() {
+    let (_, textView) = makeReadingView()
+    textView.setContent(NSAttributedString(string: "the later slice\n"))
+    textView.prepend(NSAttributedString(string: "the earlier slice\n"))
+    textView.selectAll(nil)
+    XCTAssertEqual(textView.selectedText(), "the earlier slice\nthe later slice\n")
+  }
 }
