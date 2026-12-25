@@ -3,9 +3,8 @@ import XCTest
 
 @testable import Hukan
 
-/// ⌘F in the conversation, and the two things it has to do before the find bar sees anything:
-/// open every folded tool call, and — for the rail's half of the same question — count those
-/// calls as part of the transcript rather than as machinery underneath it.
+/// ⌘F in the conversation, which reads folded tool calls without opening them, and the rail's
+/// half of the same question: those calls are part of the transcript, not machinery under it.
 final class TranscriptFindTests: XCTestCase {
   override class func setUp() {
     super.setUp()
@@ -20,33 +19,114 @@ final class TranscriptFindTests: XCTestCase {
 
   // MARK: The fold is not a filter
 
-  func testExpandingOpensEveryFoldAndKeepsTheReadersPlace() throws {
-    let (_, textView) = makeReadingView()
-    textView.setContent(Transcript.toolUse(name: "Bash", input: ["command": Self.command]))
-    // The reader is standing on a word between the two calls, so opening the first moves them
-    // and opening the second does not.
-    textView.append(NSAttributedString(string: "the reader is here\n"))
-    let offset = (textView.string as NSString).range(of: "here").location
-    textView.append(Transcript.toolUse(name: "Bash", input: ["command": Self.command]))
+  private func call(_ command: String, id: String, result: String) -> NSAttributedString {
+    Transcript.toolUse(
+      name: "Bash", input: ["command": command], id: id, result: ToolResult(text: result))
+  }
 
-    XCTAssertFalse(textView.string.contains(Self.tail), "folded, the tail is not text at all")
+  private func openCalls(_ view: ReadingView) -> [Bool] { view.toolCalls().map(\.isOpen) }
 
-    let moved = textView.expandAllFolds(preserving: offset)
+  private func shown(_ view: ReadingView) -> String {
+    view.text(in: view.selectedRange) as String
+  }
 
-    XCTAssertFalse(textView.string.contains("▸"), "no fold left shut")
+  func testSearchingOpensNothingButTheCallItStandsOn() {
+    let (_, view) = makeReadingView()
+    view.setContent(NSAttributedString(string: "needle in prose\n"))
+    view.append(call("echo one", id: "a", result: "a needle\nand a NEEDLE"))
+    view.append(call("echo two", id: "b", result: "nothing here"))
+    view.append(call("echo needle", id: "c", result: "done"))
+
+    view.find.search("needle", moving: false)
+    XCTAssertEqual(view.find.matches.count, 4, "prose, a result twice, an argument once")
+    XCTAssertEqual(openCalls(view), [false, false, false], "counting opens nothing")
+
+    view.find.search("needle", moving: true)
+    XCTAssertEqual(view.find.index, 0)
+    XCTAssertEqual(openCalls(view), [false, false, false], "nor does a match in prose")
+
+    view.find.step(by: 1)
+    XCTAssertEqual(view.find.index, 1)
+    XCTAssertEqual(openCalls(view), [true, false, false])
+    XCTAssertEqual(shown(view), "needle")
+    view.find.step(by: 1)
+    XCTAssertEqual(view.find.index, 2)
+    XCTAssertEqual(shown(view), "NEEDLE", "the second match of the same call, still open")
+    XCTAssertEqual(openCalls(view), [true, false, false])
+
+    view.find.step(by: 1)
+    XCTAssertEqual(view.find.index, 3)
+    XCTAssertEqual(openCalls(view), [false, false, true], "the call left behind folds again")
+    XCTAssertEqual(shown(view), "needle")
+    XCTAssertEqual(view.find.matches.count, 4, "the count is the same whatever is open")
+
+    view.find.step(by: 1)
+    XCTAssertEqual(view.find.index, 0, "and round to the first")
+    XCTAssertEqual(openCalls(view), [false, false, false])
+    view.find.step(by: -1)
+    XCTAssertEqual(view.find.index, 3, "and back")
+
+    view.find.end()
+    XCTAssertEqual(openCalls(view), [false, false, true], "what was found is left in view")
+  }
+
+  func testACallTheReaderOpenedStaysOpen() {
+    let (_, view) = makeReadingView()
+    view.setContent(call("echo one", id: "a", result: "needle"))
+    view.append(call("echo two", id: "b", result: "needle"))
+    view.toggleFold(at: view.toolCalls()[0].range.location)
+
+    view.find.search("needle", moving: true)
+    view.find.step(by: 1)
+    view.find.step(by: 1)
+    XCTAssertEqual(view.find.index, 0)
+    XCTAssertEqual(openCalls(view), [true, false])
+  }
+
+  func testTheCaptionsOfAnOpenedCallAreNotMatches() {
+    let (_, view) = makeReadingView()
+    view.setContent(call("echo one", id: "a", result: "the result"))
+    view.find.search("result", moving: true)
+    XCTAssertEqual(view.find.matches.count, 1)
     XCTAssertEqual(
-      textView.string.components(separatedBy: Self.tail).count - 1, 2,
-      "both calls open, each showing the whole command")
-    XCTAssertGreaterThan(moved, offset, "the fold that opened above the reader moved them down")
-    XCTAssertTrue(
-      (textView.string as NSString).substring(from: moved).hasPrefix("here"),
-      "and the offset handed back still names the character it named before")
+      (view.text(in: NSRange(location: 0, length: NSMaxRange(view.selectedRange))) as String)
+        .suffix(10), "the result")
+  }
+
+  func testTheFindGoesOnFromItsMatchWhenTheConversationGrows() {
+    let (_, view) = makeReadingView()
+    view.setContent(NSAttributedString(string: "needle one\nneedle two\n"))
+    view.find.search("needle", moving: true)
+    view.prepend(NSAttributedString(string: "an earlier needle\n"))
+    view.append(NSAttributedString(string: "needle three\n"))
+    view.find.step(by: 1)
+    XCTAssertEqual(view.find.matches.count, 4)
+    XCTAssertEqual(view.find.index, 2, "the one after the match it stood on")
+  }
+
+  func testASubagentsConversationIsSearchedOnceRead() {
+    let (_, view) = makeReadingView()
+    let child = NSAttributedString(string: "the subagent saw a needle\n")
+    view.setContent(
+      Transcript.toolUse(
+        name: "Agent", input: ["prompt": "look"], subagent: { child }, id: "a",
+        result: ToolResult(text: "a needle in the report, which is not drawn")))
+    view.find.search("subagent saw", moving: false)
+    XCTAssertEqual(view.find.matches.count, 0)
+    XCTAssertEqual(view.find.unreadSubagents(), ["a"])
+    view.find.setSubagents(["a": "the sub"], returned: [])
+    XCTAssertEqual(view.find.unreadSubagents(), ["a"], "read before the call returned")
+    view.find.setSubagents(["a": child.string], returned: view.find.returnedSubagents())
+    XCTAssertEqual(view.find.unreadSubagents(), [])
+    view.find.search("needle", moving: true)
+    XCTAssertEqual(view.find.matches.count, 1)
+    XCTAssertEqual(shown(view), "needle")
   }
 
   /// The gesture the app makes: ⌘F on a conversation whose tool calls are folded opens the bar
-  /// over a transcript that now holds the whole of what it is being asked about.
+  /// and leaves them folded, and a term only a fold holds is found.
   @MainActor
-  func testFindOpensTheBarOverAnUnfoldedTranscript() throws {
+  func testFindOpensTheBarAndLeavesTheFoldsShut() throws {
     let workspace = Workspace()
     let repo = Repository(id: "/repo/hukan")
     let main = Worktree(url: URL(fileURLWithPath: "/repo/hukan"), branch: "main", repository: repo)
@@ -59,6 +139,7 @@ final class TranscriptFindTests: XCTestCase {
     workspace.selectedSessionID = session.id
 
     let column = RunningColumnViewController()
+    column.findPasteboard = NSPasteboard.withUniqueName()
     column.workspace = workspace
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: .borderless,
@@ -72,11 +153,151 @@ final class TranscriptFindTests: XCTestCase {
     column.performFind(item)
     window.contentView?.layoutSubtreeIfNeeded()
 
-    let scrollView = try XCTUnwrap(findScrollView(in: column.view))
-    XCTAssertTrue(scrollView.isFindBarVisible, "⌘F shows the bar")
+    XCTAssertFalse(column.findBar.isHidden, "⌘F shows the bar")
+    XCTAssertFalse(session.transcript.string.contains(Self.tail), "and opens nothing")
+
+    column.findBar.term = Self.tail
+    column.findBar.onSearch?(Self.tail)
+    XCTAssertEqual(column.findBar.status, "1 of 1")
     XCTAssertTrue(
       session.transcript.string.contains(Self.tail),
-      "and the fold opened first, in the session's own copy as well as the view's")
+      "the call holding the match opens, in the session's own copy as well as the view's")
+
+    column.findBar.onDone?()
+    window.contentView?.layoutSubtreeIfNeeded()
+    XCTAssertTrue(column.findBar.isHidden)
+    XCTAssertEqual(column.findBar.frame.height, 0, "and the transcript has its room back")
+  }
+
+  /// History the view was holding back is brought in, and what was typed meanwhile is gone to.
+  @MainActor
+  func testFindReachesTheHistoryNotYetRendered() throws {
+    let workspace = RailPreviewTests.sampleWorkspace()
+    let session = workspace.sessions[0]
+    session.transcript.append(NSAttributedString(string: "the latest line\n"))
+    session.pendingPrefix = [HistoryRecord(kind: .assistantText("an early needle"), stamp: nil)]
+    workspace.selectedWorktreeID = session.worktreeID
+    workspace.selectedSessionID = session.id
+    let column = RunningColumnViewController()
+    column.findPasteboard = NSPasteboard.withUniqueName()
+    column.workspace = workspace
+    column.view.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+    column.reload()
+    column.performFind(nil)
+    column.findBar.term = "needle"
+    column.findBar.onSearch?("needle")
+    let deadline = Date(timeIntervalSinceNow: 5)
+    while column.findBar.status != "1 of 1", Date() < deadline {
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+    }
+    XCTAssertEqual(column.findBar.status, "1 of 1")
+  }
+
+  /// A column on one session, with a find pasteboard of its own holding `shared`.
+  @MainActor
+  private func makeColumn(sharing shared: String? = nil, prefix: [HistoryRecord] = [])
+    -> (RunningColumnViewController, AgentSession)
+  {
+    let workspace = RailPreviewTests.sampleWorkspace()
+    let session = workspace.sessions[0]
+    session.transcript.append(NSAttributedString(string: "the latest line\n"))
+    session.pendingPrefix = prefix
+    workspace.selectedWorktreeID = session.worktreeID
+    workspace.selectedSessionID = session.id
+    let column = RunningColumnViewController()
+    column.findPasteboard = NSPasteboard.withUniqueName()
+    if let shared { column.findPasteboard.setString(shared, forType: .string) }
+    column.workspace = workspace
+    column.view.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+    column.reload()
+    return (column, session)
+  }
+
+  @MainActor
+  private func waitForStatus(_ status: String, of column: RunningColumnViewController) {
+    let deadline = Date(timeIntervalSinceNow: 5)
+    while column.findBar.status != status, Date() < deadline {
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+    }
+    XCTAssertEqual(column.findBar.status, status)
+  }
+
+  /// Find Next or Previous with a term only unrendered history holds: the step is made when the
+  /// history lands, in the direction it was asked for.
+  @MainActor
+  func testAStepAskedForBeforeTheHistoryLandsIsMadeWhenItDoes() {
+    for (action, status) in [
+      (NSFindPanelAction.next, "1 of 2"), (NSFindPanelAction.previous, "2 of 2"),
+    ] {
+      let (column, _) = makeColumn(
+        sharing: "needle",
+        prefix: [HistoryRecord(kind: .assistantText("a needle, another needle"), stamp: nil)])
+      let item = NSMenuItem()
+      item.tag = Int(action.rawValue)
+      column.performFind(item)
+      waitForStatus(status, of: column)
+    }
+  }
+
+  /// What the agent says while the bar is up is counted, a folded call's result included, and
+  /// does not take the reader to it.
+  @MainActor
+  func testWhatArrivesUnderTheFindIsCounted() {
+    let (column, session) = makeColumn()
+    column.performFind(nil)
+    column.findBar.term = "needle"
+    column.findBar.onSearch?("needle")
+    XCTAssertEqual(column.findBar.status, "not found")
+
+    let said = NSAttributedString(string: "a needle\n")
+    session.transcript.append(said)
+    session.onAppend?(said)
+    waitForStatus("1 found", of: column)
+
+    let earlier = NSAttributedString(string: "nothing of the kind\n")
+    session.transcript.insert(earlier, at: 0)
+    session.onPrepend?(earlier)
+    XCTAssertEqual(column.findBar.status, "1 found", "history without it moves nobody to the reply")
+
+    let call = Transcript.toolUse(name: "Bash", input: ["command": "echo"], id: "a")
+    session.transcript.append(call)
+    session.onAppend?(call)
+    XCTAssertNil(
+      Transcript.settingResult(
+        ToolResult(text: "needle"), toToolUse: "a", in: session.transcript))
+    session.onFoldedResult?()
+    waitForStatus("2 found", of: column)
+  }
+
+  /// History that lands before a reply was counted, and does not hold the term, is not what takes
+  /// the reader to the reply; history that does hold it still is.
+  @MainActor
+  func testAReplyNotYetCountedDoesNotMakeTheAwaitedMove() {
+    for (earlier, status) in [("nothing\n", "1 found"), ("an early needle\n", "1 of 2")] {
+      let (column, session) = makeColumn(
+        prefix: [HistoryRecord(kind: .assistantText(earlier), stamp: nil)])
+      column.performFind(nil)
+      column.findBar.term = "needle"
+      column.findBar.onSearch?("needle")
+      let said = NSAttributedString(string: "a needle\n")
+      session.transcript.append(said)
+      session.onAppend?(said)
+      waitForStatus(status, of: column)
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+      XCTAssertEqual(column.findBar.status, status)
+    }
+  }
+
+  @MainActor
+  func testATypedTermIsStillThereWhenTheBarOpensAgain() {
+    let (column, _) = makeColumn(sharing: "old")
+    column.performFind(nil)
+    XCTAssertEqual(column.findBar.term, "old")
+    column.findBar.term = "new"
+    column.findBar.onSearch?("new")
+    column.findBar.onDone?()
+    column.performFind(nil)
+    XCTAssertEqual(column.findBar.term, "new")
   }
 
   private func findScrollView(in view: NSView) -> NSScrollView? {
@@ -85,6 +306,14 @@ final class TranscriptFindTests: XCTestCase {
     }
     for subview in view.subviews {
       if let found = findScrollView(in: subview) { return found }
+    }
+    return nil
+  }
+
+  private func findBar(in view: NSView) -> TranscriptFindBar? {
+    if let bar = view as? TranscriptFindBar { return bar }
+    for subview in view.subviews {
+      if let found = findBar(in: subview) { return found }
     }
     return nil
   }
@@ -119,10 +348,8 @@ final class TranscriptFindTests: XCTestCase {
     controller.find(item)
     window.contentView?.layoutSubtreeIfNeeded()
 
-    XCTAssertTrue(
-      scrollView.isFindBarVisible, "⌘F with the transcript focused finds in the transcript")
-    XCTAssertTrue(
-      workspace.sessions[0].transcript.string.contains(Self.tail), "and opened its folds first")
+    let field = try XCTUnwrap(findBar(in: try XCTUnwrap(window.contentView))?.field)
+    XCTAssertNotNil(field.currentEditor(), "⌘F with the transcript focused finds in the transcript")
   }
 
   // MARK: The rail's half of the same question

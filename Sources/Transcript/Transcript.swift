@@ -1035,6 +1035,9 @@ public enum Transcript {
   /// Present across an opened tool call's whole extent, so a click on its header can find how
   /// far the block runs and fold all of it back into the one-line form.
   public static let toolExpandedKey = NSAttributedString.Key("hukan.toolCallExpanded")
+  /// On the captions an opened call puts over its parts (`Result`, `Error`). They are hukan's words
+  /// and not the conversation's, so a find passes over them: "result" would match every call.
+  static let toolLabelKey = NSAttributedString.Key("hukan.toolCallLabel")
   /// The call's id, across the part of its line the lines it changed are drawn after — the name
   /// and summary of a call with no fold, the whole folded line, the header of an opened one.
   public static let toolUseIDKey = NSAttributedString.Key("hukan.toolUseID")
@@ -1147,8 +1150,8 @@ public enum Transcript {
 
   /// What a call returned, under a line saying which it is — a result, or the error the engine
   /// flagged: its text whole, as a code slab like the command above it, then each image it carried.
-  /// Whole rather than clipped, since a find opens every call before it searches and a clipped
-  /// result would be a fold acting as a filter on it.
+  /// Whole rather than clipped, since a find reads the whole result and has to be able to show
+  /// what it found there.
   static func resultBlock(_ returned: ToolResult) -> NSAttributedString {
     let result = NSMutableAttributedString(attributedString: spacer(4))
     result.append(
@@ -1157,6 +1160,7 @@ public enum Transcript {
         attributes: [
           .font: NSFont.systemFont(ofSize: 11, weight: .medium),
           .foregroundColor: returned.isError ? NSColor.systemRed : NSColor.tertiaryLabelColor,
+          toolLabelKey: true,
         ]))
     if !returned.text.isEmpty {
       result.append(codeBlock(returned.text.components(separatedBy: "\n")))
@@ -1213,6 +1217,7 @@ public enum Transcript {
         attributes: [
           .font: NSFont.systemFont(ofSize: 11, weight: .medium),
           .foregroundColor: NSColor.tertiaryLabelColor,
+          toolLabelKey: true,
         ]))
     let body = NSMutableAttributedString(attributedString: child)
     let whole = NSRange(location: 0, length: body.length)

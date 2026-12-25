@@ -19,6 +19,10 @@ final class RunningColumnViewController: NSViewController {
   private let scrollView: NSScrollView
   private let textView: ReadingView
   private let input = ComposerInput()
+  /// The conversation's find bar, between the header and the transcript while a find is on.
+  let findBar = TranscriptFindBar()
+  /// Its height at nothing while it is away, so the transcript meets the header.
+  private var findBarFolded = NSLayoutConstraint()
   var inputField: NSView { input.focusTarget }
 
   /// A column beside this one is sliding: keep the transcript wrapped where it is until the
@@ -627,7 +631,21 @@ final class RunningColumnViewController: NSViewController {
       self.onSetMaximized?(!self.isMaximized)
     }
     let container = NSView()
-    for child in [header, body, bottomArea] {
+    findBar.isHidden = true
+    findBar.onSearch = { [weak self] term in
+      guard let self else { return }
+      self.termIsUnshared = true
+      self.runFind { $0.search(term, moving: true) }
+      self.awaitedMove = self.textView.find.matches.isEmpty ? .first : nil
+    }
+    findBar.onStep = { [weak self] in self?.stepFind(by: $0) }
+    findBar.onDone = { [weak self] in
+      guard let self else { return }
+      self.endFind()
+      self.view.window?.makeFirstResponder(self.textView)
+    }
+    findBarFolded = findBar.heightAnchor.constraint(equalToConstant: 0)
+    for child in [header, findBar, body, bottomArea] {
       child.translatesAutoresizingMaskIntoConstraints = false
       container.addSubview(child)
     }
@@ -640,7 +658,11 @@ final class RunningColumnViewController: NSViewController {
 
       body.leadingAnchor.constraint(equalTo: container.leadingAnchor),
       body.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-      body.topAnchor.constraint(equalTo: header.bottomAnchor),
+      findBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+      findBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+      findBar.topAnchor.constraint(equalTo: header.bottomAnchor),
+      findBarFolded,
+      body.topAnchor.constraint(equalTo: findBar.bottomAnchor),
 
       bottomArea.leadingAnchor.constraint(equalTo: container.leadingAnchor),
       bottomArea.trailingAnchor.constraint(equalTo: container.trailingAnchor),
@@ -671,44 +693,169 @@ final class RunningColumnViewController: NSViewController {
   }
 
   /// ⌘F and its family in the conversation, once the focus says the transcript is what is being
-  /// read (see `WorkspaceWindowController.find`). Opening the bar pulls in everything the view is
-  /// holding back first — the history above, which otherwise arrives a slice at a time as the
-  /// reader climbs, and every folded tool call — because the bar can only find what is in the
-  /// storage, and an answer drawn from part of a conversation is not the conversation's answer.
+  /// read (see `WorkspaceWindowController.find`). The find reads the folded calls as they are
+  /// (`TranscriptFind`); what it cannot read is the history the view is holding back, so opening
+  /// the bar pulls that in: an answer drawn from part of a conversation is not the conversation's.
   func performFind(_ sender: Any?) {
     loadViewIfNeeded()
-    guard NSFindPanelAction(rawValue: UInt((sender as? NSMenuItem)?.tag ?? 1)) == .showFindPanel
-    else {
-      textView.performFindPanelAction(sender)
-      return
+    switch NSFindPanelAction(rawValue: UInt((sender as? NSMenuItem)?.tag ?? 1)) {
+    case .next?:
+      if !isFinding { beginFind() }
+      stepFind(by: 1)
+    case .previous?:
+      if !isFinding { beginFind() }
+      stepFind(by: -1)
+    case .setFindString?:
+      guard let selection = textView.selectedText(), !selection.isEmpty else { return }
+      findBar.term = selection
+      shareFindTerm()
+      awaitedMove = nil
+      if isFinding { runFind { $0.search(selection, moving: false) } }
+    default:
+      if !isFinding { beginFind() }
+      view.window?.makeFirstResponder(findBar.field)
+      findBar.field.currentEditor()?.selectAll(nil)
     }
-    if let attached, attached.hasPendingPrefix {
-      // The prefix lands asynchronously; `onPrepend` finishes the job when it does.
-      unfoldsWhenPrefixLands = true
-      attached.loadEarlierIfNeeded(all: true)
-    } else {
-      expandFolds()
-    }
-    view.window?.makeFirstResponder(textView)
-    textView.performFindPanelAction(sender)
   }
 
-  /// Set while the history above is being pulled in for a find, so the unfold runs once, after it.
-  private var unfoldsWhenPrefixLands = false
+  private var isFinding: Bool { !findBar.isHidden }
 
-  /// Open every folded tool call, leaving the reader where they were — the folds that opened
-  /// above them move their offset, which is what `expandAllFolds` hands back. The rail's
-  /// highlight is repainted because the wash sits in the storage the unfold just rewrote.
-  private func expandFolds() {
-    let anchor = textView.readerAnchor()
-    isRestoringAnchor = true
-    let moved = textView.expandAllFolds(preserving: anchor?.offset ?? 0)
-    if let anchor {
-      textView.scroll(to: ReadingView.ReaderAnchor(offset: moved, within: anchor.within))
+  /// Where the term is shared with every other find on the Mac. The tests put their own here.
+  var findPasteboard = NSPasteboard(name: .find)
+
+  /// Where the reader asked to go while there was nothing to go to: made once history that lands
+  /// later holds a match. A term the bar opened with only marks its matches until they step.
+  private enum AwaitedMove {
+    case first
+    case step(Int)
+  }
+  private var awaitedMove: AwaitedMove?
+
+  /// The reader typed a term no other find has been told of. Not shared at every keystroke, but
+  /// before the bar goes, or opening it again would bring back the term before it.
+  private var termIsUnshared = false
+
+  private func beginFind() {
+    if let shared = findPasteboard.string(forType: .string), !shared.contains("\n") {
+      findBar.term = shared
     }
+    awaitedMove = nil
+    termIsUnshared = false
+    findBarFolded.isActive = false
+    findBar.isHidden = false
+    runFind { $0.search(findBar.term, moving: false) }
+    readForFind()
+  }
+
+  private func endFind() {
+    guard isFinding else { return }
+    if termIsUnshared { shareFindTerm() }
+    awaitedMove = nil
+    findBar.isHidden = true
+    findBarFolded.isActive = true
+    textView.find.end()
+    // The rail's wash went with the lines the find folded and opened.
+    if !highlightTerms.isEmpty { runFind { _ in applyTranscriptHighlight(scrollToFirst: false) } }
+  }
+
+  private func stepFind(by direction: Int) {
+    shareFindTerm()
+    runFind { $0.step(by: direction) }
+    awaitedMove = textView.find.matches.isEmpty ? .step(direction) : nil
+  }
+
+  private func shareFindTerm() {
+    termIsUnshared = false
+    guard !findBar.term.isEmpty else { return }
+    findPasteboard.clearContents()
+    findPasteboard.setString(findBar.term, forType: .string)
+  }
+
+  /// Run part of the find and take where it left the view as the reader's place: a match is where
+  /// they went, and the folds that opened and closed on the way are not them scrolling.
+  private func runFind(_ body: (TranscriptFind) -> Void) {
+    let before = scrollView.documentVisibleRect.minY
+    let wasPinned = anchorWasPinned
+    isRestoringAnchor = true
+    body(textView.find)
     isRestoringAnchor = false
-    scrollAnchor = textView.readerAnchor()
-    applyTranscriptHighlight(scrollToFirst: false)
+    let moved = scrollView.documentVisibleRect.minY != before
+    recordReader(pinned: moved ? isTranscriptPinned(within: 0.5) : wasPinned)
+    findBar.show(count: textView.find.matches.count, index: textView.find.index)
+  }
+
+  /// The session whose subagents are being read. One read at a time for each: the live refreshes
+  /// ask far more often than a long one takes.
+  private weak var readingSubagentsOf: AgentSession?
+
+  /// Bring in what the find cannot see yet: the history above, then the subagents' conversations,
+  /// which are files of their own. Comes back here as each lands.
+  private func readForFind() {
+    guard isFinding, let session = attached else { return }
+    if session.hasPendingPrefix {
+      session.loadEarlierIfNeeded(all: true)
+      return
+    }
+    guard readingSubagentsOf !== session else { return }
+    let unread = textView.find.unreadSubagents()
+    guard !unread.isEmpty else { return }
+    let returned = textView.find.returnedSubagents()
+    let began = session.readSubagents(unread) { [weak self, weak session] texts in
+      guard let self, let session else { return }
+      if self.readingSubagentsOf === session { self.readingSubagentsOf = nil }
+      guard self.isFinding, self.attached === session else { return }
+      self.countLiveBeforeLanding()
+      self.textView.find.setSubagents(texts, returned: returned)
+      self.refreshFind()
+    }
+    if began { readingSubagentsOf = session }
+  }
+
+  /// More of the conversation is in the view: count it, and make the move the reader asked for if
+  /// it brought matches. Ones a live reply already added to the count do not make it.
+  private func refreshFind() {
+    guard isFinding else { return }
+    let known = textView.find.matches.count
+    runFind {
+      $0.refresh()
+      guard let move = awaitedMove, $0.matches.count > known else { return }
+      awaitedMove = nil
+      switch move {
+      case .first: $0.search(findBar.term, moving: true)
+      case .step(let direction): $0.step(by: direction)
+      }
+    }
+    readForFind()
+  }
+
+  private var liveFindIsDue = false
+
+  /// Count what the agent said since the last count, before something read lands: a move the reader
+  /// is waiting on is made for what the read brings, not for that.
+  private func countLiveBeforeLanding() {
+    if isFinding, liveFindIsDue { runFind { $0.refresh() } }
+  }
+
+  /// The conversation went on under the find: count again, a few times a second at most, since a
+  /// reply streams in far more pieces than that. Only counted — a reply that says the term is not
+  /// the reader asking to be taken to it.
+  private func refreshFindLive() {
+    guard isFinding else { return }
+    // Nothing the reader was waiting for is still on its way, so what comes from here on is news.
+    if attached?.hasPendingPrefix != true,
+      readingSubagentsOf == nil || readingSubagentsOf !== attached
+    {
+      awaitedMove = nil
+    }
+    guard !liveFindIsDue else { return }
+    liveFindIsDue = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+      guard let self else { return }
+      self.liveFindIsDue = false
+      guard self.isFinding else { return }
+      self.runFind { $0.refresh() }
+      self.readForFind()
+    }
   }
 
   /// What the last highlight pass painted: how many occurrences, and the character offset of the
@@ -865,6 +1012,9 @@ final class RunningColumnViewController: NSViewController {
     attached?.onPrepend = nil
     attached?.onReplace = nil
     attached?.onEdit = nil
+    attached?.onFoldedResult = nil
+    // A find is in the conversation being left.
+    endFind()
     attached = session
     if session?.engine == .codex {
       modePicker.setTitles(CodexSandbox.allCases.map(\.label), defaultAt: 0)
@@ -902,6 +1052,7 @@ final class RunningColumnViewController: NSViewController {
       guard let self else { return }
       let wasPinned = self.anchorWasPinned
       self.textView.append(fragment)
+      self.refreshFindLive()
       if wasPinned {
         self.scrollTranscriptToBottom()
       } else {
@@ -912,6 +1063,7 @@ final class RunningColumnViewController: NSViewController {
       guard let self, NSMaxRange(range) <= self.textView.length else { return }
       let wasPinned = self.anchorWasPinned
       self.textView.replace(range, with: formatted)
+      self.refreshFindLive()
       if wasPinned {
         self.scrollTranscriptToBottom()
       } else {
@@ -925,13 +1077,16 @@ final class RunningColumnViewController: NSViewController {
       self.isRestoringAnchor = true
       self.textView.replace(range, with: replacement)
       self.isRestoringAnchor = false
+      self.refreshFindLive()
     }
+    session?.onFoldedResult = { [weak self] in self?.refreshFindLive() }
     // Earlier conversation arrived above the reader. The view slides it in without moving them:
     // the slice is laid out as a segment of its own and the scroll origin moves down by exactly
     // what it added. The highlight pass re-runs so matches inside the new text get their wash
     // too; it never scrolls.
     session?.onPrepend = { [weak self] inserted in
       guard let self else { return }
+      self.countLiveBeforeLanding()
       self.isRestoringAnchor = true
       self.textView.prepend(inserted)
       self.applyTranscriptHighlight(scrollToFirst: false)
@@ -939,11 +1094,7 @@ final class RunningColumnViewController: NSViewController {
       self.scrollAnchor = self.textView.readerAnchor()
       // A hit-jump that was waiting for the text above it may be satisfied now.
       self.applyPendingScroll()
-      // ⌘F asked for the whole conversation and this was the rest of it; open its folds.
-      if self.unfoldsWhenPrefixLands {
-        self.unfoldsWhenPrefixLands = false
-        self.expandFolds()
-      }
+      self.refreshFind()
     }
     // A wholesale reload (history loaded, or an outside change) is like reopening the session:
     // land at the bottom — or, under an active search, on the first match instead (a detached
@@ -962,6 +1113,7 @@ final class RunningColumnViewController: NSViewController {
       } else if !matched {
         self.landReader(in: session)
       }
+      self.refreshFind()
     }
     let hasJump = pendingScrollOffset != nil
     let matched = applyTranscriptHighlight(scrollToFirst: !hasJump)

@@ -607,7 +607,14 @@ final class AgentSession {
   /// it is left out; and its messages carry no fork or rollback anchor, that conversation not
   /// being this session's to cut.
   func subagentTranscript(forToolUseID toolUseID: String) -> NSAttributedString? {
-    guard let home = lastKnownWorktree,
+    guard let home = lastKnownWorktree else { return nil }
+    return Self.subagentTranscript(of: id, toolUseID: toolUseID, home: home)
+  }
+
+  private static func subagentTranscript(of id: UUID, toolUseID: String, home: URL)
+    -> NSAttributedString?
+  {
+    guard
       let history = ClaudeSessionStore.subagentHistory(of: id, toolUseID: toolUseID, worktree: home)
     else { return nil }
     var records = history.records.map {
@@ -615,6 +622,23 @@ final class AgentSession {
     }
     if case .userText = records.first?.kind { records.removeFirst() }
     return Transcript.render(records)
+  }
+
+  /// The text of the conversations `toolUseIDs` launched, read off the main thread, for a find to
+  /// search without opening the calls. A call with no record answers with nothing. False when there
+  /// is nowhere to read from, and `then` is never called.
+  func readSubagents(_ toolUseIDs: [String], then: @escaping ([String: String]) -> Void) -> Bool {
+    guard let home = lastKnownWorktree else { return false }
+    let id = self.id
+    DispatchQueue.global(qos: .userInitiated).async {
+      var texts: [String: String] = [:]
+      for toolUseID in toolUseIDs {
+        texts[toolUseID] =
+          Self.subagentTranscript(of: id, toolUseID: toolUseID, home: home)?.string ?? ""
+      }
+      DispatchQueue.main.async { then(texts) }
+    }
+    return true
   }
 
   /// What a render of this session's conversation hands an `Agent` call to open its subagent with.
@@ -742,6 +766,8 @@ final class AgentSession {
   /// A fold toggled somewhere in the middle of the transcript (see `editTranscript`). Unlike
   /// `onReplace` this must not scroll — the reader is looking at the fold, not the tail.
   var onEdit: ((NSRange, NSAttributedString) -> Void)?
+  /// A folded call was given its result: nothing on screen changed, but a find reads it.
+  var onFoldedResult: (() -> Void)?
   /// The agent moved into a worktree via EnterWorktree, so its location changed.
   var onEnterWorktree: ((URL) -> Void)?
   /// The agent left its worktree via ExitWorktree, so it is back where it was started. The
@@ -4328,7 +4354,10 @@ final class AgentSession {
   /// Put what a call returned on its line, drawing it again if the call is open right now.
   private func setResult(_ returned: ToolResult, toToolUse id: String) {
     guard let (range, run) = Transcript.settingResult(returned, toToolUse: id, in: transcript)
-    else { return }
+    else {
+      onFoldedResult?()
+      return
+    }
     editTranscript(in: range, with: run)
   }
 

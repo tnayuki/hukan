@@ -512,9 +512,10 @@ engine flagged, in red. Folded, a call shows none of it.
 gestures as the panel's: typing filters the sessions by title, `⏎` searches the transcripts
 themselves, off the main thread — the tool calls included, each read by the argument it carries in
 full rather than by the summary its folded line shows, and by what it returned. Opening a session under transcript results
-lands on its first match, highlighted. *Where in this conversation* is the find bar over the transcript, which opens
-every folded tool call and pulls in the history above before it searches, so what it answers for
-is the conversation and not the part of it on screen. Which of the two a find means is where the
+lands on its first match, highlighted. *Where in this conversation* is the find bar over the transcript, which reads
+the folded tool calls and the history above as well, so what it answers for is the conversation
+and not the part of it on screen. A call opens when the find lands on a match inside it, and folds
+again when it moves on. Which of the two a find means is where the
 focus is.
 
 **Notifications.** A banner the moment a session becomes your turn, and only while the window

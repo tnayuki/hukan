@@ -187,7 +187,7 @@ public final class ReadingView: NSView {
 
   /// Replace the whole conversation. Where the reader lands is the caller's to decide.
   public func setContent(_ text: NSAttributedString) {
-    finder.noteClientStringWillChange()
+    noteChange()
     segments = Self.split(text, width: wrapWidth)
     selectedRange = NSRange(location: 0, length: 0)
     clearTableSelection()
@@ -198,7 +198,7 @@ public final class ReadingView: NSView {
   /// append starts a new one, so a reply streaming into the tail re-lays out a bounded slice.
   public func append(_ text: NSAttributedString) {
     guard text.length > 0 else { return }
-    finder.noteClientStringWillChange()
+    noteChange()
     if let tail = segments.last, tail.paragraphCount < Self.paragraphsPerSegment {
       tail.append(text)
     } else {
@@ -212,7 +212,7 @@ public final class ReadingView: NSView {
   @discardableResult
   public func prepend(_ text: NSAttributedString) -> CGFloat {
     guard text.length > 0 else { return 0 }
-    finder.noteClientStringWillChange()
+    noteChange()
     let segment = TranscriptSegment(text, width: wrapWidth)
     segments.insert(segment, at: 0)
     if selectedRange.length > 0 {
@@ -238,7 +238,7 @@ public final class ReadingView: NSView {
   /// began before the tail was sealed still lands.
   public func replace(_ range: NSRange, with replacement: NSAttributedString) {
     guard range.location >= 0, NSMaxRange(range) <= length else { return }
-    finder.noteClientStringWillChange()
+    noteChange()
     let delta = replacement.length - range.length
     if segments.isEmpty {
       segments = [TranscriptSegment(replacement, width: wrapWidth)]
@@ -436,8 +436,10 @@ public final class ReadingView: NSView {
   }
 
   public func attribute(_ key: NSAttributedString.Key, at offset: Int) -> Any? {
-    var range = NSRange(location: 0, length: 0)
-    return attribute(key, at: offset, longestEffectiveRange: &range)
+    // Without the run it belongs to: finding how far that goes reads the segment to its ends.
+    guard let segment = segment(containing: offset), offset < segment.start + segment.length
+    else { return nil }
+    return segment.storage.attribute(key, at: offset - segment.start, effectiveRange: nil)
   }
 
   /// Paint an attribute across document ranges — the search wash — and repaint. Geometry does
@@ -592,6 +594,15 @@ public final class ReadingView: NSView {
     }
   }
 
+  /// Bring a match into view with some of what is around it, or leave the scroll alone when it is
+  /// already there.
+  func reveal(_ range: NSRange) {
+    guard let scrollView = enclosingScrollView, let rect = rects(for: range).first else { return }
+    let visible = scrollView.documentVisibleRect
+    if rect.minY >= visible.minY, rect.maxY <= visible.maxY { return }
+    scrollTo(y: rect.midY - visible.height / 3)
+  }
+
   private func scrollTo(y: CGFloat) {
     guard let scrollView = enclosingScrollView else { return }
     let clip = scrollView.contentView
@@ -620,6 +631,7 @@ public final class ReadingView: NSView {
     // the text has to read through it.
     drawTableSelection()
     drawSelection()
+    drawFindMatches(in: dirtyRect)
     let origin = containerOrigin
     let top = dirtyRect.minY - origin.y
     let bottom = dirtyRect.maxY - origin.y
@@ -733,7 +745,7 @@ public final class ReadingView: NSView {
   }
 
   private func drawSelection() {
-    guard selectedRange.length > 0 else { return }
+    guard selectedRange.length > 0, !find.isCurrent(selectedRange) else { return }
     selectionColour.setFill()
     for rect in rects(for: selectedRange) {
       NSBezierPath(rect: rect).fill()
@@ -1223,28 +1235,23 @@ public final class ReadingView: NSView {
     return (folded, expanded)
   }
 
-  /// Open every folded tool call in one pass, and report where `offset` ended up once the text
-  /// above it grew. What ⌘F runs before it searches: the folded line carries only the argument's
-  /// first 90 characters as text, so a search over a folded transcript would answer for the
-  /// summaries rather than for the conversation.
-  ///
-  /// Walked from the end so the replacements never invalidate the ranges still to come.
-  @discardableResult
-  public func expandAllFolds(preserving offset: Int = 0) -> Int {
-    var folded: [(range: NSRange, token: ToolCallToken)] = []
+  /// Every tool call in document order, with where it is drawn and whether it is open.
+  func toolCalls() -> [(range: NSRange, token: ToolCallToken, isOpen: Bool)] {
+    var calls: [(range: NSRange, token: ToolCallToken, isOpen: Bool)] = []
     enumerateAttribute(Transcript.toolTokenKey) { value, range, _ in
-      guard let token = value as? ToolCallToken,
-        attribute(Transcript.toolExpandedKey, at: range.location) == nil
-      else { return }
-      folded.append((range, token))
+      guard let token = value as? ToolCallToken else { return }
+      let isOpen = attribute(Transcript.toolExpandedKey, at: range.location) != nil
+      calls.append((range, token, isOpen))
     }
-    var moved = offset
-    for fold in folded.reversed() {
-      let replacement = Transcript.toolCallExpandedRun(fold.token)
-      if NSMaxRange(fold.range) <= offset { moved += replacement.length - fold.range.length }
-      edit(fold.range, with: replacement)
-    }
-    return moved
+    return calls
+  }
+
+  /// Open or fold the call drawn at `range`, for the find, and say where it is drawn now.
+  /// Not `toggleFold`: that one also remembers the click, for a second one to undo.
+  func setFold(_ token: ToolCallToken, at range: NSRange, open: Bool) -> NSRange {
+    let run = open ? Transcript.toolCallExpandedRun(token) : Transcript.toolCallLinkRun(token)
+    edit(range, with: run)
+    return NSRange(location: range.location, length: run.length)
   }
 
   private func edit(_ range: NSRange, with replacement: NSAttributedString) {
@@ -1649,6 +1656,49 @@ public final class ReadingView: NSView {
   @objc private func performMessageAction(_ sender: NSMenuItem) {
     guard let invocation = sender.representedObject as? MessageActionInvocation else { return }
     invocation.perform(invocation.anchor, invocation.extent)
+  }
+
+  // MARK: Finding
+
+  /// The conversation's search, which reads folded calls without opening them. The bar below is
+  /// for a text with nothing folded in it, a rendered document.
+  private(set) lazy var find = TranscriptFind(self)
+
+  /// Counts the edits to the text, so a search knows when what it found has moved.
+  private(set) var revision = 0
+
+  private func noteChange() {
+    revision += 1
+    finder.noteClientStringWillChange()
+  }
+
+  /// The document's characters in a range, without their attributes.
+  func text(in range: NSRange) -> NSString {
+    let result = NSMutableString()
+    enumerateSegments(in: range) { segment, local in
+      result.append((segment.storage.string as NSString).substring(with: local))
+    }
+    return result
+  }
+
+  private static let findWash = NSColor.systemYellow.withDynamicAlpha(0.38)
+  private static let currentFindWash = NSColor.systemOrange.withDynamicAlpha(0.65)
+
+  /// Wash the matches on screen, read off the text being drawn rather than off the search's list:
+  /// that keeps them right while a reply streams, and leaves the storage alone.
+  private func drawFindMatches(in dirtyRect: NSRect) {
+    guard !find.term.isEmpty, length > 0 else { return }
+    let from = paragraphRange(at: insertionOffset(at: CGPoint(x: 0, y: dirtyRect.minY))).location
+    let to = NSMaxRange(
+      paragraphRange(at: insertionOffset(at: CGPoint(x: bounds.maxX, y: dirtyRect.maxY))))
+    guard to > from else { return }
+    let visible = text(in: NSRange(location: from, length: to - from))
+    for hit in TranscriptFind.occurrences(of: find.term, in: visible) {
+      let range = NSRange(location: hit.location + from, length: hit.length)
+      if attribute(Transcript.toolLabelKey, at: range.location) != nil { continue }
+      (range == selectedRange ? Self.currentFindWash : Self.findWash).setFill()
+      for rect in rects(for: range) { NSBezierPath(rect: rect).fill() }
+    }
   }
 
   // MARK: The find bar

@@ -18,7 +18,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   adds only where each segment starts, its height is a sum of a few dozen exact numbers, a slice
   landing above the reader shifts the scroll origin by exactly what it added, and a fold re-lays
   out the segment it is in. What the view carries itself is what a text view owned: the
-  selection and its copy, the cells of a table, the find bar's client, the cursor. What it gives
+  selection and its copy, the cells of a table, the find, the cursor. What it gives
   up is what a text view gave for nothing — VoiceOver reading the conversation, Look Up and the
   services on a selection — which is the bill, and it was paid knowingly. **It scrolls on the
   main thread, the way an `NSTextView` does**: a plain view is scrolled concurrently by AppKit,
@@ -128,12 +128,28 @@ and the reasoning behind it; read the file before changing the area it covers.
   answers that way, and answering it any other way is what left the transcript with no find at
   all: it was the desk's key whatever had the focus, so the one column with no tab strip to hang
   a field off was also the one column nothing could search.
-  **The conversation's find opens what is folded and pulls in what is above, first.** A find bar
-  can only see the storage, and the transcript keeps two things out of it: the history above,
-  which arrives a slice at a time as the reader climbs, and the tail of every tool call, whose
-  folded line is a clipped summary and whose argument in full rides in an attribute. Both are
-  reading conveniences, and a reading convenience must never act as a filter on the search — the
-  rule the commit tab's find already follows when it opens its cards before searching them.
+  **The conversation's find reads what is folded and pulls in what is above.** The transcript
+  keeps two things off the page: the history above, which arrives a slice at a time as the reader
+  climbs, and what a tool call holds, whose folded line is a clipped summary while the argument in
+  full and the result ride on its token. Both are reading conveniences, and a reading convenience
+  must never act as a filter on the search. The find used to meet that by opening every call
+  before it searched, which was affordable while a call opened to its command and stopped being so
+  once it opened to its result: on a long session it laid out several times the conversation's own
+  text on the main thread (measured 2026-12: 393K characters said beside 3.6M folded in 1,776
+  calls), before a term was typed, and left it all open. So it searches the tokens where they are
+  — 3.2M characters in about 15ms, 30 for a single letter, which is why it needs no index and no
+  background pass — and **only the call holding the match being shown is open**, folding again when
+  the find moves out of it. One the reader had opened stays open, and so does the last match's
+  when the bar closes, being what they came for. This is why the bar is hukan's own: `NSTextFinder`
+  searches the text its client shows, and a match in a fold is not in it. The matches on screen are
+  washed as they are drawn, off the text being drawn, so a streaming reply is marked without
+  touching the storage. A subagent's conversation is a file of its own, read off the main thread
+  once the bar is up and again when its call returns, and its matches join the count when it lands. The captions over an opened
+  call's parts are hukan's words and never match. The term is shared through the system's find
+  pasteboard, as the standard bar's was, when the reader steps or closes the bar rather than at
+  every keystroke; one the bar opens with is marked and counted, and nothing moves until the reader
+  types or steps. A move asked for before the history above has landed is made when it does. What
+  the agent says meanwhile joins the count but never moves the reader.
   **The two index fields are aimed by keys of their own, and ⏎ is still the escalation.** The
   rail's field and the files panel's are not that first key's business — they are indexes, not
   something being read — so each gets one key that lands *in* it and does nothing else. A menu
@@ -298,8 +314,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   drawn live gets its result put on its token when the result comes, and has the shape it has
   when read back; one already open then — clicked while it ran, or opened by a find — is drawn
   again. The text is whole, not clipped to a box as the app does — the transcript is
-  text, with no inner scroller to clip into, and the find opens every call before it searches, so
-  a clipped result would be a fold acting as a filter. The rail's scan reads results for the same
+  text, with no inner scroller to clip into, and the find reads the whole result, so a clipped one
+  could not show what was found in it. The rail's scan reads results for the same
   reason; it is roughly twice the text it read before (measured 2026-12 on hukan's own
   sessions: 43M characters of results beside 56M of the rest), and a match only a result holds
   lists the session without a hit to jump to — as a match deep in a long command's argument
