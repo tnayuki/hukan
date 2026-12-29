@@ -1422,9 +1422,10 @@ enum ClaudeSessionStore {
     /// wrong one.
     let kind: String?
     /// What other Claude sessions address this one by — the name `ListAgents` lists and
-    /// `SendMessage` takes as `to`. It is the process's, not the conversation's: one drawn from the
-    /// directory changes at every start, and it is gone once the process is, which is why it is
-    /// read here and never kept. A renamed session's is the name it was given.
+    /// `SendMessage` takes as `to`. Claude Code registers the session's title here, drawn up or
+    /// chosen, and a name made from the directory only while there is no title. It follows the
+    /// title and is gone once the process is, which is why it is read here and never kept. Not
+    /// unique: two sessions with one title share it.
     let name: String?
 
     /// `kind` defaults to nil because an older CLI's record does not carry one, and the reading of

@@ -741,7 +741,8 @@ writing under, and *Copy Agent Name* the name another Claude session sends it a 
 three answer for a session another process is holding — reading a row is not acting on it. The
 path and the id answer for one that has yet to write anything too, since a conversation with no
 file yet still has a name waiting for it; the agent name belongs to the running engine, so it is
-there only while one is up, and it changes when the engine restarts.
+there only while one is up. Claude Code uses the session's title as that name once it has one, and
+a name made from the directory until then, so two sessions with one title share a name.
 
 ---
 

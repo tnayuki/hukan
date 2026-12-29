@@ -2729,8 +2729,8 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
 
   @objc private func copyClickedAgentNames(_ sender: NSMenuItem) {
     guard let sessions = sender.representedObject as? [AgentSession] else { return }
-    // Read again rather than taken from the menu: the name is the process's, and a restart while
-    // the menu was open draws a new one. An engine that exited in that time leaves nothing to
+    // Read again rather than taken from the menu: the name is the process's, and a new title or a
+    // restart while the menu was open can change it. An engine that exited in that time leaves nothing to
     // copy, and the beep is what keeps the pasteboard's older contents from passing for its name.
     let names = agentNames(of: sessions)
     guard !names.isEmpty else { return NSSound.beep() }
@@ -2739,7 +2739,8 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
 
   /// The names other Claude sessions address these by — what `ListAgents` lists and `SendMessage`
   /// takes — read off Claude Code's registry at the moment they are asked for, since the name is
-  /// the running process's and a restart draws a new one. A session with no engine up has none
+  /// the running process's and follows its title. Usually that is the title the row shows; only
+  /// an untitled session has one made from its directory. A session with no engine up has none
   /// and drops out; one held by another process is named like the rest, naming being a read.
   ///
   /// Not the session id: `SendMessage` reads a bare id as a name and matches nothing, so the id

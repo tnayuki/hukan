@@ -432,8 +432,8 @@ and the reasoning behind it; read the file before changing the area it covers.
   branch, tags, bound pull requests and the repository's group, since a group gathers repositories
   and not sessions. **A row also carries its `agentName`, which the desktop app's does not**: the
   name `ListAgents` lists and `SendMessage` takes, read off Claude Code's registry while an engine
-  holds the session. An agent messaging a peer knows only that name (`hukan-58`), and reporting
-  by it leaves the person to work out which row that is, so the sessions section of the system
+  holds the session. That name is the title once the session has one, but until then it is drawn
+  from the directory (`hukan-58`), and reporting by that one leaves the person to work out which row that is, so the sessions section of the system
   prompt says to call a session by its title — without naming this server, which no line of the
   prompt does — and the field is how the agent finds the title. Not taken: making the agent name
   the title (`--name`, or `rename_session` at every start) — the engine records either as a name
@@ -473,9 +473,14 @@ and the reasoning behind it; read the file before changing the area it covers.
   conversation out of, the id to resume it by, and the name another Claude session messages it by
   — because what is done with any of them is done somewhere else: handed to an agent, grepped
   for, passed to `claude`, put in `SendMessage`'s `to`. **The name is the one that does not last**:
-  it is the running process's, in Claude Code's registry, drawn from the directory afresh at every
-  start unless the session was renamed, and gone when the process is. So it is read at the click
-  and never kept, a session with no engine up has none — the item is off rather than starting one
+  it is the running process's, in Claude Code's registry, and gone when the process is. Claude Code
+  registers the session's title as the name, one it drew up (`nameSource: auto`) as much as one
+  the person chose (`user`), and only a session without a title goes by one drawn from the
+  directory (`derived`, `hukan-58`) — measured on 2.1.354 (2026-12-29); when this item was made a
+  drawn-up title was not the name. So it usually copies what the row says, and stays because that
+  is the address. Two sessions with one title share a name: `ListAgents` tells them apart by a
+  `[ref]` the registry does not carry, so the copy cannot add it. The name is read at
+  the click and never kept, a session with no engine up has none — the item is off rather than starting one
   to read a name off it — and a batch counts the names it will copy, not its rows. The id cannot
   stand in for it: `SendMessage` reads a bare id as a name and matches nothing, and its explicit
   addresses are sockets, which die with the process too. The path is one item rather than the

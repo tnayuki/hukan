@@ -225,9 +225,9 @@ extension WorkspaceWindowController {
   /// One session as `list_sessions` and `get_session` describe it.
   ///
   /// `agentName` is not the desktop app's: it is the name `ListAgents` lists and `SendMessage`
-  /// takes, read off `owners` (Claude Code's registry) because it is the running process's and a
-  /// restart draws a new one. It is what lets an agent that only knows a session by that name find
-  /// the title the person knows it by. A session with no engine up has none.
+  /// takes, read off `owners` (Claude Code's registry) because it is the running process's.
+  /// Claude Code makes it the title once there is one; for a session still going by a name made
+  /// from its directory, it is what lets an agent find the title the person knows it by. A session with no engine up has none.
   private func sessionRow(
     _ session: AgentSession, for caller: AgentSession, family: [AgentSession],
     owners: [UUID: ClaudeSessionStore.SessionOwner]
