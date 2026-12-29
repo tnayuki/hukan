@@ -106,15 +106,28 @@ step, live or replayed. Like a report it never steers a running turn. Interrupti
 ends the turn, but Codex leaves the command's process running to its end (measured with
 `sleep`, 0.178.0).
 
-The composer offers workspace write access (the default) and a read-only sandbox. The
+The composer offers workspace write access (the default), the same with auto-review, and a read-only sandbox. The
 selection persists per session, applies on the next turn and follows a fork. It can be changed
-mid-turn like the model and effort; host tools keep to the sandbox the running turn started with. Both modes
-use on-request approval with the user as reviewer. Command,
+mid-turn like the model and effort; host tools keep to the sandbox the running turn started with. All of them
+use on-request approval, with the user as reviewer except under auto-review. Command,
 file and additional permission requests go to cards. A command approval uses the server's
 `reason` as the heading when present and keeps the literal command and requested access
 visible below it. Grants cover only the requested permissions for this turn.
 The card never selects a persistent policy amendment.
 Unsupported requests and secret questions are refused.
+
+**Auto-review hands the escalations to Codex's own reviewer** (`approvalsReviewer: auto_review`),
+a second agent that approves or denies what would leave the sandbox. It is to Codex what the auto
+mode is to Claude Code, and is chosen the same way: by the person, per session, never the default,
+since it can let through what a person would not. An agent cannot name it — not for a session it
+starts, nor for another through `set_session_permission_mode` — but a session started from one that
+has it inherits it, as Claude Code's modes are inherited. A choice changed mid-turn counts there only
+if it narrows: the running turn cannot hand on what it does not have yet. It covers only what Codex asks: hukan's own
+consent cards, for the browser, machines and other sessions, stay the person's. It is sent with
+every `turn/start`, which is what moves a thread in or out of it without a restart (measured,
+0.179.0). A denial or a timeout is a line in the conversation with the reviewer's reason, which the
+rollout read does not bring back; an approval adds nothing to the command it let run. Codex also sends each verdict as a
+`guardianWarning`, approvals included, which is ignored as the same thing twice.
 
 Each entry in the session's `model/list` carries its own reasoning levels. Window
 restoration gives the header and `/effort` the same choices before the first send.

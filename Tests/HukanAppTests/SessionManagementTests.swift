@@ -371,6 +371,11 @@ final class SessionManagementTests: XCTestCase {
       call(
         f, "set_session_permission_mode", ["session_id": id(target), "mode": "auto"], from: caller
       ).ok)
+    let escalation = call(
+      f, "set_session_permission_mode",
+      ["session_id": id(target), "mode": CodexSandbox.autoReview.rawValue], from: caller)
+    XCTAssertFalse(escalation.ok)
+    XCTAssertNil(caller.pendingGrant, "refused outright, not put to the person as a card")
     XCTAssertFalse(call(f, "set_remote_control", named, from: caller).ok)
     caller.codexSandbox = .readOnly
     XCTAssertFalse(call(f, "archive_session", named, from: caller).ok)

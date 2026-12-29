@@ -2505,13 +2505,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   {
     let mode: PermissionMode
     if caller.engine == .codex {
-      guard caller.codexTurnSandbox == .workspaceWrite, caller.canStart else {
+      guard caller.codexTurnSandbox != .readOnly, caller.canStart else {
         return .failure(.init("This Codex session cannot start another session."))
       }
       guard !request.fork || caller.codexSideFork != nil else {
         return .failure(.init("No current Codex turn to fork from."))
       }
-      if let raw = request.permissionMode, CodexSandbox(rawValue: raw) == nil {
+      if let raw = request.permissionMode, CodexSandbox(agentChoice: raw) == nil {
         return .failure(.init("Choose read-only or workspace-write."))
       }
       mode = .default
@@ -2602,7 +2602,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     session.permissionMode = chosen.mode
     if caller.engine == .codex {
       session.codexSandbox =
-        request.permissionMode.flatMap(CodexSandbox.init(rawValue:)) ?? caller.codexSandbox
+        request.permissionMode.flatMap(CodexSandbox.init(agentChoice:))?
+        .narrower(caller.codexInheritedSandbox) ?? caller.codexInheritedSandbox
       session.codexInitialTitle = request.title
       if request.fork { session.codexFork = caller.codexSideFork }
     } else if request.fork, let anchor = caller.lastRecordUUID {

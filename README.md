@@ -60,8 +60,10 @@ Both agents can see the files saved in that checkout. Use separate worktrees for
 edits.
 
 **Codex.** A row marked Codex uses its own `codex app-server` process. Choose Workspace write
-(the default) or Read-only sandbox in the composer. The setting takes effect on the next
-turn. A command approval shows Codex's question above the full command. A restored
+(the default), Workspace write with auto-review, or Read-only sandbox in the composer. The
+setting takes effect on the next turn. With auto-review, Codex's own reviewer decides what may
+leave the sandbox instead of asking you, and a refusal is noted in the conversation with its
+reason. It can miss things. A command approval shows Codex's question above the full command. A restored
 window remembers each conversation's last model and effort choices, so you can use
 `/effort` before sending the next message. A model switch keeps your chosen level
 when the new model supports it. Send now adds instructions to the active turn.

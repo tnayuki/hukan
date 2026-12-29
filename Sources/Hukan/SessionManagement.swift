@@ -616,7 +616,7 @@ extension WorkspaceWindowController {
       value = effort
       apply = { $0.setEffort(effort) }
     default:
-      guard let raw = call.string("mode"), let mode = CodexSandbox(rawValue: raw) else {
+      guard let raw = call.string("mode"), let mode = CodexSandbox(agentChoice: raw) else {
         return done(.error("Choose read-only or workspace-write."))
       }
       name = "sandbox"
@@ -844,7 +844,7 @@ extension WorkspaceWindowController {
       if caller.engine == .codex {
         // Clearing or rolling back retains the row. Consent was for the thread
         // named on the card, and only while the caller may still act.
-        guard caller.codexTurnSandbox == .workspaceWrite else {
+        guard caller.codexTurnSandbox != .readOnly else {
           return done(.error("This action is unavailable in the read-only sandbox."))
         }
         guard target?.codexThread?.id == threadID, target?.changingCodexConversation != true else {

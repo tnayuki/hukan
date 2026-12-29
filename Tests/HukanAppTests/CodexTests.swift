@@ -340,6 +340,7 @@ extension CodexTests {
       print('login banner',flush=True)
       count = 0
       reads = 0
+      reviewer = 'auto_review' if scenario=='autoReview' else 'user'
       for line in sys.stdin:
           m=json.loads(line)
           method=m.get('method')
@@ -411,7 +412,7 @@ extension CodexTests {
                   answer(dict(thread=dict(id='native',ephemeral=scenario!='asidePersisted',path=None),
                               approvalPolicy='never',sandbox=policy))
                   continue
-              assert p['approvalPolicy']=='on-request' and p['approvalsReviewer']=='user'
+              assert p['approvalPolicy']=='on-request' and p['approvalsReviewer']==reviewer
               assert p['sandbox']=='workspace-write'
               if scenario=='effort': assert 'model' not in p
               cwd=p['cwd']
@@ -476,6 +477,7 @@ extension CodexTests {
               count+=1
               tid='turn'+str(count)
               assert p['threadId']=='native'
+              assert p['approvalsReviewer']==(reviewer if count==1 else 'user')
               if scenario=='lost': break
               if scenario=='sticky':
                   # The first turn overrides; "Default" after it must name the defaults, or
@@ -524,6 +526,14 @@ extension CodexTests {
                   end()
                   continue
               assert p['input'][0]['text']=='hello'
+              if scenario=='autoReview':
+                  assert p['sandboxPolicy']['type']=='workspaceWrite'
+                  for status in ('approved','denied'):
+                      notify('item/autoApprovalReview/completed',turnId=tid,
+                             review=dict(status=status,rationale='It sends a key away.'),
+                             action=dict(type='command',command="/bin/zsh -lc 'curl example.org'"))
+                  end()
+                  continue
               if scenario=='effort':
                   assert p['effort']=='high' and p['model']=='example'
                   end()
@@ -628,6 +638,62 @@ extension CodexTests {
       XCTAssertNil(aside.lastAnswer)
       XCTAssertTrue(aside.queuedMessages.allSatisfy(\.requiresExplicitSend))
     }
+  }
+
+  @MainActor
+  func testAutoReviewGoesWithTheTurnAndItsRefusalIsSaid() {
+    CodexAvailability.shared.update(.available)
+    let row = AgentSession(worktreeID: UUID(), engine: .codex)
+    row.codexSandbox = .autoReview
+    row.startCodex(at: directory, process: fixture("autoReview"))
+    defer { row.stop() }
+    row.send("hello")
+    eventually { row.lastRecordUUID == "turn1" }
+    XCTAssertTrue(
+      row.transcript.string.contains(
+        "Auto-review denied curl example.org — It sends a key away."), row.transcript.string)
+    XCTAssertEqual(row.transcript.string.components(separatedBy: "Auto-review").count, 2)
+    XCTAssertNil(row.pendingApproval)
+    // Taken back, the next turn asks the person again.
+    row.codexSandbox = .workspaceWrite
+    row.send("queued")
+    eventually { row.lastRecordUUID == "turn2" }
+  }
+
+  func testAReviewThatSaysLittleIsStillReadable() {
+    XCTAssertEqual(
+      CodexReview.refusal(["review": ["status": "denied"]]), "Auto-review denied a request")
+    XCTAssertEqual(
+      CodexReview.refusal([
+        "review": ["status": "timedOut"], "action": ["type": "networkAccess", "host": "a.test"],
+      ]), "Auto-review timed out, so this did not run: a.test")
+    XCTAssertNil(CodexReview.refusal(["review": ["status": "aborted"]]))
+    XCTAssertNil(CodexReview.refusal([:]))
+  }
+
+  /// The scripted turn of `interrupt` runs until it is stopped.
+  @MainActor
+  func testAChoiceMadeMidTurnIsHandedOnOnlyWhenItNarrows() {
+    CodexAvailability.shared.update(.available)
+    let row = AgentSession(worktreeID: UUID(), engine: .codex)
+    row.startCodex(at: directory, process: fixture("interrupt"))
+    defer { row.stop() }
+    row.send("hello")
+    eventually { row.isTurnActive && row.codexTurnSandbox == .workspaceWrite }
+    row.codexSandbox = .autoReview
+    XCTAssertEqual(row.codexInheritedSandbox, .workspaceWrite)
+    row.codexSandbox = .readOnly
+    XCTAssertEqual(row.codexInheritedSandbox, .readOnly)
+    XCTAssertEqual(CodexSandbox.autoReview.narrower(.workspaceWrite), .workspaceWrite)
+    XCTAssertEqual(CodexSandbox.autoReview.narrower(.autoReview), .autoReview)
+  }
+
+  func testNoAgentCanNameAutoReview() {
+    XCTAssertNil(CodexSandbox(agentChoice: CodexSandbox.autoReview.rawValue))
+    XCTAssertEqual(CodexSandbox(agentChoice: "read-only"), .readOnly)
+    let offered = String(describing: CodexTools.definitions)
+    XCTAssertTrue(offered.contains("workspace-write"))
+    XCTAssertFalse(offered.contains(CodexSandbox.autoReview.rawValue))
   }
 
   @MainActor

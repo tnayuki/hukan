@@ -1,16 +1,47 @@
 import Foundation
 
 /// The two sandbox levels offered by hukan. Escalation still needs the person's approval.
+/// What the composer offers a Codex session: a sandbox, and who is asked when something has to
+/// leave it.
 enum CodexSandbox: String, CaseIterable {
   case workspaceWrite = "workspace-write"
+  /// The same sandbox, with Codex's own reviewer deciding the escalations instead of the person.
+  case autoReview = "workspace-write-auto-review"
   case readOnly = "read-only"
 
-  var label: String { self == .readOnly ? "Read-only sandbox" : "Workspace write" }
+  /// The one an agent asked for by name. Handing the decisions to the reviewer is the person's to
+  /// choose, so no agent can name it; a session started by one that has it inherits it.
+  init?(agentChoice raw: String) {
+    guard let choice = Self.agentChoices.first(where: { $0.rawValue == raw }) else { return nil }
+    self = choice
+  }
+  static let agentChoices: [CodexSandbox] = [.workspaceWrite, .readOnly]
+
+  /// Whichever of the two leaves less to happen unasked.
+  func narrower(_ other: CodexSandbox) -> CodexSandbox {
+    [.readOnly, .workspaceWrite].first { $0 == self || $0 == other } ?? self
+  }
+
+  var label: String {
+    switch self {
+    case .workspaceWrite: "Workspace write"
+    case .autoReview: "Workspace write, auto-review"
+    case .readOnly: "Read-only sandbox"
+    }
+  }
+
+  /// Codex's `SandboxMode`.
+  var mode: String {
+    self == .readOnly ? Self.readOnly.rawValue : Self.workspaceWrite.rawValue
+  }
+
+  /// Codex's `ApprovalsReviewer`.
+  var reviewer: String { self == .autoReview ? "auto_review" : "user" }
 
   var policy: [String: Any] {
     switch self {
     case .readOnly: return ["type": "readOnly", "networkAccess": false]
-    case .workspaceWrite:
+    case .workspaceWrite, .autoReview:
       return [
         "type": "workspaceWrite", "writableRoots": [String](), "networkAccess": false,
         "excludeTmpdirEnvVar": false, "excludeSlashTmp": false,
@@ -190,10 +221,11 @@ final class CodexSession: SessionRunner {
   }
 
   private func open(resume: CodexThread?, fork: Fork?, asideConfig: Object? = nil) {
-    // Never inherit a Claude permission mode. All escalations come back to this window.
+    // Never inherit a Claude permission mode. Escalations come back to this window, unless the
+    // person gave them to Codex's reviewer.
     var params: Object = [
-      "cwd": directory.path, "approvalPolicy": "on-request", "approvalsReviewer": "user",
-      "sandbox": sandbox.rawValue,
+      "cwd": directory.path, "approvalPolicy": "on-request", "approvalsReviewer": sandbox.reviewer,
+      "sandbox": sandbox.mode,
     ]
     if model != "default" { params["model"] = model }
     let named = model != "default"
@@ -207,7 +239,8 @@ final class CodexSession: SessionRunner {
       if let asideConfig {
         params["ephemeral"] = true
         params["approvalPolicy"] = "never"
-        params["sandbox"] = CodexSandbox.readOnly.rawValue
+        params["approvalsReviewer"] = CodexSandbox.readOnly.reviewer
+        params["sandbox"] = CodexSandbox.readOnly.mode
         params["threadSource"] = "hukan-side-chat"
         params["config"] = asideConfig
         params["developerInstructions"] =
@@ -628,10 +661,13 @@ final class CodexSession: SessionRunner {
           : catalog.first(where: { chosenModel.map($0.matches) == true })?.defaultEffort
       if let chosenEffort { params["effort"] = chosenEffort }
       params["sandboxPolicy"] = sandbox.policy
+      // Said every turn: Codex keeps the last one named for the turns after it.
+      params["approvalsReviewer"] = sandbox.reviewer
       turnSandbox = sandbox
       if sideChat {
         params["environments"] = [Object]()
         params["sandboxPolicy"] = CodexSandbox.readOnly.policy
+        params["approvalsReviewer"] = CodexSandbox.readOnly.reviewer
         params["approvalPolicy"] = "never"
         turnSandbox = .readOnly
       }

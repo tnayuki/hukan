@@ -48,7 +48,7 @@ enum CodexTools {
     var schema = tool.inputSchema
     var fields = schema["properties"] as? Object ?? [:]
     var description = tool.description
-    let sandbox: Object = ["type": "string", "enum": CodexSandbox.allCases.map(\.rawValue)]
+    let sandbox: Object = ["type": "string", "enum": CodexSandbox.agentChoices.map(\.rawValue)]
     switch tool.name {
     case HukanMCP.startSessionTool:
       fields["permission_mode"] = sandbox
@@ -111,7 +111,7 @@ enum CodexTools {
   /// A thread retains its tool definitions across sandbox changes. Enforce the
   /// current turn's restriction here too, including for older saved threads.
   static func allowed(_ call: HukanMCP.Call, sandbox: CodexSandbox) -> Bool {
-    if sandbox == .workspaceWrite { return true }
+    if sandbox != .readOnly { return true }
     if call.server == TurnPlanMCP.serverName || call.server == PullRequestMCP.serverName {
       return true
     }

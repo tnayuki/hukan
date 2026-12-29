@@ -1418,6 +1418,9 @@ final class AgentSession {
     guard isTurnActive, let codex else { return codexSandbox }
     return codex.turnSandbox
   }
+  /// What a session this one starts takes from it. A choice made mid-turn is the next turn's, so it
+  /// cannot widen what this turn hands on; one that narrows it is the person's word already.
+  var codexInheritedSandbox: CodexSandbox { codexTurnSandbox.narrower(codexSandbox) }
   private(set) var lastAnswer: String?
   var isDeleting = false
   var canStart: Bool {
@@ -5470,6 +5473,11 @@ extension AgentSession {
         markTime()
         append(Transcript.render([record]))
       }
+    case "item/autoApprovalReview/completed":
+      guard let refusal = CodexReview.refusal(params) else { return }
+      finishCodexStream()
+      markTime()
+      append(Transcript.note(refusal))
     case "serverRequest/resolved":
       guard let id = params["requestId"], let key = CodexDecision.key(for: id),
         let index = codexRequests.firstIndex(where: { $0.key == key })
