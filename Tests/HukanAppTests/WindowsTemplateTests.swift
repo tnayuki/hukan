@@ -91,6 +91,7 @@ final class WindowsTemplateTests: XCTestCase {
       "Windows\\DriverSearching /v SearchOrderConfig /t REG_DWORD /d 0",
       "Windows\\Device Metadata\" /v PreventDeviceMetadataFromNetwork /t REG_DWORD /d 1",
       "WindowsStore /v AutoDownload /t REG_DWORD /d 2",
+      "Windows Defender Security Center\\Notifications\" /v DisableNotifications /t REG_DWORD /d 1",
     ] {
       XCTAssertTrue(script.contains(value), value)
     }
@@ -115,6 +116,18 @@ final class WindowsTemplateTests: XCTestCase {
     XCTAssertLessThan(
       try XCTUnwrap(script.range(of: "vioser.inf")?.lowerBound),
       try XCTUnwrap(script.range(of: "set R=")?.lowerBound))
+  }
+
+  func testTheFirstLogonTurnsNotificationsOffForTheAccount() {
+    let lines = WindowsTemplateBuilder.setupScript.components(separatedBy: "\r\n")
+    XCTAssertTrue(lines.contains("set C=HKCU\\Software\\Microsoft\\Windows\\CurrentVersion"))
+    for value in [
+      "%C%\\PushNotifications /v ToastEnabled", "/v ScoobeSystemSettingEnabled",
+      "%C%\\ContentDeliveryManager /v %%n", "%C%\\Explorer\\Advanced /v %%n",
+    ] {
+      let line = lines.first { $0.contains(value) } ?? ""
+      XCTAssertTrue(line.contains("/t REG_DWORD /d 0 /f || (echo failed: "), value)
+    }
   }
 
   func testTheBuildIsJudgedByWinPEsRestartAndTheFirstLogonsReport() {

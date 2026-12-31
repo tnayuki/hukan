@@ -636,6 +636,7 @@ an ISO with wimlib, and run on QEMU, both from Homebrew and installed by the cas
 Defender switched off from the start
 — it is the guest's heaviest load while a toolchain installs, and its sample submission would send
 files from the worktree to Microsoft. Windows Update and the Store update only when asked to.
+Notifications are off, and so are Windows' own tips and suggestions.
 It runs on a tab like a macOS machine, with its screen
 and keyboard there, and is saved and resumed the same way; it signs itself in again after a sign-out. The agent's tools work on it as they do
 on a macOS machine, with ⌘ as the Windows key and ⌥ as Alt; a menu takes a moment to draw after it

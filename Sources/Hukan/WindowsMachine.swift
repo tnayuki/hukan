@@ -200,6 +200,9 @@ final class WindowsTemplateBuilder {
     "reg add \"%P%\\Windows\\Device Metadata\" "
       + "/v PreventDeviceMetadataFromNetwork /t REG_DWORD /d 1 /f || goto failed",
     "reg add %P%\\WindowsStore /v AutoDownload /t REG_DWORD /d 2 /f || goto failed",
+    // Windows Security's own, that Defender is off, which come up with every other toast off.
+    "reg add \"%P%\\Windows Defender Security Center\\Notifications\" "
+      + "/v DisableNotifications /t REG_DWORD /d 1 /f || goto failed",
     "reg unload HKLM\\hukansw",
     "bcdboot W:\\Windows /s S: /f UEFI || goto failed",
     "mkdir W:\\Windows\\Panther",
@@ -272,6 +275,23 @@ final class WindowsTemplateBuilder {
       + "/v AutoLogonCount /f",
     "powercfg /change standby-timeout-ac 0 || (echo failed: standby)> %R%",
     "powercfg /change monitor-timeout-ac 0 || (echo failed: monitor)> %R%",
+    // No notifications, and none of Windows' own suggestions: each would come up over an agent's
+    // work and into its screenshots. This account's settings, so they are written as it, and the
+    // service that shows toasts reads its own at the next sign-in, which is every copy's first.
+    "set C=HKCU\\Software\\Microsoft\\Windows\\CurrentVersion",
+    "reg add %C%\\PushNotifications /v ToastEnabled /t REG_DWORD /d 0 /f "
+      + "|| (echo failed: notifications)> %R%",
+    "reg add %C%\\UserProfileEngagement /v ScoobeSystemSettingEnabled /t REG_DWORD /d 0 /f "
+      + "|| (echo failed: suggestions)> %R%",
+    "for %%n in (SoftLandingEnabled SystemPaneSuggestionsEnabled SubscribedContent-310093Enabled "
+      + "SubscribedContent-338388Enabled SubscribedContent-338389Enabled "
+      + "SubscribedContent-338393Enabled SubscribedContent-353694Enabled "
+      + "SubscribedContent-353696Enabled) do "
+      + "reg add %C%\\ContentDeliveryManager /v %%n /t REG_DWORD /d 0 /f "
+      + "|| (echo failed: suggestions)> %R%",
+    "for %%n in (Start_IrisRecommendations Start_AccountNotifications) do "
+      + "reg add %C%\\Explorer\\Advanced /v %%n /t REG_DWORD /d 0 /f "
+      + "|| (echo failed: suggestions)> %R%",
     "(echo done)> %R%",
     "",
   ].joined(separator: "\r\n")

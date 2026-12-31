@@ -415,6 +415,15 @@ and the reasoning behind it; read the file before changing the area it covers.
   organization": what it says is not what it does. What is left is the Store's setup acquisition,
   which installs Windows App Runtime a couple of minutes into each copy's first boot: an app
   added once, not an update, and so not stopped.
+- **A Windows guest shows no notifications**, every app's toasts included, and Windows is told not
+  to offer its own: "finish setting up your device", tips, suggestions and Start's recommendations.
+  Each came up over an agent's work and into its screenshots. They are the account's settings, so
+  the first logon's script writes them as the account, not WinPE. Toasts were measured: with
+  `ToastEnabled` 0 one still showed until the notification service (`WpnUserService`) restarted,
+  and then none did; the script restarts nothing, since the template shuts down after it and each
+  copy signs in anew. **Windows Security's do not heed it** — that Defender is off, some four
+  minutes into a boot, with every other toast stopped — so its policy (`DisableNotifications`) goes
+  in from WinPE with the updates'. The suggestions were set but not waited out.
 - **Windows is downloaded as Microsoft's ESD and made into an ISO here**, because an ISO has no
   address to fetch it from: Microsoft's page issues one per visit, for a day, and refuses scripted
   visitors. The ESD is what the Media Creation Tool fetches, from Microsoft's CDN at a fixed
