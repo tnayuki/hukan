@@ -74,17 +74,16 @@ jobs:
         # The files panel runs Homebrew's ripgrep, which the cask depends on, and its tests run it.
         run: brew list ripgrep >/dev/null 2>&1 || brew install ripgrep
 
-      - name: Zig version
-        id: zig
-        run: echo "version=$(cat GuestAgent/zig-version)" >> "$GITHUB_OUTPUT"
-
       - name: Zig
         # The guest agents are one Zig program (GuestAgent/src), built by the app's own build
         # phase rather than committed; the version is GuestAgent/zig-version, so the runner builds
-        # the same bytes the desk does.
-        uses: mlugg/setup-zig@v2
-        with:
-          version: ${{ steps.zig.outputs.version }}
+        # the same bytes the desk does. From PyPI, whose `zig` is the official download's byte for
+        # byte: Homebrew has only the newest, ziglang.org asks automation to go elsewhere, and
+        # mlugg/setup-zig still runs on Node.js 20, which GitHub is retiring.
+        run: |
+          python3 -m pip install --no-deps --only-binary=:all: --target "$RUNNER_TEMP/zig" \
+            "ziglang==$(cat GuestAgent/zig-version)"
+          echo "$RUNNER_TEMP/zig/ziglang" >> "$GITHUB_PATH"
 
       - name: Guest agent tests
         # Here, where the agents' shared half and the macOS screen run; the Linux and Windows
