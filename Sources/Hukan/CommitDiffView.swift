@@ -109,11 +109,11 @@ extension NSTextLayoutFragment {
     let inset = textView?.textContainerInset.width ?? 0
     let padding = textView?.textContainer?.lineFragmentPadding ?? 0
     let reach = inset + padding
-    let width =
-      textView.map { max(layoutFragmentFrame.width, $0.bounds.width - inset * 2 - padding * 2) }
-      ?? layoutFragmentFrame.width
+    // The band starts `padding` left of the view, so it takes that much more than the view's
+    // width to end at the view's right edge.
+    let width = max(layoutFragmentFrame.width + reach, (textView?.bounds.width ?? 0) + padding)
     return CGRect(
-      x: -layoutFragmentFrame.origin.x - reach, y: 0, width: width + reach,
+      x: -layoutFragmentFrame.origin.x - reach, y: 0, width: width,
       height: layoutFragmentFrame.height)
   }
 }
@@ -333,8 +333,13 @@ final class CommitDiffBodyView: NSView {
   /// A band spans the row, and the text is only as wide as its longest line — so a narrow diff
   /// stretches to the card rather than leaving its bands stopping short of the edge. It only ever
   /// grows, so the frame change this makes re-enters once and finds nothing to do.
+  ///
+  /// To the card less the gutter: the clip view keeps the full width and runs under the numbers,
+  /// so stretching to all of it leaves a diff that fits with a gutter's width to scroll sideways,
+  /// and the start of every line parked under the numbers once it has been.
   @objc private func stretchToCard() {
-    let minimum = scrollView.contentView.bounds.width
+    let clip = scrollView.contentView
+    let minimum = clip.bounds.width - clip.contentInsets.left
     if textView.frame.width < minimum { textView.frame.size.width = minimum }
   }
 

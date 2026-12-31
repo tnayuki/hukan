@@ -55,6 +55,33 @@ final class CommitScrollTests: XCTestCase {
     XCTAssertEqual(spy.received, 1, "a horizontal one is the card's own, and stays")
   }
 
+  /// A diff that fits its card has nothing to scroll sideways. Stretched to the clip view's full
+  /// width, which runs under the gutter, it had exactly a gutter's worth — and a sideways flick
+  /// left the start of every line under the numbers.
+  @MainActor
+  func testADiffThatFitsItsCardDoesNotScrollSideways() throws {
+    let file = Git.CommitFile(
+      path: "a.swift", oldPath: nil, status: .modified, added: 3, removed: 0, isBinary: false)
+    let diff = Git.FileDiff(
+      rows: (1...3).map { .line(old: $0, new: $0, kind: .context, text: "short \($0)") },
+      note: nil, newSource: nil, oldSource: nil)
+    let body = CommitDiffBodyView(diff: CommitDiffLoader.render(diff, file: file))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: .borderless,
+      backing: .buffered, defer: false)
+    window.contentView = body
+    let scrollView = try XCTUnwrap(body.subviews.compactMap { $0 as? NSScrollView }.first)
+    let gutter = try XCTUnwrap(scrollView.verticalRulerView)
+    for width: CGFloat in [400, 250, 700] {
+      window.setContentSize(NSSize(width: width, height: 200))
+      body.layoutSubtreeIfNeeded()
+      XCTAssertEqual(
+        scrollView.documentView?.frame.width ?? 0, width - gutter.ruleThickness, accuracy: 0.5,
+        "the bands reach the card's edge and stop there, at \(width)")
+      XCTAssertTrue(scrollView.isAtLeadingEdge)
+    }
+  }
+
   @MainActor
   private func wheel(deltaY: Int32, deltaX: Int32) throws -> NSEvent {
     let event = CGEvent(
