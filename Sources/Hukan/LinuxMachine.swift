@@ -80,6 +80,9 @@ enum LinuxMachine {
     let console = VZVirtioConsoleDeviceConfiguration()
     console.ports[0] = spicePort
     configuration.consoleDevices = [console]
+    if manifest.sound == true {
+      configuration.audioDevices = [VirtualizationMachine.soundOutput()]
+    }
     if !installing.isEmpty
       || FileManager.default.fileExists(
         atPath: machine.url.appendingPathComponent(LinuxTemplateBuilder.consoleLogName).path)

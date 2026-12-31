@@ -401,6 +401,16 @@ and the reasoning behind it; read the file before changing the area it covers.
   640×480); and a compute loop reading back every round through a save stayed correct throughout,
   fence or none, which is what placed the fault in the blit. The shared node still costs
   disk writes for what Windows puts there; a RAM disk would take them, for that much memory again.
+- **Every machine plays on the Mac's sound output, and none hears its microphone**: an input would
+  have macOS ask the person for theirs, for a guest an agent drives. macOS and Linux guests get
+  Virtualization.framework's virtio sound device. **A Windows guest gets HD Audio**
+  (`intel-hda` with `hda-output`), which Windows on Arm carries a driver for: a 440Hz tone recorded
+  from QEMU came out whole. USB audio works in Windows too, and can be plugged into a running
+  machine, but QEMU cannot save one, so a machine with it could not be suspended. **A machine gets
+  its sound as it boots, and its manifest says so** (`sound`): a saved state resumes only into the
+  devices it was saved with, and Virtualization.framework answers any other set by refusing the
+  state, which would have thrown away every machine suspended before there was sound. Those resume
+  without, and have it from their next boot.
 - **Nothing in a Windows guest updates by itself**: a machine an agent drives was otherwise
   restarted, or shown a prompt over its work, by nobody's choice; checking for updates by hand
   still works. Group Policy's values are written in WinPE, into the registry of a Windows that has

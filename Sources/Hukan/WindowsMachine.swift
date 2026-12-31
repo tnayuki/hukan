@@ -1296,6 +1296,7 @@ final class QEMUMachine: GuestLink {
     let smb = prepareShare()
     sharesWorktree = smb != nil
     connectedDirectory = sharedDirectory
+    machine.giveSound()
     let resuming = FileManager.default.fileExists(atPath: machine.stateURL.path)
     resumedFromSave = resuming
     relayStarted = false
@@ -1421,6 +1422,15 @@ final class QEMUMachine: GuestLink {
       arguments += [
         "-chardev", "socket,id=gpu,path=\(gpuSocket),server=on,wait=off",
         "-device", "virtserialport,bus=serial0.0,nr=3,chardev=gpu,name=\(WindowsGPURelay.portName)",
+      ]
+    }
+    if manifest.sound == true {
+      // HD Audio, which Windows has a driver for on Arm too, and not USB's, which it also has but
+      // QEMU cannot save: a machine with one could not be suspended. Last, so that no other device
+      // moves to another PCI slot.
+      arguments += [
+        "-audiodev", "coreaudio,id=sound,in.voices=0",
+        "-device", "intel-hda,id=hda", "-device", "hda-output,bus=hda.0,audiodev=sound",
       ]
     }
     if resuming { arguments += ["-incoming", "file:\(machine.stateURL.path)"] }

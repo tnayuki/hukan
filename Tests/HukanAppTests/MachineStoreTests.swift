@@ -120,6 +120,35 @@ final class MachineStoreTests: XCTestCase {
     XCTAssertEqual(machine.diskSize, 12)
   }
 
+  func testAMachineGetsSoundAsItBootsButNotAsItResumes() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: url) }
+    var machine = QEMUMachineTests.machine(at: url)
+    try machine.save()
+    // Changed on disk since the copy held here was read.
+    var newer = machine
+    newer.manifest.display = .init(width: 800, height: 600)
+    try newer.save()
+
+    try Data().write(to: machine.stateURL)
+    machine.giveSound()
+    XCTAssertNil(machine.manifest.sound)
+    XCTAssertNil(Machine(url: url)?.manifest.sound)
+
+    try FileManager.default.removeItem(at: machine.stateURL)
+    machine.giveSound()
+    XCTAssertEqual(machine.manifest.sound, true)
+    let saved = try XCTUnwrap(Machine(url: url))
+    XCTAssertEqual(saved.manifest.sound, true)
+    XCTAssertEqual(saved.manifest.display.width, 800)
+
+    // Nothing to write it to, so it runs without.
+    var unwritable = QEMUMachineTests.machine(at: url.appendingPathComponent("gone"))
+    unwritable.giveSound()
+    XCTAssertNil(unwritable.manifest.sound)
+  }
+
   func testCopyHasItsOwnIdentityAndNoSavedState() throws {
     let source = try template()
     let session = UUID()

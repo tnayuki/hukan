@@ -379,6 +379,11 @@ struct MachineManifest: Codable, Equatable {
   /// or drive, only commands (nil means a desktop, as every template before this had).
   var server: Bool? = nil
 
+  /// Whether the machine runs with a sound output, which every one gets as it boots
+  /// (`Machine.giveSound`). Recorded because a saved state resumes only into the devices it was
+  /// saved with: one saved before machines had sound resumes without, and has it from its next boot.
+  var sound: Bool? = nil
+
   static func randomMACAddress() -> String {
     // Locally administered, unicast: the first octet's low bits are 10.
     var bytes = (0..<6).map { _ in UInt8.random(in: 0...255) }
@@ -421,6 +426,20 @@ struct Machine: Equatable {
     try data.write(to: file, options: .atomic)
     // It carries the guest's password, so it is the owner's alone.
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+  }
+
+  /// Give the machine its sound output, unless it is about to resume from a saved state. The
+  /// manifest is read again, since the one held may be older than what is on disk.
+  mutating func giveSound() {
+    guard manifest.sound != true, !FileManager.default.fileExists(atPath: stateURL.path) else {
+      return
+    }
+    // Only once it is written: a machine that ran with sound its manifest does not know of would be
+    // resumed without, and its saved state refused.
+    guard var current = Machine(url: url) else { return }
+    current.manifest.sound = true
+    guard (try? current.save()) != nil else { return }
+    manifest.sound = true
   }
 
   /// How big the guest is told its disk is. The file is sparse, so this is a ceiling, not a cost.

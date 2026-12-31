@@ -44,6 +44,22 @@ final class QEMUMachineTests: XCTestCase {
     XCTAssertEqual(args.filter { $0.contains("dev.hukan.gpu") }.count, 1)
   }
 
+  func testAMachineWithSoundPlaysOnTheMacAndMovesNoOtherDevice() {
+    var machine = Self.machine(at: URL(fileURLWithPath: "/unused-machine"))
+    let silent = QEMUMachine(machine: machine).arguments(resuming: false)
+    XCTAssertFalse(silent.contains { $0.contains("hda") || $0.contains("coreaudio") })
+    machine.manifest.sound = true
+    let args = QEMUMachine(machine: machine).arguments(resuming: false)
+    XCTAssertEqual(
+      Array(args.suffix(6)),
+      [
+        "-audiodev", "coreaudio,id=sound,in.voices=0", "-device", "intel-hda,id=hda", "-device",
+        "hda-output,bus=hda.0,audiodev=sound",
+      ])
+    // QEMU can save no machine with a USB one.
+    XCTAssertFalse(args.contains { $0.contains("usb-audio") })
+  }
+
   func testAGPUMachineSharesAQuarterOfItsRAMInLargePages() {
     XCTAssertEqual(QEMUMachine.gpuMemoryMiB(of: 8192), 2048)
     XCTAssertEqual(QEMUMachine.gpuMemoryMiB(of: 6142), 1534)

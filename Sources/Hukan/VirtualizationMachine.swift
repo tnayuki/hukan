@@ -12,7 +12,7 @@ import Virtualization
 final class VirtualizationMachine: NSObject, VZVirtualMachineDelegate,
   VZVirtioSocketListenerDelegate
 {
-  let machine: Machine
+  private(set) var machine: Machine
   private(set) var vm: VZVirtualMachine? {
     didSet { if vm == nil { releaseGPU() } }
   }
@@ -88,6 +88,7 @@ final class VirtualizationMachine: NSObject, VZVirtualMachineDelegate,
       completion(MachineError("This machine has already been started."))
       return
     }
+    if installing.isEmpty { machine.giveSound() }
     let vm: VZVirtualMachine
     do {
       let configuration =
@@ -401,6 +402,7 @@ final class VirtualizationMachine: NSObject, VZVirtualMachineDelegate,
     let console = VZVirtioConsoleDeviceConfiguration()
     console.ports[0] = spicePort
     configuration.consoleDevices = [console]
+    if manifest.sound == true { configuration.audioDevices = [soundOutput()] }
 
     if let sharedDirectory {
       // The automount tag puts the share at /Volumes/My Shared Files with nothing to run in the
@@ -411,6 +413,16 @@ final class VirtualizationMachine: NSObject, VZVirtualMachineDelegate,
       configuration.directorySharingDevices = [share]
     }
     return configuration
+  }
+
+  /// The Mac's own sound output. No input beside it: a microphone would have macOS ask the person
+  /// for theirs, for a guest an agent drives.
+  static func soundOutput() -> VZVirtioSoundDeviceConfiguration {
+    let output = VZVirtioSoundDeviceOutputStreamConfiguration()
+    output.sink = VZHostAudioOutputStreamSink()
+    let sound = VZVirtioSoundDeviceConfiguration()
+    sound.streams = [output]
+    return sound
   }
 
   /// The framework's own sentence for the limit says nothing about why, and the limit is the

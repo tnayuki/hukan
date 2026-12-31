@@ -608,7 +608,7 @@ suspends it: saved where it was and stopped, which frees one of the two macOS gu
 once without deleting the copy. A stopped machine's menu offers Start in its place. The same menu
 saves it as a new template, which can itself be the source of another. Saving shuts the guest down
 first with its screen left in the tab, so an app that stops to ask about unsaved work is
-answered there.
+answered there. What a machine plays comes out of this Mac's sound output; none has a microphone.
 
 On a Mac with a JIS keyboard the guest types what the keys say — its symbols, and 英数 and かな
 switching between ABC and Japanese input — though a macOS guest only ever sees an ANSI keyboard.
