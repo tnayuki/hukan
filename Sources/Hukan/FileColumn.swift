@@ -500,7 +500,7 @@ final class FileContentViewController: NSViewController {
     guard let worktree, let path else {
       showsImage = false
       textView.isEditable = false
-      scrollView.rulersVisible = true
+      scrollView.keepingLeadingEdge { scrollView.rulersVisible = true }
       savedText = ""
       textView.textStorage?.setAttributedString(
         NSAttributedString(
@@ -510,7 +510,6 @@ final class FileContentViewController: NSViewController {
       return
     }
     let url = Self.fileURL(worktree: worktree, path: path)
-    let restoreOrigin = preservingScroll ? scrollView.contentView.bounds.origin : nil
     DispatchQueue.global(qos: .userInitiated).async {
       let read = Self.read(at: url, path: path)
       DispatchQueue.main.async { [weak self] in
@@ -521,6 +520,10 @@ final class FileContentViewController: NSViewController {
         }
         let isText = read.isText
         let rendered = read.rendered
+        // Where the reader is now, not where they were when the read began: the gutter may have
+        // come, gone or grown a digit since, and the leading edge moved with it.
+        let restoreOrigin = preservingScroll ? self.scrollView.contentView.bounds.origin : nil
+        let wasAtLeadingEdge = self.scrollView.isAtLeadingEdge
         self.showsImage = false
         // What the buffer has to differ from to be worth saving — the text just read, which is
         // what the file holds until this pane writes it. Set before the text lands, since landing
@@ -553,7 +556,8 @@ final class FileContentViewController: NSViewController {
         }
         // A refresh keeps the reader where they were, sideways included; an open starts at
         // the leading edge — which is not x = 0 once a ruler is in the way, see the helper.
-        if let restoreOrigin {
+        if var restoreOrigin {
+          if wasAtLeadingEdge { restoreOrigin.x = self.scrollView.leadingEdgeX }
           self.scrollView.contentView.scroll(to: restoreOrigin)
           self.scrollView.reflectScrolledClipView(self.scrollView.contentView)
         } else {
@@ -637,7 +641,7 @@ final class FileContentViewController: NSViewController {
     textView.isEditable = false
     textView.textStorage?.setAttributedString(NSAttributedString(string: ""))
     SyntaxHighlighting.clear(in: textView)
-    scrollView.rulersVisible = false
+    scrollView.keepingLeadingEdge { scrollView.rulersVisible = false }
     fileBase = Git.FileBase()
     gutter?.lineChanges = Git.LineChanges()
     isDirty = false
@@ -679,9 +683,13 @@ final class FileContentViewController: NSViewController {
       current += 1
     }
     var target = lineRange
+    var isWholeLine = true
     if let term, !term.isEmpty {
       let found = text.range(of: term, options: [.caseInsensitive], range: lineRange)
-      if found.location != NSNotFound { target = found }
+      if found.location != NSNotFound {
+        target = found
+        isWholeLine = false
+      }
     }
     // Trailing newline off the selection, so a whole-line select does not spill onto the next.
     if target.length > 0, text.character(at: target.location + target.length - 1) == 0x0A {
@@ -689,6 +697,9 @@ final class FileContentViewController: NSViewController {
     }
     textView.setSelectedRange(target)
     textView.scrollRangeToVisible(target)
+    // A line wider than the pane cannot be shown whole, and AppKit then stops short of the
+    // leading edge with its first characters under the numbers. A line is read from its start.
+    if isWholeLine { scrollView.scrollToLeadingEdge(y: scrollView.contentView.bounds.origin.y) }
     textView.showFindIndicator(for: target)
   }
 

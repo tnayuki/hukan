@@ -150,4 +150,117 @@ final class EditorGutterLayoutTests: XCTestCase {
     XCTAssertEqual(firstColumn(wideScroll), wideGutter.ruleThickness, accuracy: 0.5)
     _ = scrollView
   }
+
+  // MARK: A file tab, through its real load path
+
+  /// A file tab on a directory of its own; unsized, it is in no window and not laid out.
+  @MainActor
+  private func openTab(_ source: String, sized: Bool = true) throws -> (
+    FileContentViewController, NSScrollView, URL, NSWindow
+  ) {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("hukan-gutter-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("a.txt")
+    try source.write(to: url, atomically: true, encoding: .utf8)
+    let content = FileContentViewController()
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: .borderless,
+      backing: .buffered, defer: false)
+    if sized {
+      window.contentView = content.view
+      content.view.layoutSubtreeIfNeeded()
+    }
+    content.show(worktree: Workspace().addWorktree(root), path: "a.txt")
+    let scrollView = try XCTUnwrap(content.view.subviews.compactMap { $0 as? NSScrollView }.first)
+    return (content, scrollView, url, window)
+  }
+
+  @MainActor
+  private func spin(_ message: String, until condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(10)
+    while !condition(), Date() < deadline {
+      RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+    XCTAssertTrue(condition(), message)
+    // The gutter's own re-measure is a turn of the loop behind the text.
+    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+  }
+
+  @MainActor
+  private func assertAtTheEdge(
+    _ scrollView: NSScrollView, _ message: String, line: UInt = #line
+  ) {
+    XCTAssertEqual(
+      firstColumn(scrollView), scrollView.verticalRulerView?.ruleThickness ?? 0, accuracy: 0.5,
+      message, line: line)
+  }
+
+  private static let wide = (1...220).map { "line \($0) " + long }.joined(separator: "\n")
+
+  /// The ruler leaves for a file that is not text and returns with one that is, and the edge moves
+  /// by the whole strip each time. A refresh kept x = 0 across the return, under the numbers.
+  @MainActor
+  func testTheEdgeSurvivesTheRulerLeavingAndComingBack() throws {
+    let (content, scrollView, url, window) = try openTab(Self.wide)
+    let text = try XCTUnwrap(scrollView.documentView as? NSTextView)
+    spin("the file landed") { text.isEditable }
+    assertAtTheEdge(scrollView, "opened")
+
+    try Data([0x89, 0x50, 0xFF, 0x00]).write(to: url)
+    content.refreshCurrent()
+    spin("the note landed") { !text.isEditable && !scrollView.rulersVisible }
+
+    try Self.wide.write(to: url, atomically: true, encoding: .utf8)
+    content.refreshCurrent()
+    spin("the text came back") { text.isEditable && scrollView.rulersVisible }
+    assertAtTheEdge(scrollView, "the text came back under the numbers")
+    withExtendedLifetime(window) {}
+  }
+
+  /// The edge moving while a refresh is being read: the place found when the read began is the
+  /// old edge, and restoring it put the text under the numbers. The read lands on the main queue,
+  /// so what happens here before the loop turns is always between the two.
+  @MainActor
+  func testAnEdgeMovingDuringARefreshIsStillTheEdge() throws {
+    let (content, scrollView, url, window) = try openTab(Self.wide)
+    let text = try XCTUnwrap(scrollView.documentView as? NSTextView)
+    spin("the file landed") { text.isEditable }
+    scrollView.keepingLeadingEdge { scrollView.rulersVisible = false }
+
+    let changed = "changed\n" + Self.wide
+    try changed.write(to: url, atomically: true, encoding: .utf8)
+    content.refreshCurrent()
+    scrollView.keepingLeadingEdge { scrollView.rulersVisible = true }
+    assertAtTheEdge(scrollView, "the edge moved while the read was out")
+
+    spin("the refresh landed") { text.string == changed }
+    assertAtTheEdge(scrollView, "the refresh restored the old edge")
+    withExtendedLifetime(window) {}
+  }
+
+  /// A tab whose file lands before the pane has a size.
+  @MainActor
+  func testAFileLandingBeforeThePaneIsLaidOutStartsAtTheEdge() throws {
+    let (content, scrollView, _, window) = try openTab(Self.wide, sized: false)
+    let text = try XCTUnwrap(scrollView.documentView as? NSTextView)
+    spin("the file landed") { text.isEditable }
+    window.contentView = content.view
+    content.view.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    assertAtTheEdge(scrollView, "the first layout left the text under the numbers")
+  }
+
+  /// Revealing a whole line wider than the pane: AppKit stopped short of the edge.
+  @MainActor
+  func testRevealingALongLineShowsItsStart() throws {
+    let (content, scrollView, _, window) = try openTab(Self.wide)
+    let text = try XCTUnwrap(scrollView.documentView as? NSTextView)
+    spin("the file landed") { text.isEditable }
+    content.reveal(line: 120, term: nil)
+    XCTAssertGreaterThan(scrollView.contentView.bounds.origin.y, 0, "it went to the line")
+    assertAtTheEdge(scrollView, "the line's start is under the numbers")
+    withExtendedLifetime(window) {}
+  }
 }

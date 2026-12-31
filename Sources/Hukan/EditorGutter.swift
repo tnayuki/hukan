@@ -64,6 +64,15 @@ extension NSScrollView {
 
   /// Whether the document's leading edge is the leftmost thing on screen.
   var isAtLeadingEdge: Bool { abs(contentView.bounds.origin.x - leadingEdgeX) < 0.5 }
+
+  /// Make a change that moves the leading edge — the ruler shown, hidden or resized — and take a
+  /// view sitting at that edge along. AppKit moves the edge and leaves the bounds where they were,
+  /// which is a strip's width of every line under the numbers.
+  func keepingLeadingEdge(_ change: () -> Void) {
+    let followEdge = isAtLeadingEdge
+    change()
+    if followEdge { scrollToLeadingEdge(y: contentView.bounds.origin.y) }
+  }
 }
 
 /// The source pane's gutter: line numbers, with the file's uncommitted changes beside them.
@@ -184,11 +193,11 @@ final class EditorGutter: NSRulerView {
     // with the first character of every line under the numbers — which is what a file crossing
     // a hundred lines did, its gutter growing after the text had already landed and been
     // scrolled to what was the edge at the time.
-    let followEdge = scrollView?.isAtLeadingEdge ?? false
-    ruleThickness = thickness
-    if followEdge, let scrollView {
-      scrollView.scrollToLeadingEdge(y: scrollView.contentView.bounds.origin.y)
+    guard let scrollView else {
+      ruleThickness = thickness
+      return
     }
+    scrollView.keepingLeadingEdge { ruleThickness = thickness }
   }
 
   override func drawHashMarksAndLabels(in rect: NSRect) {
