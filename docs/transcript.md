@@ -61,8 +61,10 @@ and the reasoning behind it; read the file before changing the area it covers.
   inherited lines keep their original times (measured on Claude Code 2.1.354), so they stay.
 - **A Markdown path in a conversation opens on the desk.** A click resolves the destination
   against the session's current checkout, using the same lookup as a right-click on a path.
-  An absolute path also works outside the checkout. A Command-click sends the file URL to
-  macOS. A Markdown file preview keeps its own rules for paths relative to that document.
+  An absolute path also works outside the checkout. A destination in angle brackets is read
+  without them: that is how Codex writes a path with a space, and every scratch directory has
+  one. A bare `file:///` address is a link by the same rule as a bare web address. A
+  Command-click sends the file URL to macOS. A Markdown file preview keeps its own rules for paths relative to that document.
   A standalone Markdown image with an absolute local path or file URL can show a thumbnail.
   The thumbnail fits the column and copies as the original Markdown. Inline images, missing
   files and remote images use the label or filename. Rendering a message never fetches a

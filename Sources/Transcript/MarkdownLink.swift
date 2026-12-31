@@ -15,11 +15,32 @@ struct MarkdownLink {
     guard let close = Self.closing("]", for: "[", in: body), body[close...].hasPrefix("](")
     else { return nil }
     let target = body[close...].dropFirst(2)
-    guard let last = Self.closing(")", for: "(", in: target) else { return nil }
+    let destination: Substring
+    let last: String.Index
+    if let bracketed = Self.bracketed(target) {
+      (destination, last) = bracketed
+    } else {
+      guard let end = Self.closing(")", for: "(", in: target) else { return nil }
+      (destination, last) = (target[..<end], end)
+    }
     label = body[..<close]
-    url = URL(string: String(target[..<last]))
+    url = URL(string: String(destination))
     isImage = image
     end = target.index(after: last)
+  }
+
+  /// `(</Users/me/Application Support/a.png>)`: Markdown's spelling for a destination with a space
+  /// in it, which is how Codex writes one. The angle brackets are not part of the address, and
+  /// parentheses between them need no partner. A second `<` means the first was never closed, and
+  /// the `>` ahead belongs to another link on the line.
+  private static func bracketed(_ target: Substring) -> (Substring, String.Index)? {
+    guard target.first == "<",
+      let close = target.dropFirst().firstIndex(where: { "<>".contains($0) || $0.isNewline }),
+      target[close] == ">"
+    else { return nil }
+    let last = target.index(after: close)
+    guard last < target.endIndex, target[last] == ")" else { return nil }
+    return (target[target.index(after: target.startIndex)..<close], last)
   }
 
   /// Brackets in the label and parentheses in the filename belong to the link. An escaped

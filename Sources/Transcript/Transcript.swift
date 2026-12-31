@@ -846,11 +846,14 @@ public enum Transcript {
       // writes least — `gh pr create` answers with a naked URL, and so does the sentence that
       // reports it — so the most valuable address in the transcript was plain black text.
       //
-      // The rule stays narrow so it stays explicable: an explicit `http(s)://`, running to the
-      // first space, with trailing sentence punctuation handed back. No `www.`-style guessing,
-      // which is what would start turning `foo.bar` inside a snippet blue. Code spans return
-      // above this and fenced blocks never reach `styled` at all, so neither can be touched.
-      if style.link == nil, rest.hasPrefix("http://") || rest.hasPrefix("https://") {
+      // The rule stays narrow so it stays explicable: an explicit `http(s)://`, or `file:///` for
+      // a file on this Mac, running to the first space, with trailing sentence punctuation handed
+      // back. No `www.`-style guessing, which is what would start turning `foo.bar` inside a
+      // snippet blue. Code spans return above this and fenced blocks never reach `styled` at all,
+      // so neither can be touched.
+      if style.link == nil,
+        ["http://", "https://", "file:///"].contains(where: { rest.hasPrefix($0) })
+      {
         let end = autolinkEnd(of: rest)
         if end > rest.startIndex, let url = URL(string: String(rest[rest.startIndex..<end])) {
           flush()

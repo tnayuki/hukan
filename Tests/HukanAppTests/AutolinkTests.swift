@@ -41,6 +41,33 @@ final class AutolinkTests: XCTestCase {
     }
   }
 
+  func testABareFileURLBecomesALink() {
+    let found = links(Transcript.markdown("Saved to file:///tmp/my_shot_(2).png.\n"))
+    XCTAssertEqual(found.map { $0.0 }, ["file:///tmp/my_shot_(2).png"])
+    XCTAssertEqual(found.first?.1.markdownFilePath, "/tmp/my_shot_(2).png")
+    // Another machine's file, and one quoted as code, are not followed.
+    XCTAssertTrue(links(Transcript.markdown("file://server/a.png `file:///tmp/a.png`\n")).isEmpty)
+  }
+
+  func testAngleBracketsAroundADestinationAreNotPartOfIt() {
+    for (target, path) in [
+      ("</tmp/Application Support/a.mp4>", "/tmp/Application Support/a.mp4"),
+      ("</tmp/a b (1.png>", "/tmp/a b (1.png"),
+      ("<file:///tmp/Application%20Support/a.mp4>", "/tmp/Application Support/a.mp4"),
+      ("</tmp/a b.swift:12>", "/tmp/a b.swift:12"),
+    ] {
+      let rendered = Transcript.markdown("See [it](\(target)), done.")
+      XCTAssertEqual(rendered.string, "See it, done.\n")
+      XCTAssertEqual(links(rendered).map { $0.1.markdownFilePath }, [path], "in: \(target)")
+    }
+  }
+
+  func testAnUnclosedAngleBracketLeavesTheNextLinkAlone() {
+    let rendered = Transcript.markdown("[a](<draft) and [b](</tmp/a file>)")
+    XCTAssertEqual(rendered.string, "a and b\n")
+    XCTAssertEqual(links(rendered).last?.1.markdownFilePath, "/tmp/a file")
+  }
+
   func testMarkdownLinksAreUntouched() {
     let found = links(Transcript.markdown("A [link](https://example.com) here\n"))
     XCTAssertEqual(found.count, 1)

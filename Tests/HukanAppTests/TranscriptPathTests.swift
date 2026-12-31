@@ -218,6 +218,14 @@ final class TranscriptPathTests: XCTestCase {
       XCTAssertEqual(opened.last, model)
     }
     XCTAssertEqual(opened.count, 3)
+    let spaced = root.appendingPathComponent("Application Support.txt").standardizedFileURL
+    try "x\n".write(to: spaced, atomically: true, encoding: .utf8)
+    for source in ["[x](<\(spaced.path)>)", spaced.absoluteString] {
+      let text = Transcript.markdown(source)
+      let url = try XCTUnwrap(text.attribute(.link, at: 0, effectiveRange: nil) as? URL)
+      XCTAssertTrue(view.follow(url, at: 0, event: nil))
+      XCTAssertEqual(opened.popLast(), spaced)
+    }
     let missing = try XCTUnwrap(URL(string: "missing.png"))
     XCTAssertFalse(view.follow(missing, at: 0, event: nil))
     XCTAssertTrue(external.isEmpty)

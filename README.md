@@ -348,8 +348,8 @@ typed instead, or to open it in Safari. A link in the transcript opens here rath
 default browser, ⌘-click sends it out, and a bare URL is a link (code, quoted or fenced, is not).
 Right-clicking one offers both of those and copying its address, and so does right-clicking a
 URL inside code, which a click still does not follow.
-A Markdown link to a local file opens it on the desk. A Markdown image on a line of its
-own shows a clickable thumbnail when it names a local picture by absolute path or file URL.
+A Markdown link to a local file, or a bare `file:///` address, opens it on the desk. A Markdown
+image on a line of its own shows a clickable thumbnail when it names a local picture by absolute path or file URL.
 Other images show a link with the description or filename. Web images load only when you
 follow the link.
 When Codex inspects a local image, a thumbnail appears under *View image*. Click it to
