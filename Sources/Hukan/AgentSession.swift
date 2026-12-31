@@ -1176,6 +1176,8 @@ final class AgentSession {
 
   /// Whether the window holding this session has it archived — set by the workspace it is in.
   var isArchivedHere: (() -> Bool)?
+  /// The row holds another Codex thread now, which its archive has yet to be filed for.
+  var onCodexThreadSwitched: (() -> Void)?
 
   /// Forget the plan with the conversation it was the plan of — and its wrap-up.
   private func forgetPlan() {
@@ -1347,12 +1349,22 @@ final class AgentSession {
   var previousCodexThreads: [CodexThread] = [] {
     didSet { if oldValue != previousCodexThreads { onNoteChange?() } }
   }
+  /// An archiving, or its undoing, that the engine's own store does not hold yet: Codex has not
+  /// answered, its reader is down, or there is no transcript to put Claude Code's mark beside.
+  /// The note keeps it until then (`Workspace.fileArchive`).
+  var pendingArchive: Bool? {
+    didSet { if oldValue != pendingArchive { onNoteChange?() } }
+  }
+  /// How many forks have the row's archived thread unarchived while they read it
+  /// (`Workspace.forkLiftChanged`). The row stays on that thread until the last is through, which
+  /// is what puts it back.
+  var codexForkLifts = 0
   private(set) var changingCodexConversation = false
   private var codexRollback: CodexSession?
   var canChangeCodexConversation: Bool {
     engine == .codex && !isSideChat && !isWorking && !isDeleting && !isHeldElsewhere
       && !readingCodex && !changingCodexConversation && queuedMessages.isEmpty
-      && (codex?.isThreadIdle ?? true) && pendingStop == nil
+      && (codex?.isThreadIdle ?? true) && pendingStop == nil && codexForkLifts == 0
   }
   var canClearCodex: Bool { canChangeCodexConversation && codexThread != nil }
   var codexFork: CodexSession.Fork?
@@ -1894,6 +1906,8 @@ final class AgentSession {
       if let previous { self.previousCodexThreads.append(previous) }
       self.startOver()
       self.codexThread = next
+      // The row stays where it is, whatever Codex has the thread it now holds down as.
+      self.pendingArchive = self.isArchivedHere?() == true
       self.title = next?.title
       self.openingThread = nil
       self.codexFork = nil
@@ -1912,6 +1926,7 @@ final class AgentSession {
       self.isDetached = next != nil
       self.state = .idle
       self.changingCodexConversation = false
+      self.onCodexThreadSwitched?()
       if next != nil, let home = self.lastKnownWorktree { self.loadHistoryIfNeeded(at: home) }
       self.onStateChange?()
     }
@@ -4157,7 +4172,12 @@ final class AgentSession {
       finish()
       return
     }
-    pendingStop = finish
+    // Whoever asked first is still owed theirs.
+    let earlier = pendingStop
+    pendingStop = {
+      earlier?()
+      finish()
+    }
     stop()
   }
 

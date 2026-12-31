@@ -24,6 +24,9 @@ final class Workspace {
           guard let self, let session else { return false }
           return self.archivedSessionIDs.contains(session.id)
         }
+        session.onCodexThreadSwitched = { [weak self, weak session] in
+          if let session { self?.fileArchive(session) }
+        }
       }
       notesChanged()
     }
@@ -80,6 +83,7 @@ final class Workspace {
   var sessionsRegistryWatcher: DirectoryWatcher?
   var codexDiscovery: CodexDiscovery?
   var incomingCodexThreads = Set<String>()
+  private var forkLifts: NSObjectProtocol?
   var onCodexAccountUsage: ((CodexUsage) -> Void)?
   /// XCTest supplies its own CLI fixture when exercising discovery.
   var codexReaderProcess: (() -> Process)? =
@@ -297,9 +301,9 @@ final class Workspace {
   var collapsedRepositories: Set<String> = []
   var expandedArchives: Set<String> = []
 
-  /// The sessions you archived — put below the fold because you are done with them. A decision
-  /// of yours that nothing on disk records, so it is kept with the session's notes
-  /// (`SessionNotesStore`) and read back into this set as discovery builds each session.
+  /// The sessions you archived — put below the fold because you are done with them. The engine
+  /// keeps the mark, where its other clients read it (`fileArchive`), and it is read back into
+  /// this set as discovery builds each session.
   ///
   /// Archiving is not deleting: the transcript stays exactly where Claude Code wrote it, and the
   /// session comes back the moment you unarchive it. Compare `deleteSession`, which unlinks the
@@ -341,15 +345,46 @@ final class Workspace {
     for session in archived ? withSettledSideSessions(sessions) : sessions {
       if archived {
         guard canArchive(session) else { continue }
-        session.stop()
+        moved = archivedSessionIDs.insert(session.id).inserted || moved
+        // Recorded now, so a quit before the engine is gone keeps it, and again once it is: the
+        // engine writes on its way out, and Codex archives no thread that still has a writer.
+        fileArchive(session)
+        if session.hasLiveEngine {
+          session.stop { [weak self, weak session] in
+            guard let self, let session, self.archivedSessionIDs.contains(session.id) else {
+              return
+            }
+            self.fileArchive(session, restamp: true)
+          }
+        } else {
+          session.stop()
+        }
         // Put away is answered: its next-step box, and any question it stopped on, go with it.
         session.dismissNextStep()
-        moved = archivedSessionIDs.insert(session.id).inserted || moved
-      } else {
-        moved = archivedSessionIDs.remove(session.id) != nil || moved
+      } else if archivedSessionIDs.remove(session.id) != nil {
+        moved = true
+        fileArchive(session)
       }
     }
     return moved
+  }
+
+  /// Hand the engine's own store whether `session` is archived. What it does not take stays with
+  /// the session's note (`AgentSession.pendingArchive`) and is offered again: Claude Code's when
+  /// discovery next builds the row, Codex's with each list its reader brings back.
+  func fileArchive(_ session: AgentSession, restamp: Bool = false) {
+    let archived = archivedSessionIDs.contains(session.id)
+    switch session.engine {
+    case .claude:
+      let filed =
+        transcriptHome(of: session).map {
+          ClaudeSessionStore.setArchived(archived, id: session.id, worktree: $0, restamp: restamp)
+        } ?? false
+      session.pendingArchive = filed ? nil : archived
+    case .codex:
+      session.pendingArchive = archived
+      codexDiscovery?.fileArchive(session)
+    }
   }
 
   /// What `session`'s task card lists (`AgentSession.listedTasks`), a step handed to a side
@@ -560,7 +595,17 @@ final class Workspace {
     }
   }
 
-  init() {}
+  init() {
+    forkLifts = NotificationCenter.default.addObserver(
+      forName: CodexSession.forkLiftChanged, object: nil, queue: nil
+    ) { [weak self] in
+      if let lift = $0.object as? CodexSession.ForkLift { self?.forkLiftChanged(lift) }
+    }
+  }
+
+  deinit {
+    if let forkLifts { NotificationCenter.default.removeObserver(forkLifts) }
+  }
 
   func worktree(id: UUID) -> Worktree? { worktrees.first { $0.id == id } }
   func sessions(inWorktree worktreeID: UUID) -> [AgentSession] {
@@ -1962,12 +2007,14 @@ extension Workspace {
       codex = SessionNote.Codex(
         directory: directory, thread: session.codexThread,
         sandbox: session.codexSandbox.rawValue,
-        previous: session.previousCodexThreads.isEmpty ? nil : session.previousCodexThreads)
+        previous: session.previousCodexThreads.isEmpty ? nil : session.previousCodexThreads,
+        archived: session.pendingArchive == nil && archivedSessionIDs.contains(session.id)
+          ? true : nil)
     }
     return SessionNote(
       tags: session.tags.isEmpty ? nil : session.tags,
       pullRequests: session.pullRequests.isEmpty ? nil : session.pullRequests,
-      archived: archivedSessionIDs.contains(session.id) ? true : nil,
+      pendingArchive: session.pendingArchive,
       instructedAt: session.lastInstructedAt == .distantPast ? nil : session.lastInstructedAt,
       origin: session.origin.map {
         SessionNote.Origin(
@@ -1989,8 +2036,12 @@ extension Workspace {
   /// window has seen. It used to be the key outright, and it moves for reasons that are not
   /// instructions: the agent's own output, and the `last-prompt` line a quitting engine appends,
   /// which re-stamps every attached session within the same second and so reshuffled the day's
-  /// rows on every restart.
-  func applyNote(to session: AgentSession, inRepository repository: String?, fallback: Date) {
+  /// rows on every restart. `transcripts` is the checkout a Claude Code session's transcript is
+  /// filed under, where its archive mark is.
+  func applyNote(
+    to session: AgentSession, inRepository repository: String?, fallback: Date,
+    transcripts: URL? = nil
+  ) {
     let note = repository.flatMap { notes.note(for: session.id, inRepository: $0) } ?? SessionNote()
     if session.engine == .codex { session.previousCodexThreads = note.codex?.previous ?? [] }
     if let sandbox = note.codex?.sandbox.flatMap(CodexSandbox.init(rawValue:)) {
@@ -2010,7 +2061,38 @@ extension Workspace {
     }
     session.previousConversationIDs = note.previousConversations ?? []
     session.lastInstructedAt = note.instructedAt ?? fallback
-    if note.archived == true {
+    session.pendingArchive = note.pendingArchive ?? note.archived
+    if session.engine == .codex {
+      showArchived(session.pendingArchive ?? note.codex?.archived ?? false, session)
+    } else if let transcripts {
+      // A mark already there was made since an earlier version's note, and stands.
+      if note.pendingArchive == nil,
+        ClaudeSessionStore.isArchived(id: session.id, worktree: transcripts) != nil
+      {
+        session.pendingArchive = nil
+      }
+      readArchive(of: session, transcripts: transcripts)
+    } else {
+      showArchived(session.pendingArchive ?? false, session)
+    }
+  }
+
+  /// Take a Claude Code session's archive from its mark, which the person may have changed in
+  /// another client. A decision still waiting to be filed is offered again and stands meanwhile.
+  func readArchive(of session: AgentSession, transcripts: URL) {
+    guard let pending = session.pendingArchive else {
+      let filed = ClaudeSessionStore.isArchived(id: session.id, worktree: transcripts)
+      return showArchived(filed ?? false, session)
+    }
+    showArchived(pending, session)
+    if ClaudeSessionStore.setArchived(pending, id: session.id, worktree: transcripts) {
+      session.pendingArchive = nil
+    }
+  }
+
+  func showArchived(_ archived: Bool, _ session: AgentSession) {
+    guard archivedSessionIDs.contains(session.id) != archived else { return }
+    if archived {
       archivedSessionIDs.insert(session.id)
     } else {
       archivedSessionIDs.remove(session.id)
@@ -2032,6 +2114,8 @@ extension Workspace {
     }
     if selectedSessionID == old { selectedSessionID = new }
     if archivedSessionIDs.remove(old) != nil { archivedSessionIDs.insert(new) }
+    // The conversation gone to may carry a mark from when it was last the row's.
+    fileArchive(session)
     if collapsedFamilies.remove(old.uuidString) != nil {
       collapsedFamilies.insert(new.uuidString)
     }

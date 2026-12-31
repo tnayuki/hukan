@@ -46,6 +46,7 @@ enum CodexCatalog {
     let instructed: Date?
     let hasName: Bool
     var modelSource: ModelSource?
+    var archived = false
   }
 
   /// Fetch the complete roster before publishing it. A stopped thread's
@@ -99,10 +100,11 @@ enum CodexCatalog {
     var entries: [Entry] = []
     var cursors = Set<String>()
     let directories = roots.sorted()
-    func page(_ cursor: String?) {
+    // One answer holds either the archived threads or the others, never both.
+    func page(_ cursor: String?, archived: Bool) {
       var params: Object = [
         "cwd": directories, "sourceKinds": sources, "currentAccountOnly": true,
-        "archived": false, "useStateDbOnly": true, "modelProviders": [String](),
+        "archived": archived, "useStateDbOnly": true, "modelProviders": [String](),
         "limit": 100, "sortKey": "updated_at",
       ]
       params["cursor"] = cursor
@@ -132,15 +134,19 @@ enum CodexCatalog {
             Entry(
               thread: thread, updated: updated ?? .distantPast,
               instructed: instructed, hasName: name?.isEmpty == false,
-              modelSource: modelSource)
+              modelSource: modelSource, archived: archived)
           )
         }
-        guard let next = value["nextCursor"] as? String else { return done(entries) }
+        guard let next = value["nextCursor"] as? String else {
+          guard !archived else { return done(entries) }
+          cursors.removeAll()
+          return page(nil, archived: true)
+        }
         guard !next.isEmpty, cursors.insert(next).inserted else { return done(nil) }
-        page(next)
+        page(next, archived: archived)
       }
     }
-    page(nil)
+    page(nil, archived: false)
   }
 
   /// A different server reports notLoaded even for a live thread. On macOS F_GETLK sees

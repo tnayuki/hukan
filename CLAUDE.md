@@ -40,7 +40,7 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
   showing; deleting the last conversation in a directory deletes it, archiving keeps it.
 - **Open Recent and the session notes are hukan's two stores outside a window.** Open Recent is
   a list of repository paths, not a dimmed row on the rail, since a closed repository has nothing
-  to say. The notes are what a row says that nothing else records — tags, archive, order — one
+  to say. The notes are what a row says that nothing else records — tags, order — one
   file per repository, since a window closing or failing to restore must not take them.
 - **Where a session is, is read off `EnterWorktree`/`ExitWorktree`** — or off the engine's answer
   to a move the person asks it for (`set_cwd` or `thread/settings/update`) — and the system prompt
@@ -53,8 +53,8 @@ outbound list is in `docs/updates.md`, and the guarded verbs in `docs/testing.md
 - **A desk is a session's, not a worktree's.** Its file tabs follow the session into another
   checkout — except a tab holding an unsaved edit, which stays on the buffer it was typed into;
   a file the new checkout lacks closes. No session, no desk.
-- **Master data lives where it already is.** git owns worktrees, each CLI owns its threads and
-  transcripts. hukan stores open repositories, UI state and the session notes — the composer
+- **Master data lives where it already is.** git owns worktrees, each CLI owns its threads,
+  transcripts and which of them are archived. hukan stores open repositories, UI state and the session notes — the composer
   choices the engine forgets across `--resume` among them — and never writes a transcript.
 - **What the engine knows, the engine is asked — over the stream, never by sending a message.**
   A probe must not be a turn. What the engine spells, hukan shows as it arrives.

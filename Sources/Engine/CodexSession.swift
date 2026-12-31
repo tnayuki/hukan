@@ -168,6 +168,7 @@ final class CodexSession: SessionRunner {
     server.onExit = { [weak self] status in
       guard let self else { return }
       self.stopping = true
+      self.endForkLift()
       self.recoverUnsent()
       self.finishMove(.rejected(reason: "stopped", message: "Codex stopped during the move."))
       self.onExit?(status)
@@ -220,7 +221,11 @@ final class CodexSession: SessionRunner {
     }
   }
 
-  private func open(resume: CodexThread?, fork: Fork?, asideConfig: Object? = nil) {
+  /// `unarchived` is the second try, after `liftArchive`: true when the thread was archived until
+  /// then, false when that was not what stood in the way.
+  private func open(
+    resume: CodexThread?, fork: Fork?, asideConfig: Object? = nil, unarchived: Bool? = nil
+  ) {
     // Never inherit a Claude permission mode. Escalations come back to this window, unless the
     // person gave them to Codex's reviewer.
     var params: Object = [
@@ -257,8 +262,22 @@ final class CodexSession: SessionRunner {
     }
     server.request(method, params) { [weak self] result in
       guard let self, !self.stopping else { return }
+      if unarchived != nil { self.endForkLift() }
       switch result {
-      case .failure(let failure): self.fail(failure.message)
+      case .failure(let failure):
+        guard unarchived == nil, let id = resume?.id ?? fork?.threadID else {
+          return self.fail(failure.message)
+        }
+        if fork != nil { self.beginForkLift(id) }
+        self.liftArchive(id) { [weak self] lifted in
+          guard let self else { return }
+          self.forkLift?.lifted = lifted
+          guard !self.stopping else { return }
+          if !lifted { self.endForkLift() }
+          // A resume is tried again either way: the window's reader may have just unarchived it.
+          guard lifted || resume != nil else { return self.fail(failure.message) }
+          self.open(resume: resume, fork: fork, asideConfig: asideConfig, unarchived: lifted)
+        }
       case .success(let response):
         guard let payload = response["thread"] as? Object,
           let id = payload["id"] as? String, !id.isEmpty,
@@ -287,6 +306,38 @@ final class CodexSession: SessionRunner {
           self.ready(thread, model: model)
         }
       }
+    }
+  }
+
+  /// A fork only reads the archived thread, so it goes back where the person put it. That is not
+  /// left to this process, which can be stopped at any point of it: the window holding the thread
+  /// is told before it is touched and again once it may be put back (`Workspace.forkLiftChanged`).
+  static let forkLiftChanged = Notification.Name("CodexForkLiftChanged")
+  struct ForkLift {
+    let threadID: String
+    var lifted = false
+    var ended = false
+  }
+  private var forkLift: ForkLift?
+
+  private func beginForkLift(_ id: String) {
+    let lift = ForkLift(threadID: id)
+    forkLift = lift
+    NotificationCenter.default.post(name: Self.forkLiftChanged, object: lift)
+  }
+
+  private func endForkLift() {
+    guard var lift = forkLift else { return }
+    forkLift = nil
+    lift.ended = true
+    NotificationCenter.default.post(name: Self.forkLiftChanged, object: lift)
+  }
+
+  /// Codex neither resumes nor forks an archived thread, whoever archived it. Asked only once it
+  /// has refused, and answered false for a thread that was not archived.
+  private func liftArchive(_ id: String, done: @escaping (Bool) -> Void) {
+    server.request("thread/unarchive", ["threadId": id]) { result in
+      if case .success = result { done(true) } else { done(false) }
     }
   }
 

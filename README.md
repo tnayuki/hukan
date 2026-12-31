@@ -73,7 +73,8 @@ The rail also finds interactive Codex threads started elsewhere at the root of a
 checkout once the CLI indexes them. You can read along while another process holds a thread and continue
 after it releases the thread. With the CLI missing, known threads keep their
 notes and scratch folders, and the recorded file can supply a text preview. A thread's
-complete history, including inherited turns, comes from the CLI. Archive stays local.
+complete history, including inherited turns, comes from the CLI. Archiving a session archives
+its thread in Codex.
 Delete asks Codex to delete the thread and its spawned subagents. Codex uses forks for
 temporary read-only side chats and rollback. Mods and Remote Control require Claude Code.
 
@@ -694,7 +695,8 @@ holds it, ordered by when you last instructed them, each row saying how long ago
 you are done with into a folded section at the foot of the repository's rows, whichever worktree
 they were in. It stops the
 agent, the way *Stop Session* does, and destroys nothing: the transcript stays exactly where it
-was, *Unarchive* brings the row back, and the next message resumes it. A session
+was, *Unarchive* brings the row back, and the next message resumes it. The archive is Claude
+Code's or Codex's own, so other clients that read it see the same sessions put away. A session
 that starts working or asks for you comes back out on its own, so nothing waiting on you is ever
 hidden — and one you send a message to leaves the fold for good, since instructing a session is
 deciding you are not done with it. Several rows can be selected at once, so a batch of finished attempts is one gesture. A

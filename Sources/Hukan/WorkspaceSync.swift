@@ -59,13 +59,16 @@ extension Workspace {
           if let existing = known.removeValue(forKey: entry.id) {
             // Already live/known — keep its current mode/effort (may hold a live change).
             session = existing
+            if !existing.isRunning { readArchive(of: existing, transcripts: worktree) }
           } else {
             session = AgentSession(id: entry.id, worktreeID: owner.id, isDetached: true)
             applyRestoredPrefs(to: session)
             // `updatedAt` is "when this last emitted", which the transcript's mtime does
             // answer. The rail's key is not that question (see `applyNote`).
             session.updatedAt = entry.modified
-            applyNote(to: session, inRepository: owner.repositoryID, fallback: entry.modified)
+            applyNote(
+              to: session, inRepository: owner.repositoryID, fallback: entry.modified,
+              transcripts: worktree)
           }
           session.worktreeID = owner.id
           // Found under a worktree git lists, so whatever it once stood in, it stands here now.
@@ -95,11 +98,14 @@ extension Workspace {
       let session: AgentSession
       if let existing = known.removeValue(forKey: id) {
         session = existing
+        if !existing.isRunning { readArchive(of: existing, transcripts: mark.worktree.url) }
       } else {
         session = AgentSession(id: id, worktreeID: main.id, isDetached: true)
         applyRestoredPrefs(to: session)
         session.updatedAt = entry.modified
-        applyNote(to: session, inRepository: main.repositoryID, fallback: entry.modified)
+        applyNote(
+          to: session, inRepository: main.repositoryID, fallback: entry.modified,
+          transcripts: mark.worktree.url)
       }
       session.worktreeID = main.id
       session.goneWorktree = mark.worktree
@@ -573,7 +579,9 @@ extension Workspace {
       // It started just now, which is the honest answer for both — and the stored stamp still
       // wins for a session this window has instructed before, exactly as in discovery.
       session.updatedAt = Date()
-      applyNote(to: session, inRepository: home.repositoryID, fallback: session.updatedAt)
+      applyNote(
+        to: session, inRepository: home.repositoryID, fallback: session.updatedAt,
+        transcripts: home.url)
       adopted.append((session, owner.pid))
     }
     guard !adopted.isEmpty else { return }

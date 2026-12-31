@@ -182,8 +182,7 @@ protocol details below apply to Claude sessions.
   one tab that costs something to find again.
 - **Master data lives where it already is.** git owns worktrees, Claude Code owns sessions and
   transcripts; hukan stores open repositories, UI state, and **the session notes: what a
-  session's row says that nothing else records** — its tags, whether it is archived, when you last
-  instructed it, the session that started it, the composer choices the engine forgets across
+  session's row says that nothing else records** — its tags, when you last instructed it, the session that started it, the composer choices the engine forgets across
   `--resume`, and the conversations a reset replaced under it. The order is one of them: it is when *you* last instructed a session, which nothing
   on disk records. It was re-derived from the transcript's mtime instead, and that answers a
   different question — mtime moves for the agent's own output, and again for the `last-prompt`
@@ -193,9 +192,9 @@ protocol details below apply to Claude sessions.
   **The notes are one file per repository, not the window's restorable state.** They rode the
   window first, as UI state, and that lost them two ways. The encoder could write only the
   sessions the window held, so a repository closed and reopened after a relaunch came back with
-  no tags, nothing archived and the mtime's order; and anything that is not a restoration — the
+  no tags and the mtime's order; and anything that is not a restoration — the
   window closed, the repository opened in another window, a launch macOS chose not to restore —
-  lost every one. A tag the agent wrote and an archive you decided are facts about the session,
+  lost every one. A tag the agent wrote and an order you made are facts about the session,
   not about how a window was left. Per repository because the repository is what opens and
   closes: its file is read when it opens and written as its sessions change, and one nobody has
   open is a file nobody reads. Plain JSON rewritten whole and atomically, under the bundle's own
@@ -217,6 +216,29 @@ protocol details below apply to Claude sessions.
   Each roster is stored as a single JSON string with its session id. That keeps each
   model's label, resolved id and [reasoning levels](codex.md#running-a-thread) together.
   The window can still read the separate arrays saved by earlier versions.
+- **An archive is kept where the engine keeps it.** It was in the notes while neither engine had
+  a place for it. Claude Code's is `<session>/archived.json` beside the transcript, which the Agent
+  SDK's `archiveSession` writes and `listSessions` reads (0.3.325); Codex's is a request
+  ([Archiving](codex.md#archiving)). hukan writes Claude Code's file itself, since the SDK is
+  JavaScript and a runtime for one small file is a poor trade; the transcript is still never
+  written. What is documented is the SDK's functions and not the file, so its shape is the thing to
+  check when a mark stops being read. **A prompt later than the mark undoes it**, by the SDK's own
+  rule and bounds — the last and first 64 KiB of the transcript, what the person typed and nothing
+  the engine or another session did — so the two agree on what is archived. An engine writes on its
+  way out, so archiving a running session records the mark at once, for a quit in between, and
+  dates it again once the engine is gone. The mark is read at each discovery rather than watched.
+  The released app and the Dev app share it, where their notes are apart.
+  **The note holds only a decision the engine has not taken**: Codex not running, a thread
+  another process is writing, a conversation with no transcript yet. It is offered again until it
+  is taken, and until then outranks what the engine lists. An archive an earlier version left in
+  the notes is handed over the same way, dated the moment of the handover, since an older date
+  would let a prompt sent before the archiving undo it. It is a field of its own, only read: a mark
+  already there was made since and wins over it, where a write that failed must win over the stale
+  mark it was meant to replace.
+  **No engine version is checked, for now**: a CLI that does not know the request, or refuses it,
+  leaves the decision in the note, and the row stays archived here. A minimum version would not
+  catch a later one that changes the file or the answer. Checked against Agent SDK 0.3.358 and
+  Codex 0.179.0.
 - **A Claude Code session's id follows the engine's reset.** A [Codex reset](codex.md#clearing-and-rolling-back)
   swaps the native thread reference and keeps the row id. In Claude Code, `/clear` (and its
   `/reset` and `/new`), leaving plan mode with the clear-context option, a fresh session for an

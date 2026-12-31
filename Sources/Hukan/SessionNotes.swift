@@ -1,10 +1,10 @@
 import CryptoKit
 import Foundation
 
-/// What hukan knows about one session that neither git nor Claude Code records: the tags on its
-/// row, the pull requests it is bound to, whether you archived it, when you last instructed it (the
-/// rail's order), the session that started it, the composer choices the engine forgets across
-/// `--resume`, and the conversations a reset replaced under it.
+/// What hukan knows about one session that neither git nor its engine records: the tags on its
+/// row, the pull requests it is bound to, when you last instructed it (the rail's order), the
+/// session that started it, the composer choices the engine forgets across `--resume`, and the
+/// conversations a reset replaced under it.
 ///
 /// Every field is optional and an absent one is the default, so a session nobody has said anything
 /// about costs no entry at all.
@@ -14,6 +14,9 @@ struct SessionNote: Codable, Equatable {
   /// bound. Not tags: a tag is free text, and this is the session's own work product, whose
   /// identity — host, repository, number — is checked before it is taken.
   var pullRequests: [String]?
+  /// An archiving, or its undoing, the engine does not hold yet (`AgentSession.pendingArchive`).
+  var pendingArchive: Bool?
+  /// An archive from a version that kept them all here, still to be handed over. Only read.
   var archived: Bool?
   var instructedAt: Date?
   var origin: Origin?
@@ -34,6 +37,9 @@ struct SessionNote: Codable, Equatable {
     let thread: CodexThread?
     var sandbox: String?
     var previous: [CodexThread]?
+    /// Where Codex last had the thread, so a row restored before its list arrives — or without
+    /// it, the CLI missing or the checkout gone — is not out of the fold meanwhile.
+    var archived: Bool?
   }
 
   /// `SessionOrigin` as stored: everything but `wakeParent`, which is about a turn in flight.
@@ -51,6 +57,7 @@ struct SessionNote: Codable, Equatable {
   func filling(from other: SessionNote) -> SessionNote {
     SessionNote(
       tags: tags ?? other.tags, pullRequests: pullRequests ?? other.pullRequests,
+      pendingArchive: pendingArchive ?? other.pendingArchive,
       archived: archived ?? other.archived,
       instructedAt: instructedAt ?? other.instructedAt, origin: origin ?? other.origin,
       permissionMode: permissionMode ?? other.permissionMode, effort: effort ?? other.effort,
@@ -72,10 +79,10 @@ struct SessionNote: Codable, Equatable {
 ///
 /// They used to ride the window's restorable state, and that is two ways of losing them: the
 /// encoder could only write the sessions that were live, so a repository closed and reopened after
-/// a relaunch came back with no tags, no archive and the mtime's order; and anything that is not a
+/// a relaunch came back with no tags and the mtime's order; and anything that is not a
 /// restoration — the window closed, the repository opened in another window, a launch macOS chose
-/// not to restore — lost them all. A tag is something the agent wrote down and an archive is a
-/// decision of yours, so they belong to the session, not to how a window was left.
+/// not to restore — lost them all. A tag is something the agent wrote down and an order is
+/// one you made, so they belong to the session, not to how a window was left.
 ///
 /// Per repository because the repository is what opens and closes: a file is read the first time
 /// its repository needs one and written as its sessions change, and a repository that is not open

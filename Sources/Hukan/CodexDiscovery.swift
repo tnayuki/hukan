@@ -13,6 +13,19 @@ extension Workspace {
     return roots
   }
 
+  /// A fork is unarchiving the thread it reads, or is through with it. The row's archive is a
+  /// decision to file again from the outset, so its note has it whatever becomes of the fork, and
+  /// whether or not a reader is up to file it.
+  func forkLiftChanged(_ lift: CodexSession.ForkLift) {
+    guard let row = sessions.first(where: { $0.codexThread?.id == lift.threadID }) else { return }
+    row.codexForkLifts = max(0, row.codexForkLifts + (lift.ended ? -1 : 1))
+    if row.pendingArchive == nil, lift.lifted || archivedSessionIDs.contains(row.id) {
+      showArchived(true, row)
+      row.pendingArchive = true
+    }
+    if lift.ended, row.pendingArchive != nil { fileArchive(row) }
+  }
+
   /// One reader per window, independent of the processes that own active conversations.
   func syncCodexDiscovery(refresh: Bool = false) {
     guard CodexAvailability.shared.status == .available, !worktrees.isEmpty,
@@ -69,6 +82,18 @@ extension Workspace {
           row.title = thread.title
           changed = true
         }
+        // A decision Codex has not taken yet outranks its list, and one it is being asked about
+        // is not settled by a list that may be from before the asking.
+        if codexDiscovery?.isFilingArchive(of: thread.id) != true,
+          row.codexForkLifts == 0,
+          row.pendingArchive == nil || row.pendingArchive == entry.archived
+        {
+          row.pendingArchive = nil
+          if archivedSessionIDs.contains(row.id) != entry.archived {
+            showArchived(entry.archived, row)
+            changed = true
+          }
+        }
       } else {
         let row = AgentSession(worktreeID: tree.id, isDetached: true, engine: .codex)
         row.codexThread = thread
@@ -76,6 +101,7 @@ extension Workspace {
         row.updatedAt = entry.updated
         applyNote(
           to: row, inRepository: tree.repositoryID, fallback: entry.instructed ?? entry.updated)
+        showArchived(entry.archived, row)
         row.onHeldChange = { [weak self] in self?.onSessionsChanged?() }
         known[thread.id] = row
         newRows.append(row)
@@ -114,6 +140,7 @@ final class CodexDiscovery {
   private var skillsGeneration = 0
   private var modelSources: [String: CodexCatalog.ModelSource] = [:]
   private var modelReads: [String: UUID] = [:]
+  private var filingArchives = Set<String>()
 
   init(workspace: Workspace, process: Process) {
     self.workspace = workspace
@@ -249,7 +276,45 @@ final class CodexDiscovery {
       if changed || sourceChanged, let selected = workspace.selectedSession {
         self.prepare(selected)
       }
+      // Whatever the list settled is no longer pending; the rest Codex has yet to be told.
+      if entries != nil {
+        for row in workspace.sessions where row.pendingArchive != nil {
+          fileArchive(row, relisting: false)
+        }
+      }
       if changed || holdsChanged { workspace.onSessionsChanged?() }
+    }
+  }
+
+  func isFilingArchive(of thread: String) -> Bool { filingArchives.contains(thread) }
+
+  /// Ask Codex to archive a row's thread, or to bring it back. Not under a writer, which it
+  /// refuses; the lock going asks for a list, and the list offers it again. A refusal is what it
+  /// answers when the thread already is where it was asked to be, so the list that follows is what
+  /// says — but not after a list's own offer, or one standing refusal would list for ever.
+  func fileArchive(_ row: AgentSession, relisting: Bool = true) {
+    guard home != nil, row.engine == .codex, let archived = row.pendingArchive,
+      let id = row.codexThread?.id, !row.hasLiveEngine, !row.codexWriterPresent,
+      row.codexForkLifts == 0,
+      filingArchives.insert(id).inserted
+    else { return }
+    server.request(archived ? "thread/archive" : "thread/unarchive", ["threadId": id]) {
+      [weak self, weak row] result in
+      guard let self else { return }
+      self.filingArchives.remove(id)
+      guard case .success = result else {
+        if relisting { self.listSoon() }
+        return
+      }
+      // A list under way may have been read before the move.
+      self.invalidateListing()
+      self.listSoon()
+      guard let row, row.codexThread?.id == id else { return }
+      if row.pendingArchive == archived {
+        row.pendingArchive = nil
+      } else {
+        self.fileArchive(row)
+      }
     }
   }
 
@@ -330,7 +395,8 @@ final class CodexDiscovery {
     let logs = relative.filter { $0.hasPrefix("sessions/") && $0.hasSuffix(".jsonl") }
     let locks = relative.contains { $0.hasPrefix("thread-writer-locks/") && $0.hasSuffix(".lock") }
     let titles = relative.contains("session_index.jsonl")
-    guard locks || titles || !logs.isEmpty else { return }
+    let archives = relative.contains { $0.hasPrefix("archived_sessions/") }
+    guard locks || titles || archives || !logs.isEmpty else { return }
     let changed = Set(logs.map { ($0 as NSString).lastPathComponent })
     var unknown = changed
     for row in workspace.sessions where row.engine == .codex {
@@ -351,7 +417,7 @@ final class CodexDiscovery {
         }
       }
     }
-    if titles || !unknown.isEmpty || locks { listSoon() }
+    if titles || !unknown.isEmpty || locks || archives { listSoon() }
   }
 
   /// Recheck only while another writer holds a listed thread. A clean close removes the
@@ -375,7 +441,10 @@ final class CodexDiscovery {
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
         guard let self else { return }
         self.checkingWriters = false
-        if self.updateWriters() { self.workspace?.onSessionsChanged?() }
+        guard self.updateWriters() else { return }
+        self.workspace?.onSessionsChanged?()
+        // An archive may have been waiting for the writer to go.
+        self.listSoon()
       }
     }
     return changed

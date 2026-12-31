@@ -1377,6 +1377,7 @@ enum ClaudeSessionStore {
     guard FileManager.default.fileExists(atPath: url.path) else { return true }
     do {
       try FileManager.default.removeItem(at: url)
+      removeArchiveMark(id: id, worktree: worktree)
       return true
     } catch {
       NSLog("hukan: could not delete transcript \(url.path): \(error)")
@@ -2451,7 +2452,7 @@ enum ClaudeSessionStore {
   }
 
   /// A message's text blocks, in order — a bare string being one.
-  private static func textBlocks(in content: Any?) -> [String] {
+  static func textBlocks(in content: Any?) -> [String] {
     if let text = content as? String { return [text] }
     return (content as? [[String: Any]] ?? []).compactMap {
       $0["type"] as? String == "text" ? $0["text"] as? String : nil

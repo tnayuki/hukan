@@ -1953,9 +1953,11 @@ extension CodexTests {
               answer(data=[dict(cwd='/other',skills=[]),dict(cwd=root,skills=skills)])
           elif method=='thread/list':
               assert set(p['cwd'])=={root,str(pathlib.Path(root).resolve())}
-              assert p['currentAccountOnly'] and not p['archived']
+              assert p['currentAccountOnly']
               assert 'vscode' in p['sourceKinds'] and p['useStateDbOnly']
-              if 'cursor' not in p:
+              if p['archived']:
+                  answer(data=[])
+              elif 'cursor' not in p:
                   answer(data=[entry('local',model='example',modelProvider='provider-for-local'),
                                entry('other',cwd=root+'/nested'),
                                entry('agent',source='subAgent'),entry('child',parentThreadId='local'),

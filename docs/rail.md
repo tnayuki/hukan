@@ -223,7 +223,10 @@ and the reasoning behind it; read the file before changing the area it covers.
   the repository's rows, folded until asked. What the buckets
   did carry — when — every row now says for itself, at its trailing edge: how long since you
   last instructed it, which is the sort key, so the numbers read in order down the column where
-  "last activity" would not. **Any session can be archived.** It was main's alone while a
+  "last activity" would not. **The mark is the engine's own** — Claude Code's `archived.json`
+  beside the transcript, Codex's `thread/archive` — so what is put away here is put away in its
+  other clients, and the reverse (`docs/model.md`, [Codex](codex.md#archiving)). **Any session can
+  be archived.** It was main's alone while a
   `git worktree remove` took a task's sessions off the rail with its worktree; now that they stay
   (see the repository bullet in `docs/model.md`), the long tail grows wherever the work was. **A
   session that is working or waiting on you comes back out** — the flag stays, the showing is what
@@ -390,7 +393,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   string, last one wins, carried across a resume — but nothing in the engine writes it, so using it
   would mean hukan appending to a transcript, which it never does; and a tag exists to find a row
   on this rail, which nothing outside hukan draws. So they are kept in the session's notes beside
-  the archive flag and the order (`docs/model.md`), and they live on the session object, so a
+  the order (`docs/model.md`), and they live on the session object, so a
   repository moved to another window takes them with it. The engine's `pr-link` record is pointedly not read
   into them either: what a row shows comes from the agent or the person, one rule rather than two.
   **The agent sets them through a hosted tool, `set_tags`, which replaces the whole list** — the

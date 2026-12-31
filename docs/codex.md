@@ -32,7 +32,8 @@ reported path and the title for the rail. A draft can have a checkout without a 
 One reader per window pages through `thread/list` for the open checkout roots and
 current account. An external thread appears once Codex indexes it, usually on the
 first send. Interactive sources include `vscode`, which a daemon-backed terminal can report.
-One-shot jobs, side chats, child agents, ephemeral and archived threads are excluded.
+One-shot jobs, side chats, child agents and ephemeral threads are excluded. Archived threads are
+a second list, since one answer never holds both, and their rows go under Archived.
 The initial sort uses Codex's `recencyAt` when available and falls back to `updatedAt`.
 Matching the native id preserves the row, selection, draft and notes of a local thread.
 Enumerating Claude transcripts can neither prune a Codex reference nor retire a scratch
@@ -73,12 +74,30 @@ Neither operation changes files in the checkout.
 row. The desk, tags and hukan id stay with it. A pending send, an active child or a
 writer elsewhere prevents a switch. The next send acquires the new writer.
 
-Archiving a row stops its process and folds it in hukan. A confirmed Delete stops that
+A confirmed Delete stops that
 process, asks Codex to delete the current thread with its descendants and waits for
 success before dropping the row, notes and any scratch files. Its desk takes no edit
 from the confirmation until Codex answers, so nothing typed meanwhile goes with it
 unasked. Previous threads outside
 that tree remain in Codex and can appear on the rail again.
+
+## Archiving
+
+Archiving a row stops its process and then sends `thread/archive` through the window's reader, so
+the thread is archived in Codex's other clients too. Codex refuses while any process holds the
+thread's writer, so the request waits for the exit, or for the lock to go when the writer is
+somebody else's. Until Codex has taken it the decision stays in the row's note and outranks the
+list (`docs/model.md`). The note also remembers where Codex last had the thread, because rows are
+restored from the notes before the first list arrives, and a thread whose checkout is gone is in
+no list at all.
+
+Codex neither resumes nor forks an archived thread (measured on 0.179.0). A start that is refused
+asks for `thread/unarchive` and tries once more, which also covers a thread archived elsewhere a
+moment earlier: a send is the archiving decided the other way. A fork, a side chat's included,
+archives the thread it read again; the window does that, told and with it noted before the
+thread is touched, since the fork's own process can be stopped halfway. The row stays
+on that thread until the last fork reading it is through, or nobody would be left to put it back. Going back to a previous thread keeps the row where it is and
+moves the new thread to match. Reading history and deleting work on an archived thread as it is.
 
 ## Running a thread
 
