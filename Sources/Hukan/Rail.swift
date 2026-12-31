@@ -2871,14 +2871,73 @@ final class SessionRailViewController: NSViewController, NSOutlineViewDataSource
     setArchived(false, sessions)
   }
 
+  /// The person put these away, from the menu or a next-step card. Only this moves the selection:
+  /// an agent's archiving must not turn the page on someone reading.
+  func archive(_ sessions: [AgentSession]) { setArchived(true, sessions) }
+
   private func setArchived(_ archived: Bool, _ sessions: [AgentSession]) {
-    guard let workspace, workspace.setArchived(archived, for: sessions) else { return }
-    // The selection is left exactly where it is, even when the row it is on has just dropped into
-    // a folded section. The reload simply does not find that row and the rail goes unhighlighted,
-    // which is the same state as folding a worktree while reading one of its sessions — and the
-    // transcript column, which is what you were actually looking at, does not move.
+    guard let workspace else { return }
+    let open = workspace.selectedSession
+    let wasArchived = open.map { workspace.archivedSessionIDs.contains($0.id) } ?? true
+    // Taken first: stopping an engine tells the window, whose reload has the row gone already.
+    // A results list keeps the row.
+    let neighbors =
+      archived && !wasArchived && !isSearching ? open.map(neighbors(of:)) ?? [] : []
+    guard workspace.setArchived(archived, for: sessions) else { return }
+    // Asked of the flag, not of where the row stands: one stopped mid-turn keeps its place until
+    // its engine is gone, and would leave with the selection then.
+    var next: RailNode?
+    if let open, workspace.archivedSessionIDs.contains(open.id) {
+      next = neighbors.first { node in
+        node.session.map { !workspace.archivedSessionIDs.contains($0.id) } ?? true
+      }
+    }
     reload()
+    if let key = next?.identityKey,
+      let row = (0..<outlineView.numberOfRows).first(where: {
+        selectionKey(of: outlineView.item(atRow: $0)) == key
+      })
+    {
+      // As a click on it would, so the window follows through the same callbacks.
+      programmaticRow = nil
+      outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+      outlineView.scrollRowToVisible(row)
+    }
     view.window?.invalidateRestorableState()
+  }
+
+  /// Where the selection may go when `session` is put away, nearest first: the rows after it under
+  /// its heading, then the ones before, then the heading — which Scratch's is not, standing for no
+  /// checkout.
+  private func neighbors(of session: AgentSession) -> [RailNode] {
+    guard let workspace else { return [] }
+    let rows = (0..<outlineView.numberOfRows).compactMap {
+      outlineView.item(atRow: $0) as? RailNode
+    }
+    // One inside a folded family is looked for from the row it is folded into.
+    var place: Int?
+    var id: UUID? = session.id
+    var seen = Set<UUID>()
+    while place == nil, let current = id, seen.insert(current).inserted {
+      place = rows.firstIndex { $0.session?.id == current }
+      id = workspace.session(id: current)?.origin?.parentID
+    }
+    guard let place, let heading = heading(above: rows[place]) else { return [] }
+    let open = rows.indices.filter { index in
+      guard let candidate = rows[index].session else { return false }
+      return workspace.session(id: candidate.id) === candidate
+        && self.heading(above: rows[index]) === heading
+    }
+    let nearest = open.filter { $0 >= place } + open.filter { $0 < place }.reversed()
+    return nearest.map { rows[$0] } + (heading.worktree == nil ? [] : [heading])
+  }
+
+  private func heading(above node: RailNode) -> RailNode? {
+    var item: RailNode? = node
+    while let current = item, !current.isRepositoryHeading {
+      item = outlineView.parent(forItem: current) as? RailNode
+    }
+    return item
   }
 
   /// Delete: confirm first, always. Unlike Stop — which loses nothing, the transcript stays on

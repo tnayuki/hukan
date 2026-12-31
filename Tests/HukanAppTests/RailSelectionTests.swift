@@ -124,6 +124,78 @@ final class RailSelectionTests: XCTestCase {
     XCTAssertEqual(workspace.selectedSessionID, sessions[0].id)
   }
 
+  /// What the window does with the rail's picks.
+  private func follow(_ rail: SessionRailViewController, _ workspace: Workspace) {
+    rail.onSelectSession = { [weak rail] session in
+      workspace.selectedWorktreeID = session.worktreeID
+      workspace.selectedSessionID = session.id
+      rail?.reload()
+    }
+    rail.onSelectWorktree = { [weak rail] id in
+      workspace.selectedWorktreeID = id
+      workspace.selectedSessionID = nil
+      rail?.reload()
+    }
+  }
+
+  func testArchivingTheOpenSessionMovesToItsNeighbor() {
+    let (rail, workspace, sessions) = rail(sessionCount: 5)
+    follow(rail, workspace)
+    func archive(_ indexes: [Int], opens expected: Int?, _ line: UInt = #line) {
+      rail.archive(indexes.map { sessions[$0] })
+      XCTAssertEqual(
+        workspace.selectedSession?.id, expected.map { sessions[$0].id }, line: line)
+      XCTAssertEqual(rail.selectedSessionIDs, expected.map { [sessions[$0].id] } ?? [], line: line)
+    }
+    rail.selectSessions([sessions[1].id])
+    archive([0], opens: 1)  // Another row: the open one stays.
+    archive([1, 2], opens: 3)  // The next one left, past the batch.
+    rail.selectSessions([sessions[4].id])
+    archive([4], opens: 3)  // The last row: the one before.
+    archive([3], opens: nil)  // None left: the heading, and nothing put away comes back up.
+    XCTAssertEqual(rail.outlineViewForTesting.selectedRowIndexes, IndexSet(integer: 0))
+  }
+
+  /// A session the window has attached reports its stop, and the window reloads in the middle of
+  /// the archiving, with the row already folded away.
+  func testArchivingMovesOnThoughTheStopReloadsTheRail() {
+    let (rail, workspace, sessions) = rail(sessionCount: 3)
+    follow(rail, workspace)
+    var reloads = 0
+    for session in sessions {
+      session.onStateChange = { [weak rail] in
+        reloads += 1
+        rail?.reload()
+      }
+    }
+    rail.selectSessions([sessions[1].id])
+    rail.archive([sessions[1]])
+    XCTAssertGreaterThan(reloads, 0)
+    XCTAssertEqual(workspace.selectedSessionID, sessions[2].id)
+    XCTAssertEqual(rail.selectedSessionIDs, [sessions[2].id])
+  }
+
+  func testArchivingAFamilyMovesPastItsSideSessions() {
+    let (rail, workspace, sessions) = rail(sessionCount: 3)
+    follow(rail, workspace)
+    sessions[1].origin = SessionOrigin(parentID: sessions[0].id, name: nil, detached: false)
+    rail.reload()
+    rail.selectSessions([sessions[1].id])
+    rail.archive([sessions[0]])
+    XCTAssertTrue(workspace.archivedSessionIDs.contains(sessions[1].id))
+    XCTAssertEqual(workspace.selectedSessionID, sessions[2].id)
+  }
+
+  /// An agent archives through the workspace, and the page is not turned on whoever is reading.
+  func testAnAgentsArchivingLeavesTheOpenSessionUp() {
+    let (rail, workspace, sessions) = rail(sessionCount: 2)
+    follow(rail, workspace)
+    rail.selectSessions([sessions[0].id])
+    XCTAssertTrue(workspace.setArchived(true, for: [sessions[0]]))
+    rail.reload()
+    XCTAssertEqual(workspace.selectedSession?.id, sessions[0].id)
+  }
+
   /// Start on an archived row takes the flag off, as a send does: archiving stopped the engine, so
   /// bringing it back up is the archiving decided the other way. Left on, the engine ran below the
   /// fold with no turn to bring the row out.

@@ -696,7 +696,8 @@ you are done with into a folded section at the foot of the repository's rows, wh
 they were in. It stops the
 agent, the way *Stop Session* does, and destroys nothing: the transcript stays exactly where it
 was, *Unarchive* brings the row back, and the next message resumes it. The archive is Claude
-Code's or Codex's own, so other clients that read it see the same sessions put away. A session
+Code's or Codex's own, so other clients that read it see the same sessions put away. Archiving
+the session you have open moves to the row next to it. A session
 that starts working or asks for you comes back out on its own, so nothing waiting on you is ever
 hidden — and one you send a message to leaves the fold for good, since instructing a session is
 deciding you are not done with it. Several rows can be selected at once, so a batch of finished attempts is one gesture. A

@@ -248,8 +248,16 @@ and the reasoning behind it; read the file before changing the area it covers.
   as Stop Session, confirmed the same way when a turn is under way, and the two differ only in
   where the row goes. Nothing is destroyed: the transcript stays where Claude Code wrote it, and
   the next send resumes it — which is the whole distance between this and Delete Session, and the
-  two sit together on the menu for that reason. A fold may hide the
-  selected row; the transcript column goes on showing what it was showing, the way a sidebar fold
+  two sit together on the menu for that reason. **Archiving the open session by hand moves to its
+  neighbor**, as a mail client does: the next row under the same heading that is not archived, else
+  the one before, else the heading. It used to stay up with nothing on the rail highlighted, on the
+  grounds that a fold may hide the selected row; but putting a conversation away is not folding a
+  section, and it left you reading the one thing you had said you were done with. For the same
+  reason a heading never opens an archived session on its own. Archiving some other row moves
+  nothing, and neither does an agent's archiving, which must not turn the page on someone reading;
+  nor in a results list, where the row stays. The last scratch session stays up too, its heading
+  standing for no checkout. Closing the fold itself may still hide the selected row, and
+  the transcript column goes on showing what it was showing, the way a sidebar fold
   behaves everywhere — the buckets needed the opposite rule only because their fold was automatic,
   and every fold left is an explicit one. A count-based backstop (the ninth session archives
   itself) was built and taken out: it is the clock's mistake one variable along. What keeps the

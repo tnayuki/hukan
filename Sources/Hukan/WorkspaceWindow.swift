@@ -354,9 +354,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       self.startSessionFromRail(session)
     }
     running.onStartSession = { [weak self] session in self?.startSessionFromRail(session) }
-    running.onArchived = { [weak self] in
+    running.onArchive = { [weak self] session in
+      self?.rail.archive([session])
       self?.reload()
-      self?.window?.invalidateRestorableState()
     }
     files.desk.onOpenModURL = { [weak self] deskID, url in
       guard let self, let session = self.workspace.session(id: deskID) else { return }

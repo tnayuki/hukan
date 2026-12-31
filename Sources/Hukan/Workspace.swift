@@ -623,7 +623,9 @@ final class Workspace {
     if let id = selectedSessionID, let session = candidates.first(where: { $0.id == id }) {
       return session
     }
-    return candidates.max { $0.updatedAt < $1.updatedAt }
+    // Never one that was put away: the heading would open what archiving it just closed.
+    return candidates.filter { !archivedSessionIDs.contains($0.id) }
+      .max { $0.updatedAt < $1.updatedAt }
   }
 
   func session(id: UUID) -> AgentSession? { sessions.first { $0.id == id } }
