@@ -340,8 +340,8 @@ final class MachinesCommand: NSScriptCommand {
       guard guardedScriptingEnabled() else {
         return fail("building is honoured only under HUKAN_SCRIPTING_GUARDED=1")
       }
-      let gpu = evaluatedArguments?["gpu"] as? Bool ?? false
-      if let problem = window.buildForScripting(title: title, gpu: gpu) { return fail(problem) }
+      let linux = evaluatedArguments?["linux"] as? Bool ?? false
+      if let problem = window.buildForScripting(title: title, linux: linux) { return fail(problem) }
       return "building \(title)"
     }
     return window.scriptingReport

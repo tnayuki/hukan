@@ -675,19 +675,17 @@ New Template lists each release's server ISO beside its desktop. A template made
 Ubuntu Server — about a third of the desktop's size on disk, with no GNOME — and the same agent,
 shares and Rosetta; nobody signs in, and the account's own half of the agent starts at boot. Its
 machines are given commands only: the agent's screen tools answer that there is no desktop, and
-the sheet offers no GPU. Its kernel is fetched the same way, as the desktop's is.
+it has no GPU. Its kernel is fetched the same way, as the desktop's is.
 
-On macOS 27 a Linux template can be made with a GPU (the sheet's GPU checkbox, “Run OpenGL and
-Vulkan on this Mac's GPU”): its machines' OpenGL 4.6 core and Vulkan run on this Mac's GPU, and
-their desktop is drawn by it — programs Rosetta runs included, so Unity's editor draws on it with
-its default OpenGL. Such a machine suspends and resumes like any other. Each renders in a process
-of its own, so several can run at once.
+A Linux desktop template made on macOS 27 has a GPU: its machines' OpenGL 4.6 core and Vulkan
+run on this Mac's GPU, and their desktop is drawn by it — programs Rosetta runs included, so
+Unity's editor draws on it with its default OpenGL. Such a machine suspends and resumes like any
+other. Each renders in a process of its own, so several can run at once.
 
-A Windows template can be made with a GPU too (“Run Vulkan and Direct3D on this Mac's GPU”): its
-machines' Vulkan runs on this Mac's GPU, and so does Direct3D 8 to 11, through DXVK — a program the
-person launches, or the agent runs, reaches it with no setup, arm64 and x64 alike. Windows' own
-desktop still draws as it does without one. Such a machine suspends and resumes like any other,
-programs drawing on the GPU included.
+A Windows template has a GPU too: its machines' Vulkan runs on this Mac's GPU, and so does
+Direct3D 8 to 11, through DXVK — a program the person launches, or the agent runs, reaches it
+with no setup, arm64 and x64 alike. Windows' own desktop still draws on the CPU. Such a machine
+suspends and resumes like any other, programs drawing on the GPU included.
 
 ### Session lifetime
 

@@ -271,8 +271,6 @@ final class LinuxTemplateBuilder {
     var cpuCount: Int?
     var memorySize: UInt64?
     var username: String
-    /// Give its machines a GPU (`GPUDevice`). macOS 27 and later.
-    var gpu = false
     /// Set its machines up for Rosetta: the share, the binfmt registration, amd64 packages.
     var rosetta = true
   }
@@ -280,6 +278,13 @@ final class LinuxTemplateBuilder {
   static let consoleLogName = "console.log"
   private static let bootDiskName = "boot.img"
   private static let answersName = "answers.iso"
+
+  /// Whether a template's machines get a GPU (`GPUDevice`): every desktop's, on the macOS that can
+  /// give one. A server has no desktop to draw.
+  static func givesGPU(server: Bool) -> Bool {
+    guard #available(macOS 27, *) else { return false }
+    return !server
+  }
 
   let request: Request
   /// The guest account's password: made up here and kept in the template's manifest, for the
@@ -353,10 +358,6 @@ final class LinuxTemplateBuilder {
 
   private func prepare() throws -> Machine {
     let packages = try UbuntuPackages.cached(iso: request.image)
-    // A GPU is for a desktop to draw with; a server has none to draw.
-    guard !(packages.server && request.gpu) else {
-      throw MachineError("A machine made from Ubuntu's server ISO has no desktop to give a GPU.")
-    }
     MachineStore.prepare()
     let id = UUID()
     let url = MachineStore.templatesURL.appendingPathComponent(".building-\(id.uuidString)")
@@ -371,7 +372,8 @@ final class LinuxTemplateBuilder {
         macAddress: MachineManifest.randomMACAddress(),
         machineIdentifier: VZGenericMachineIdentifier().dataRepresentation.base64EncodedString(),
         username: request.username, password: password, created: Date(),
-        gpu: request.gpu ? true : nil, rosetta: request.rosetta ? nil : false,
+        gpu: Self.givesGPU(server: packages.server) ? true : nil,
+        rosetta: request.rosetta ? nil : false,
         server: packages.server ? true : nil)
       let machine = Machine(url: url, manifest: manifest)
       try machine.save()
@@ -534,7 +536,7 @@ final class LinuxTemplateBuilder {
     }
     try manager.copyItem(at: agent, to: directory.appendingPathComponent("hukan-guest-agent"))
     // The GPU's alignment module, built by DKMS in the installed system.
-    if request.gpu {
+    if Self.givesGPU(server: packages.server) {
       guard let module = Bundle.main.url(forResource: "hukan-gpu-align", withExtension: nil) else {
         throw MachineError("The GPU's kernel module is missing from this build of hukan.")
       }
@@ -569,7 +571,10 @@ final class LinuxTemplateBuilder {
   /// either side. On a server nobody signs in, so the account lingers: its user manager starts at
   /// boot, and with it the agent's user half.
   // Internal so tests can read the answers without building a template.
-  func userData(kernel: String = UbuntuPackages.kernelMeta, server: Bool = false) -> String {
+  func userData(
+    kernel: String = UbuntuPackages.kernelMeta, server: Bool = false, gpu: Bool? = nil
+  ) -> String {
+    let gpu = gpu ?? Self.givesGPU(server: server)
     let user = request.username
     // Codecs are the desktop installer's; the server's is not asked about them.
     // Spelt out rather than as literals: these sit inside the YAML below, at its indentation.
@@ -613,7 +618,7 @@ final class LinuxTemplateBuilder {
         drivers:
           install: false
         late-commands:
-          - sh -exc 'exec >/dev/hvc0 2>&1; trap "echo hukan-late exit=\\$?" EXIT; sh /run/hukan/hukan-setup /target \(user) \(request.rosetta ? "rosetta" : "no-rosetta") \(server ? "server" : "desktop") \(request.gpu ? "gpu" : "no-gpu") && umount /run/hukan'
+          - sh -exc 'exec >/dev/hvc0 2>&1; trap "echo hukan-late exit=\\$?" EXIT; sh /run/hukan/hukan-setup /target \(user) \(request.rosetta ? "rosetta" : "no-rosetta") \(server ? "server" : "desktop") \(gpu ? "gpu" : "no-gpu") && umount /run/hukan'
         user-data:
           hostname: hukan
           users:

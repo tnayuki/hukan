@@ -3151,8 +3151,7 @@ final class WorktreeDeskViewController: NSViewController {
       // Suspend saves it where it is and stops it, which gives its slot back: macOS runs two macOS
       // guests at once, and closing the tab would delete the copy rather than set it aside. A
       // stopped machine offers Start in the same place instead; one on its way up or down offers
-      // nothing it could take yet. A machine with a GPU has no state to save, so it cannot be
-      // suspended: the item stays, off, rather than doing something else under the same place.
+      // nothing it could take yet.
       let stopped = pane.isStopped && !pane.isRunning
       let power = menu.addItem(
         withTitle: stopped ? "Start" : "Suspend",

@@ -70,8 +70,8 @@ final class LinuxMachineTests: XCTestCase {
     let builder = LinuxTemplateBuilder(
       request: .init(
         title: "Ubuntu", image: URL(fileURLWithPath: "/x.iso"), diskSize: 1, cpuCount: nil,
-        memorySize: nil, username: "someone", gpu: true))
-    XCTAssertTrue(builder.userData().contains("rosetta desktop gpu && umount"))
+        memorySize: nil, username: "someone"))
+    XCTAssertTrue(builder.userData(gpu: true).contains("rosetta desktop gpu && umount"))
     let script = LinuxTemplateBuilder.setupScript
     XCTAssertTrue(script.contains("if [ \"$5\" = gpu ]; then"))
     // The answers disc lowercases names, and Kbuild reads only `Makefile`.
@@ -80,6 +80,15 @@ final class LinuxMachineTests: XCTestCase {
     XCTAssertTrue(script.contains("for d in dev proc sys; do mount --bind \"/$d\" \"$T/$d\"; done"))
     XCTAssertTrue(script.contains("for d in sys proc dev; do umount \"$T/$d\"; done"))
     XCTAssertTrue(script.contains("softdep virtio_gpu post: hukan_gpu_align"))
+  }
+
+  func testEveryDesktopGetsAGPUWhereMacOSCanGiveOne() {
+    XCTAssertFalse(LinuxTemplateBuilder.givesGPU(server: true))
+    if #available(macOS 27, *) {
+      XCTAssertTrue(LinuxTemplateBuilder.givesGPU(server: false))
+    } else {
+      XCTAssertFalse(LinuxTemplateBuilder.givesGPU(server: false))
+    }
   }
 
   func testTheConsoleTellsASetupThatFailedFromOneThatGoesOn() {
@@ -142,7 +151,7 @@ final class LinuxMachineTests: XCTestCase {
     XCTAssertTrue(server.contains("    runcmd:\n      - [loginctl, enable-linger, someone]\n"))
     XCTAssertTrue(server.contains("plain_text_passwd: \(builder.password)\n    runcmd:"))
     XCTAssertFalse(server.contains("\t"))
-    let desktop = builder.userData()
+    let desktop = builder.userData(gpu: false)
     XCTAssertTrue(desktop.contains("  codecs:\n    install: false\n  drivers:\n"))
     XCTAssertTrue(desktop.contains("rosetta desktop no-gpu && umount"))
     XCTAssertFalse(desktop.contains("runcmd"))

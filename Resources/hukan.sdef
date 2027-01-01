@@ -400,8 +400,8 @@
             <parameter name="building" code="Bild" type="text" optional="yes" description="start making a macOS template with this name from the newest IPSW in the image cache, the way the window's New Template does">
                 <cocoa key="building"/>
             </parameter>
-            <parameter name="with gpu" code="Bgpu" type="boolean" optional="yes" description="with building: make a Linux template from the newest Ubuntu ISO in the image cache, its machines given a GPU">
-                <cocoa key="gpu"/>
+            <parameter name="with linux" code="Blnx" type="boolean" optional="yes" description="with building: make a Linux template, from the newest Ubuntu desktop ISO in the image cache">
+                <cocoa key="linux"/>
             </parameter>
             <result type="text"/>
         </command>

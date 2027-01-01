@@ -188,7 +188,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   framework gives a Linux guest a screen and nothing to render with**, so without the GPU below
   drawing is llvmpipe on the CPU. The account takes this Mac's user id,
   so what either side writes in the shared worktree is the same user's.
-- **A Linux machine can have a GPU, and it is gfxstream's Vulkan over KosmicKrisp, with the
+- **A Linux desktop has a GPU, and it is gfxstream's Vulkan over KosmicKrisp, with the
   guest's own Zink on top.** From macOS 27 a process can implement a virtio device of its own
   (`VZCustomVirtioDeviceConfiguration`), so hukan implements a virtio-gpu that speaks gfxstream:
   the guest's stock kernel driver carries the Vulkan of Mesa's gfxstream driver down it, and
@@ -270,7 +270,13 @@ and the reasoning behind it; read the file before changing the area it covers.
   again and they are mapped. gfxstream does not save a timeline semaphore's value, which left a
   restored guest's frames waiting on one forever, so the patch saves and signals it. A restore
   needs the machine identifier and MAC address it was saved with, which a machine keeps.
-  **Chosen when the template is made**, and kept by its copies, since the guest is set up then.
+  **Every desktop template made on macOS 27 has it; nothing asks.** It was a checkbox, off by
+  default, from when such a machine could not be suspended; since it can, going without only
+  leaves the desktop on llvmpipe, and a box forgotten means making the template again. A server has
+  nothing to draw, and an older macOS has no custom virtio devices, so those go without. It is
+  settled when the template is made and kept by its copies, since the guest is set up then, so
+  templates from before stay as they are. The price: a template whose DKMS module will not build
+  fails, with no box to clear.
 - **A Windows machine runs in QEMU from Homebrew, because Virtualization.framework cannot run
   Windows.** It is the one kind of machine that is not in this process. QEMU is a dependency of
   the cask, as ripgrep is: hukan is built for one person, who uses Windows guests, so the size it
@@ -300,7 +306,7 @@ and the reasoning behind it; read the file before changing the area it covers.
   only while it stays inside it.
   SPICE's WebDAV, UTM's road, needs a SPICE client and a QEMU built with it, which Homebrew's is
   not; virtiofs needs a daemon that runs only on Linux, and Windows has no 9p client.
-- **A Windows machine can have a GPU, and its Vulkan reaches gfxstream over virtio-serial**, not
+- **A Windows machine has a GPU, and its Vulkan reaches gfxstream over virtio-serial**, not
   a virtio-gpu: QEMU from Homebrew can host no device of hukan's (no vhost-user) and has no 3D
   virtio-gpu of its own (no virglrenderer), and Windows has no 3D driver for one — virtio-win's
   `viogpu3d` is virgl's, OpenGL and Direct3D 10, unmerged since 2023, and a WDDM driver of hukan's
@@ -399,7 +405,9 @@ and the reasoning behind it; read the file before changing the area it covers.
   program went on drawing and the window showed its last frame, and swapchain images are linear ones
   in the guest's memory, with no blit (measured no slower: 375 against 203 frames a second at
   640×480); and a compute loop reading back every round through a save stayed correct throughout,
-  fence or none, which is what placed the fault in the blit. The shared node still costs
+  fence or none, which is what placed the fault in the blit. **Every template made has the
+  GPU**, as Linux's desktops do, on any macOS, since it is no device of Virtualization.framework's;
+  one made without it stays so. The shared node still costs
   disk writes for what Windows puts there; a RAM disk would take them, for that much memory again.
 - **Every machine plays on the Mac's sound output, and none hears its microphone**: an input would
   have macOS ask the person for theirs, for a guest an agent drives. macOS and Linux guests get

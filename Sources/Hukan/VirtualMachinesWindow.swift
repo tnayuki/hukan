@@ -690,13 +690,11 @@ final class VirtualMachinesWindowController: NSWindowController, NSWindowDelegat
     return lines.isEmpty ? "(empty)" : lines.joined(separator: "\n")
   }
 
-  /// Start a build from the newest IPSW in the image cache, with the sheet's defaults — or, with `gpu`, a
-  /// Linux one from the newest Ubuntu ISO, its machines given a GPU. Answers why not, when it
-  /// cannot.
-  func buildForScripting(title: String, gpu: Bool = false) -> String? {
+  /// Start a build from the newest image in the image cache, with the sheet's defaults — or, with
+  /// `linux`, from the newest Ubuntu desktop ISO there. Answers why not, when it cannot.
+  func buildForScripting(title: String, linux: Bool = false) -> String? {
     guard !isBuilding else { return "a template is already being made" }
-    if gpu {
-      guard #available(macOS 27, *) else { return "a GPU needs macOS 27 or later" }
+    if linux {
       guard
         let image = MachineStore.images().first(where: {
           MachineKind(image: $0) == .linux && !UbuntuRelease.isServer($0)
@@ -705,7 +703,7 @@ final class VirtualMachinesWindowController: NSWindowController, NSWindowDelegat
       startBuilding(
         LinuxTemplateBuilder.Request(
           title: title, image: image, diskSize: 64 << 30, cpuCount: nil, memorySize: nil,
-          username: NSUserName(), gpu: true))
+          username: NSUserName()))
       return nil
     }
     guard let image = MachineStore.images().first else { return "no image in the image cache" }
@@ -1326,11 +1324,6 @@ private final class NewMacTemplateSheet: NSWindowController {
   private let processorsPopUp = NSPopUpButton()
   private let memoryPopUp = NSPopUpButton()
   private let diskNote = NSTextField(labelWithString: "")
-  /// Linux on macOS 27, and Windows: whether its machines get a GPU (`GPUDevice`,
-  /// `WindowsGPURelay`). Off unless asked for.
-  private let gpuCheckbox = NSButton(
-    checkboxWithTitle: "Run OpenGL and Vulkan on this Mac's GPU", target: nil, action: nil)
-  private var gpuRow: NSGridRow?
   /// Linux: whether its machines are set up for Rosetta. On unless turned off, since an x86_64
   /// program is often the reason to want Linux here at all.
   private let rosettaCheckbox = NSButton(
@@ -1402,7 +1395,6 @@ private final class NewMacTemplateSheet: NSWindowController {
       [NSTextField(labelWithString: "Disk:"), disk],
       [NSTextField(labelWithString: "Processors:"), processorsPopUp],
       [NSTextField(labelWithString: "Memory:"), memoryPopUp],
-      [NSTextField(labelWithString: "GPU:"), gpuCheckbox],
       [NSTextField(labelWithString: "Rosetta:"), rosettaCheckbox],
     ])
     grid.column(at: 0).xPlacement = .trailing
@@ -1410,7 +1402,6 @@ private final class NewMacTemplateSheet: NSWindowController {
     languageRow = grid.row(at: 2)
     for image in WindowsCatalog.images { languagePopUp.addItem(withTitle: image.languageName) }
     languagePopUp.selectItem(at: WindowsCatalog.images.firstIndex(of: WindowsImage.preferred) ?? 0)
-    gpuRow = grid.row(at: grid.numberOfRows - 2)
     rosettaRow = grid.row(at: grid.numberOfRows - 1)
     rosettaCheckbox.state = .on
     rosettaCheckbox.toolTip =
@@ -1476,7 +1467,7 @@ private final class NewMacTemplateSheet: NSWindowController {
 
   @objc private func versionChosen() {
     suggestTitle()
-    showGPUChoice()
+    rosettaRow?.isHidden = system != .linux
     describeAccount()
     createButton.isEnabled = version != nil
   }
@@ -1533,18 +1524,6 @@ private final class NewMacTemplateSheet: NSWindowController {
         if self.system == .macOS { self.systemChosen() }
       }
     }
-  }
-
-  private func showGPUChoice() {
-    var available = false
-    if #available(macOS 27, *) { available = true }
-    // A server has no desktop to draw, so it is offered no GPU. Windows' needs no macOS 27: it
-    // is no device of Virtualization.framework's.
-    gpuRow?.isHidden = !((system == .linux && available && !isServer) || system == .windows)
-    gpuCheckbox.title =
-      system == .windows
-      ? "Run Vulkan and Direct3D on this Mac's GPU" : "Run OpenGL and Vulkan on this Mac's GPU"
-    rosettaRow?.isHidden = system != .linux
   }
 
   private func describeAccount() {
@@ -1610,15 +1589,13 @@ private final class NewMacTemplateSheet: NSWindowController {
             username: username))
       }
     case .windows(let image):
-      let gpu = gpuRow?.isHidden == false && gpuCheckbox.state == .on
       order = TemplateOrder(kind: .windows, title: title, source: .windows(image)) { iso in
         .windows(
           WindowsTemplateBuilder.Request(
             title: title, iso: iso, diskSize: disk, cpuCount: cpus, memorySize: memory,
-            username: username, gpu: gpu))
+            username: username))
       }
     case .ubuntu(let release):
-      let gpu = gpuRow?.isHidden == false && gpuCheckbox.state == .on
       let rosetta = rosettaCheckbox.state == .on
       order = TemplateOrder(
         kind: .linux, title: title, source: .checked(release.url, sha256: release.sha256)
@@ -1626,7 +1603,7 @@ private final class NewMacTemplateSheet: NSWindowController {
         .linux(
           LinuxTemplateBuilder.Request(
             title: title, image: iso, diskSize: disk, cpuCount: cpus, memorySize: memory,
-            username: username, gpu: gpu, rosetta: rosetta))
+            username: username, rosetta: rosetta))
       }
     }
     window.sheetParent?.endSheet(window)

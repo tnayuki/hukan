@@ -31,8 +31,6 @@ final class WindowsTemplateBuilder {
     var cpuCount: Int?
     var memorySize: UInt64?
     var username: String
-    /// Whether its machines get a GPU (`WindowsGPURelay`).
-    var gpu = false
   }
 
   static let qemu = "/opt/homebrew/bin/qemu-system-aarch64"
@@ -308,7 +306,7 @@ final class WindowsTemplateBuilder {
       memorySize: request.memorySize ?? (6 << 30), display: .init(width: 1280, height: 800),
       macAddress: MachineManifest.randomMACAddress(), username: request.username,
       password: password, created: Date(), qemuMachine: Self.machineType(),
-      gpu: request.gpu ? true : nil)
+      gpu: true)
     var machine = Machine(url: url, manifest: manifest)
     try machine.save()
 

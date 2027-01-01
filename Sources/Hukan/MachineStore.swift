@@ -368,8 +368,9 @@ struct MachineManifest: Codable, Equatable {
   var qemuMachine: String? = nil
   /// Linux and Windows: whether the machine has a GPU — on Linux its OpenGL and Vulkan run on this
   /// Mac's and its screen is drawn by that GPU (`GPUDevice`), on Windows its Vulkan and, through
-  /// DXVK, its Direct3D (`WindowsGPURelay`). Chosen when the template is made and kept by every
-  /// copy, since the guest is set up for it then.
+  /// DXVK, its Direct3D (`WindowsGPURelay`). Settled when the template is made and kept by every
+  /// copy, since the guest is set up for it then: a template made before every one got a GPU, or
+  /// on a macOS that could give Linux none, stays without.
   var gpu: Bool? = nil
   /// Linux: whether the machine is set up for Rosetta (nil means yes — every template before this
   /// was). Chosen when the template is made, since the guest's binfmt and amd64 packages are set
