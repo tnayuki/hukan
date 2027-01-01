@@ -3515,6 +3515,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     files.desk.sessionMoved(session, from: previous)
     workspace.selectedWorktreeID = worktree.id
     workspace.selectedSessionID = session.id
+    // Moved here by hand, it must not land out of sight under a folded heading or group.
+    workspace.collapsedRepositories.remove(worktree.repositoryID)
+    if let group = workspace.groupID(for: worktree.repositoryID) {
+      workspace.collapsedGroups.remove(group)
+    }
     // A selected row can stay attached throughout a move. Refresh its checkout's skills too.
     if session.engine == .codex { workspace.codexDiscovery?.prepare(session) }
   }

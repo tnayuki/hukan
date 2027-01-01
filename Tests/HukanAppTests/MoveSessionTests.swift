@@ -210,6 +210,27 @@ final class MoveSessionTests: XCTestCase {
     XCTAssertEqual(closed, ["moving", "staying"])
   }
 
+  /// A session moved under a folded heading, in a folded group, opens both.
+  func testAMoveOpensTheHeadingItLandsUnder() throws {
+    let (source, sourceWindow) = try window()
+    defer { sourceWindow.close() }
+    let (holder, holderWindow) = try window()
+    defer { holderWindow.close() }
+    let to = try folder("to")
+    let session = AgentSession(worktreeID: source.workspace.addWorktree(try folder("from")).id)
+    source.workspace.sessions.append(session)
+    let repository = holder.workspace.addWorktree(to).repositoryID
+    let group = holder.workspace.createGroup()
+    XCTAssertTrue(holder.workspace.moveRailRepository(repository, to: group, at: 0))
+    holder.workspace.collapsedRepositories.insert(repository)
+    holder.workspace.collapsedGroups.insert(group)
+
+    source.relocate(session, to: to)
+
+    XCTAssertFalse(holder.workspace.collapsedRepositories.contains(repository))
+    XCTAssertFalse(holder.workspace.collapsedGroups.contains(group))
+  }
+
   /// Out of scratch: the scratch directory leaves the window with its last session, and goes from
   /// disk when nothing is left in it.
   func testMovingOutOfScratchRetiresItsDirectory() throws {
