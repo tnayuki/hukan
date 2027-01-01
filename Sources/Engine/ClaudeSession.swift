@@ -143,7 +143,7 @@ final class ClaudeSession {
   private var hasDrainedReplies = false
 
   var onEvent: ((ClaudeEvent) -> Void)?
-  /// What to do when each record `recordUserShell` wrote is answered, oldest first. Each is
+  /// What to do when each record `file` wrote is answered, oldest first. Each is
   /// answered by a `system/init` and an empty `result` of no turn, which are not a turn of the
   /// session's and are kept from it. Main queue only.
   private var recordAnswers: [() -> Void] = []
@@ -687,22 +687,26 @@ final class ClaudeSession {
     command: String, stdout: String, stderr: String, exitCode: Int32?, uuid: String,
     answered: @escaping () -> Void
   ) {
-    recordAnswers.append(answered)
     var output = "<bash-stdout>\(stdout)</bash-stdout><bash-stderr>\(stderr)</bash-stderr>"
     if let exitCode, exitCode != 0 { output += "<bash-exit-code>\(exitCode)</bash-exit-code>" }
+    file(["<bash-input>\(command)</bash-input>", output], uuid: uuid, answered: answered)
+  }
+
+  /// File a message the model is to read with the next one, starting no turn, on the terms of
+  /// `recordUserShell`: nothing else may be written before `answered`.
+  func fileMessage(_ text: String, uuid: String, answered: @escaping () -> Void) {
+    file([text], uuid: uuid, answered: answered)
+  }
+
+  private func file(_ texts: [String], uuid: String, answered: @escaping () -> Void) {
+    recordAnswers.append(answered)
     write([
       "type": "user", "shouldQuery": false, "uuid": uuid,
-      "message": [
-        "role": "user",
-        "content": [
-          ["type": "text", "text": "<bash-input>\(command)</bash-input>"],
-          ["type": "text", "text": output],
-        ],
-      ],
+      "message": ["role": "user", "content": texts.map { ["type": "text", "text": $0] }],
     ])
   }
 
-  /// Whether an event is the answer to a record `recordUserShell` wrote, which nobody else sees.
+  /// Whether an event is the answer to a record `file` wrote, which nobody else sees.
   /// Nothing is written while one is owed, so the next `init` and turnless `result` are its.
   private func answersRecord(_ event: ClaudeEvent) -> Bool {
     guard !recordAnswers.isEmpty else { return false }

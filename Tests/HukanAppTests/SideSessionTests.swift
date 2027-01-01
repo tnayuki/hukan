@@ -114,6 +114,17 @@ final class SideSessionTests: XCTestCase {
     XCTAssertFalse(drawn.contains("side-sessions-event"))
   }
 
+  /// Notes that waited for the person's message ask for nothing, and read back as their line too.
+  func testCarriedNotesLeaveTheTurnToThePersonsMessage() {
+    let note = SideNote(
+      sessionID: UUID(), title: "Fix", report: "PR #1", failed: false, quiet: true)
+    let message = SideSessionReports.carried(notes: [note])
+    XCTAssertTrue(message.contains("PR #1"))
+    XCTAssertTrue(message.contains("Answer the user's message"))
+    XCTAssertFalse(message.contains("carry on with"))
+    XCTAssertEqual(ClaudeSessionStore.sideSessionReportTitles(message), ["Fix"])
+  }
+
   func testSlugs() {
     XCTAssertEqual(SideSessionReports.slug("Fix the CLI cleanup!"), "fix-the-cli-cleanup")
     XCTAssertEqual(SideSessionReports.slug("日本語"), "")

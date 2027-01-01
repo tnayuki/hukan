@@ -2290,6 +2290,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       self.wakeIfSettled(session)
       self.wakeAncestors(of: session)
     }
+    session.onReportsCarried = { [weak self] notes in self?.placementsTold(by: notes) }
     session.onEngineFailed = { [weak self, weak session] message in
       guard let self, let session else { return }
       self.engineFailed(session, message: message)
@@ -2906,7 +2907,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
 
   /// Clear the note `parent` holds from `session`, which a new one is about to replace, and say
   /// whether the new one is to tell `parent` the person placed `session` there. The flag stays
-  /// until a note carrying it is delivered (`wakeIfSettled`): a queued note is not saved, and one
+  /// until a note carrying it is delivered (`placementsTold`): a queued note is not saved, and one
   /// lost to a quit has told nobody.
   private func takePlacement(of session: AgentSession, from parent: AgentSession) -> Bool {
     parent.sideNotes.removeAll { $0.sessionID == session.id }
@@ -2965,7 +2966,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// `parent` no longer has `session` under it: a note it held from it goes, and it — or one
   /// above it — may have been waiting on nothing but `session` to be continued.
   private func letGo(of session: AgentSession, from parent: AgentSession) {
-    parent.sideNotes.removeAll { $0.sessionID == session.id }
+    parent.forgetNotes(from: session.id)
     wakeIfSettled(parent)
     wakeAncestors(of: parent)
   }
@@ -2998,11 +2999,16 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// session up the tree is looked at, since this may have been the last of a subtree at work.
   func turnEnded(_ session: AgentSession, report: String?, failed: Bool) {
     if let parent = parent(of: session) {
+      // A turn the parent waits on may have ended while it was busy. The person's own turn since
+      // replaces that report, and must not take the parent's reason to go on with it.
+      let owed = parent.sideNotes.contains { $0.sessionID == session.id && !$0.quiet }
       let placed = takePlacement(of: session, from: parent)
       parent.sideNotes.append(
         SideNote(
           sessionID: session.id, title: session.title ?? "New session",
-          report: SideSessionReports.report(report), failed: failed, placed: placed))
+          report: SideSessionReports.report(report), failed: failed, placed: placed,
+          quiet: !owed
+            && (session.endedTurnInput == .person || session.lastTurnEnd == .cutByYou)))
     }
     wakeIfSettled(session)
     wakeAncestors(of: session)
@@ -3021,14 +3027,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     wakeAncestors(of: session)
   }
 
-  /// A side session changed state: one that has just stopped on a card may be what the sessions
-  /// above it were waiting on.
+  /// A side session changed state: one that has just stopped on a card no longer holds back the
+  /// reports the sessions above it have from others.
   /// Looked at again after a while, as the desktop app waits for a card to have settled: an
   /// approval answered in a moment is not worth continuing anyone over.
   private func sideSessionStateChanged(_ session: AgentSession) {
-    guard session.origin?.detached == false, session.waitsAfresh else { return }
+    guard session.origin?.detached == false, session.railState == .needsAttention else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self, weak session] in
-      guard let self, let session, session.waitsAfresh else { return }
+      guard let self, let session, session.railState == .needsAttention else { return }
       self.wakeAncestors(of: session)
     }
   }
@@ -3046,12 +3052,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
   /// still at work, however deep — the desktop app's rule, so a session that sent three pieces off
   /// hears once, when the last comes back, rather than three times over its own next turn, and
   /// does not hear of a side session going idle while that one's own side session works on. One
-  /// waiting on the person counts as settled and is named, since only the person can move it — and
-  /// one newly waiting is reason enough to be told, notes or none — newly, as in since this run
-  /// began (`AgentSession.waitsAfresh`): a box read back off a transcript after a relaunch was
-  /// there before, and the parent knows of it or never will by waking. An archived parent is done
-  /// with, and its reports are dropped with it. Past `wakeCap` continuations without the person,
-  /// the reports go to the transcript for the person instead.
+  /// waiting on the person counts as settled and is named, since only the person can move it — but
+  /// is no reason to continue anyone by itself, and neither is a quiet note (`SideNote.quiet`):
+  /// the person is already there, and the parent could do nothing about it. An archived parent is
+  /// done with, and its reports are dropped with it. Past `wakeCap` continuations without the
+  /// person, the reports go to the transcript for the person instead.
   private func wakeIfSettled(_ parent: AgentSession) {
     if workspace.archivedSessionIDs.contains(parent.id) {
       parent.sideNotes = []
@@ -3065,11 +3070,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       return
     }
     let waiting = below.filter { $0.railState == .needsAttention }
-    let newlyWaiting = waiting.filter { $0.waitsAfresh && !parent.announcedWaiting.contains($0.id) }
-    guard !parent.sideNotes.isEmpty || !newlyWaiting.isEmpty else { return }
+    guard parent.sideNotes.contains(where: { !$0.quiet }) else { return }
     let notes = parent.sideNotes
     parent.sideNotes = []
-    parent.announcedWaiting = Set(waiting.map(\.id))
     let shown = SideSessionReports.shown(notes: notes, waiting: waiting.count)
     guard parent.wakesSincePerson < SideSessionReports.wakeCap else {
       parent.note(
@@ -3078,14 +3081,19 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       return
     }
     parent.wakesSincePerson += 1
-    for note in notes where note.placed {
-      workspace.session(id: note.sessionID)?.origin?.placed = false
-    }
+    placementsTold(by: notes)
     reattachIfNeeded(parent)
     parent.deliverReports(
       SideSessionReports.message(
         notes: notes, waiting: waiting.map { ($0.id, $0.title ?? "New session") }),
       shown: shown)
+  }
+
+  /// `notes` reached the session above, so what they said of a placement is said.
+  private func placementsTold(by notes: [SideNote]) {
+    for note in notes where note.placed {
+      workspace.session(id: note.sessionID)?.origin?.placed = false
+    }
   }
 
   /// `ccd_pr`'s tools (`PullRequestMCP`), answered for `caller`. A binding is checked against the

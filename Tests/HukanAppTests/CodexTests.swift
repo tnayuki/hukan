@@ -349,6 +349,16 @@ extension CodexTests {
               assert p['clientInfo']['name']=='hukan'
               answer(dict(userAgent='stub'))
           elif method=='initialized': pass
+          elif method=='thread/inject_items':
+              assert scenario in ('refuseNotes','slowNotes')
+              if scenario=='slowNotes':
+                  assert 'Kept' in json.dumps(p['items']) and 'Gone' not in json.dumps(p['items'])
+                  import time
+                  open(sys.argv[2],'w').close()
+                  time.sleep(1)
+                  answer(dict())
+                  continue
+              emit(dict(id=m['id'],error=dict(code=-32601,message='unknown method')))
           elif method=='config/read' and not scenario.startswith('aside'):
               # The live session's read of what Default is; this fixture configures none.
               answer(dict(config=dict()))
@@ -543,7 +553,7 @@ extension CodexTests {
                   assert p.get('effort')==(None if scenario=='effortChanged' else 'high')
                   end()
                   continue
-              if scenario=='suggest':
+              if scenario in ('suggest','refuseNotes','slowNotes'):
                   end()
                   continue
               if scenario in ('children','settle'):
@@ -762,6 +772,58 @@ extension CodexTests {
     XCTAssertEqual(row.wakesSincePerson, 1)
     XCTAssertTrue(row.sideNotes.isEmpty)
     XCTAssertFalse(row.isWorking)
+  }
+
+  /// A note Codex refuses is kept, its placement untold, and the person's message goes regardless.
+  @MainActor
+  func testANoteCodexRefusesIsKeptAndTheMessageStillGoes() {
+    CodexAvailability.shared.update(.available)
+    let row = AgentSession(worktreeID: UUID(), isDetached: true, engine: .codex)
+    row.startCodex(at: directory, process: fixture("refuseNotes"))
+    defer { row.stop() }
+    var carried = 0
+    var turns = 0
+    row.onReportsCarried = { _ in carried += 1 }
+    row.onTurnEnded = { _, _ in turns += 1 }
+    row.sideNotes = [
+      SideNote(sessionID: UUID(), title: "Review", report: "Held", failed: false, quiet: true)
+    ]
+    row.send("hello")
+    eventually { turns == 1 || !row.hasLiveEngine }
+    XCTAssertEqual(turns, 1, row.transcript.string)
+    XCTAssertEqual(carried, 0)
+    XCTAssertEqual(row.sideNotes.map(\.report), ["Held"])
+  }
+
+  /// A note whose session has left before Codex could take it does not go in, and a message sent
+  /// after a stop that caught the notes going in is not taken for the one that was stopped.
+  @MainActor
+  func testAMessageSentAfterStoppingTheNotesStillGoes() {
+    CodexAvailability.shared.update(.available)
+    let row = AgentSession(worktreeID: UUID(), isDetached: true, engine: .codex)
+    let taking = directory.appendingPathComponent("taking-notes")
+    let engine = fixture("slowNotes")
+    engine.arguments?.append(taking.path)
+    row.startCodex(at: directory, process: engine)
+    defer { row.stop() }
+    var carried: [String] = []
+    row.onReportsCarried = { carried += $0.map(\.title) }
+    let gone = UUID()
+    row.sideNotes = [
+      SideNote(sessionID: UUID(), title: "Kept", report: "", failed: false, quiet: true),
+      SideNote(sessionID: gone, title: "Gone", report: "", failed: false, quiet: true),
+    ]
+    row.send("hello")
+    row.forgetNotes(from: gone)
+    eventually { FileManager.default.fileExists(atPath: taking.path) || !row.hasLiveEngine }
+    XCTAssertTrue(carried.isEmpty)
+    row.interrupt()
+    XCTAssertFalse(row.isTurnActive)
+    row.send("hello")
+    eventually { row.lastTurnEnd == .done || !row.hasLiveEngine }
+    XCTAssertEqual(row.lastTurnEnd, .done, row.transcript.string)
+    XCTAssertEqual(carried, ["Kept"])
+    XCTAssertEqual(row.queuedMessages.map(\.text), ["hello"])  // the stopped one, still held
   }
 
   @MainActor
@@ -2122,6 +2184,10 @@ extension CodexTests {
                   if any(msg.get('type')=='function_call_output' and msg.get('name')=='peer_report'
                          and msg.get('output')=='Test side report' for msg in request['input']):
                       text='Received a report'
+                  if any('Held side report' in str(part.get('text')) for msg in request['input']
+                         if msg.get('role')=='user' for part in msg.get('content',[])
+                         if isinstance(part,dict)):
+                      text='Read a held report'
                   mid='msg_'+uuid.uuid4().hex
                   item=dict(id=mid,type='message',role='assistant',phase='final_answer',status='completed',
                             content=[dict(type='output_text',text=text,annotations=[])])
@@ -2310,6 +2376,19 @@ extension CodexTests {
     XCTAssertLessThan(try XCTUnwrap(branch.costUSD), firstCost)
     eventually { CodexHistory.usage(fork)?.cost == branch.cost }
     XCTAssertFalse(branch.turnInput.mayStartSessions)
+    // A note kept for the person's next message is in the thread when that message is answered,
+    // and opened no turn of its own.
+    var branchTurns = 0
+    branch.onTurnEnded = { _, _ in branchTurns += 1 }
+    branch.sideNotes = [
+      SideNote(
+        sessionID: UUID(), title: "Review", report: "Held side report", failed: false, quiet: true)
+    ]
+    branch.send("what now")
+    eventually { branchTurns == 1 || !branch.hasLiveEngine }
+    XCTAssertEqual(branch.lastAnswer, "Read a held report", branch.transcript.string)
+    XCTAssertTrue(branch.sideNotes.isEmpty)
+    XCTAssertTrue(branch.turnInput.mayStartSessions)
     branch.stop()
     eventually { !branch.hasLiveEngine }
 

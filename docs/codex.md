@@ -211,7 +211,8 @@ search and manage only Codex sessions. A separate reader can page through anothe
 thread without taking its writer. A side session or handoff the person asked for starts at
 once, and one the agent proposes waits on their decision, as for Claude Code. A fork for a handoff stops before the caller's active turn. The brief
 carries the outstanding work. The parent receives each report as a `peer_report` tool
-result. If the last native subagent outlives its turn, its exit releases any waiting
+result, or, for a note kept for the person's next message (`docs/model.md`), as an item
+injected into the thread ahead of it. If the last native subagent outlives its turn, its exit releases any waiting
 reports. Remote Control remains specific to Claude Code.
 
 The turn's sandbox limits host actions even when a thread was created with broader

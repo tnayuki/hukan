@@ -98,8 +98,7 @@ enum HukanMCP {
   /// `hand_off_to_session`.
   static let handOffTool = "hand_off_to_session"
 
-  /// The longest report a side session's turn passes to the session that started it — the
-  /// desktop app's figure.
+  /// The longest report a side session's turn passes to the session that started it.
   static let reportLength = 400
 
   /// What a call comes back with. Text is the usual answer; an image is a screenshot; an error is

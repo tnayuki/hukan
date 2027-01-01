@@ -158,6 +158,8 @@ A session can also start sessions of its own (`start_session`, shaped as the Cla
 tool): side sessions, nested under the session that started them, as deep as they go, each a
 session you can open and speak to, in its own new worktree or the starter's checkout. Each turn a
 side session ends is reported to its starter, which carries on once nothing under it is working.
+A turn you opened or stopped there yourself does not set the starter going; it hears of it with
+your next message, or the next report.
 One the agent proposes on its own asks you first on a card, whatever the permission mode, and so
 does a task you named, asking whether to do it there or in a new session. A session's side sessions fold
 under it by its chevron, the folded row showing whether anything inside is working or waiting on

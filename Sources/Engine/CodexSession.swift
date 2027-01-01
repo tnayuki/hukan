@@ -128,7 +128,19 @@ final class CodexSession: SessionRunner {
     let isReport: Bool
     /// A command the person typed after `!`, run with `thread/shellCommand` rather than sent.
     var isShell = false
+    /// Side sessions' notes the model is to read with this message (`carriedReports`).
+    var reports: CarriedReports?
   }
+
+  /// Notes to put in the thread's history, and who to tell whether Codex took them.
+  struct CarriedReports {
+    /// Asked for as they go in, since a session may have left meanwhile: nil when none remain.
+    let text: () -> String?
+    let settled: (_ taken: Bool) -> Void
+  }
+
+  /// What goes in the thread ahead of the next message sent, starting no turn.
+  var carriedReports: CarriedReports?
 
   var model = "default"
   var effort = "default"
@@ -613,7 +625,10 @@ final class CodexSession: SessionRunner {
   }
 
   func send(_ text: String, attachments: [Attachment]) {
-    unsent.append(Submission(text: text, attachments: attachments, isReport: false))
+    var submission = Submission(text: text, attachments: attachments, isReport: false)
+    submission.reports = carriedReports
+    carriedReports = nil
+    unsent.append(submission)
     submit()
   }
 
@@ -671,7 +686,9 @@ final class CodexSession: SessionRunner {
       return
     }
     if steering && (unsent[0].isReport || unsent[0].isShell) { return }
+    if !steering, let reports = unsent[0].reports { return inject(reports, in: thread.id) }
     let message = unsent.removeFirst()
+    message.reports?.settled(false)  // steered into a running turn: no place to put them first
     unconfirmed.append(message)
     if message.isShell {
       // The turn it opens is announced by `turn/started`, which `started` takes as this one's.
@@ -761,6 +778,40 @@ final class CodexSession: SessionRunner {
       }
     }
     if steering { submit() }
+  }
+
+  /// Put the first waiting message's notes in the thread, then send it. The message goes out
+  /// whether or not Codex took them: what the person typed does not wait on a note.
+  private func inject(_ reports: CarriedReports, in threadID: String) {
+    unsent[0].reports = nil
+    guard let text = reports.text() else { return submit() }
+    openingTurn = unsent[0].id
+    server.request(
+      "thread/inject_items",
+      [
+        "threadId": threadID,
+        "items": [
+          [
+            "type": "message", "role": "user",
+            "content": [["type": "input_text", "text": text]],
+          ]
+        ],
+      ]
+    ) { [weak self] result in
+      guard let self, !self.stopping else { return }
+      self.openingTurn = nil
+      if case .success = result { reports.settled(true) } else { reports.settled(false) }
+      // Stopped meanwhile: `interrupt` gave the message back to the queue, and no turn of it will
+      // open to be stopped. What is waiting now was sent after the stop, and goes.
+      if self.interrupted {
+        self.interrupted = false
+        if self.unsent.isEmpty {
+          self.onEvent?("turn/completed", ["turn": ["status": "interrupted"]])
+          return
+        }
+      }
+      self.submit()
+    }
   }
 
   private func started(_ id: String) {
@@ -965,6 +1016,7 @@ final class CodexSession: SessionRunner {
   }
 
   private func returnToQueue(_ messages: [Submission], message: String) {
+    for submission in messages { submission.reports?.settled(false) }
     // The host prepends each recovered input to any later type-ahead.
     for submission in messages.reversed() where !submission.isReport {
       onRejected?(submission.text, submission.attachments, message, false, submission.isShell)

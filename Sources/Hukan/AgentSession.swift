@@ -303,7 +303,8 @@ final class AgentSession {
   /// A Claude Code `!` command that has ended, waiting for the engine to be free of a turn of its
   /// own before its record is written (`recordShellIfFree`).
   private var unrecordedShell: (command: String, outcome: UserShell.Outcome)?
-  /// The record is written and the engine has not yet filed it; nothing else may go in first.
+  /// A record — a `!` command's, or the notes `carryReports` files — is written and the engine has
+  /// not yet filed it; nothing else may go in first.
   private var awaitingShellRecord = false
   /// A turn of the Claude Code engine is open — from its `init` to its `result` — whoever opened
   /// it, so a `!` command's end does not free the session under a turn a subagent's report opened.
@@ -499,6 +500,10 @@ final class AgentSession {
   /// words from setting off a chain of sessions nobody asked for.
   private(set) var turnInput: TurnInput = .person
 
+  /// Whose message opened the turn that last ended. Not `turnInput` by the time `onTurnEnded`
+  /// runs: a queued line may have opened the next turn already.
+  private(set) var endedTurnInput: TurnInput?
+
   /// A turn ended: what its final message said (the `result` the engine closes it with), and
   /// whether it failed. The window passes the report to the session that started this one.
   var onTurnEnded: ((_ report: String?, _ failed: Bool) -> Void)?
@@ -509,14 +514,24 @@ final class AgentSession {
   var onSubagentsSettled: (() -> Void)?
 
   /// What the sessions this one started reported while it could not be told — mid-turn, or with
-  /// one of them still working. Delivered in one message when it next can be (see
-  /// `WorkspaceWindow.wakeIfSettled`). Not saved: a report waiting through a restart would be
+  /// one of them still working — or that is not worth a turn of its own (`SideNote.quiet`).
+  /// Delivered in one message when it next can be (see `WorkspaceWindow.wakeIfSettled`), or ahead
+  /// of the person's next message, whichever is first (`carryReports`). Not saved: a report waiting through a restart would be
   /// about a turn the person has long since read for themselves.
   var sideNotes: [SideNote] = []
 
-  /// The side sessions found waiting on the person that the last report already named, so a card
-  /// that stays up does not continue this session over and over.
-  var announcedWaiting: Set<UUID> = []
+  /// Notes handed to the engine ahead of the person's message and not yet taken by it. They go back
+  /// to `sideNotes` if it refuses them or goes first (`settleCarried`).
+  var carriedNotes: [SideNote] = []
+
+  /// `id` is no longer under this session: nothing held or on its way from it is this one's.
+  func forgetNotes(from id: UUID) {
+    sideNotes.removeAll { $0.sessionID == id }
+    carriedNotes.removeAll { $0.sessionID == id }
+  }
+
+  /// The notes that went ahead of the person's message, for the window to settle what they told.
+  var onReportsCarried: (([SideNote]) -> Void)?
 
   /// How many times this session was continued with reports since the person last spoke to it
   /// (see `SideSessionReports.wakeCap`).
@@ -972,16 +987,6 @@ final class AgentSession {
   /// is, until a message opens the next turn.
   var railState: RunState { waitsOnWrapUp ? .needsAttention : state }
 
-  /// The box standing was read off the transcript — at launch, on opening the row, from a
-  /// rollback's or a fork's read — rather than delivered by the stream of an engine of this run.
-  /// What it waits on is old news: it was there before the window last closed.
-  private(set) var boxWasRead = false
-
-  /// Waiting on the person since this run began: a card, or a box the stream delivered. A box only
-  /// read back is not news to the session that started this one, and continuing that session over
-  /// it would bring its engine up and run a turn nobody asked for, at every relaunch.
-  var waitsAfresh: Bool { state == .needsAttention || (waitsOnWrapUp && !boxWasRead) }
-
   /// The `wrap_up` calls whose block the stream delivered as the main conversation's.
   private var wrapUpBlocks: Set<String> = []
 
@@ -990,7 +995,6 @@ final class AgentSession {
     wrapUpReplay.apply(event)
     if wrapUpReplay.shown != before {
       nextStepDismissed = false
-      boxWasRead = false
       onStateChange?()
     }
   }
@@ -1168,7 +1172,6 @@ final class AgentSession {
     if replay.shown != wrapUpReplay.shown {
       nextStepDismissed =
         replay.shown != nil && isArchivedHere?() == true
-      boxWasRead = replay.shown != nil
     }
     wrapUpReplay = replay
     onStateChange?()
@@ -1188,7 +1191,6 @@ final class AgentSession {
     wrapUpBlocks = []
     wrapUpReplay = TurnWrapUp.Replay()
     nextStepDismissed = false
-    boxWasRead = false
     planReads += 1
   }
 
@@ -3061,6 +3063,7 @@ final class AgentSession {
 
   /// Stop the `!` command of a Claude Code session whose engine is being stopped or restarted, or
   /// whose conversation is being cut, and forget it: nothing of it may finish into what follows.
+  /// Side sessions' notes still on their way to that engine are kept for the next message.
   private func abandonShell() {
     userShell?.cancel()
     userShell = nil
@@ -3068,6 +3071,7 @@ final class AgentSession {
     shellOutput = nil
     unrecordedShell = nil
     awaitingShellRecord = false
+    settleCarried(taken: false)
   }
 
   /// Record a message in the transcript and hand it to the engine. Shared by the paths that
@@ -3101,11 +3105,74 @@ final class AgentSession {
   /// Actually hand a message to the engine and open a turn. Only reached when no turn is in
   /// flight — from `send` directly, or from `flushQueue` as each turn ends.
   private func deliver(_ text: String, attachments: [Attachment] = [], input: TurnInput = .person) {
+    if input == .person, carryReports(aheadOf: text, attachments: attachments) { return }
     turnInput = input
     recordAndSend(text, attachments: attachments)
     state = .running
     isTurnActive = true
     onStateChange?()
+  }
+
+  /// Hand the engine the side sessions' notes still held, ahead of the message the person is
+  /// sending, so they are read with it and open no turn of their own. Says whether the message now
+  /// waits: Claude Code files the notes as a record, and nothing may be written until it has (see
+  /// `ClaudeSession.fileMessage`), so the line goes to the head of the queue and the filing's end
+  /// sends it — or an engine that dies first leaves it there. Not ahead of a slash command, which
+  /// the model may never read.
+  private func carryReports(aheadOf text: String, attachments: [Attachment]) -> Bool {
+    guard !sideNotes.isEmpty, carriedNotes.isEmpty, !text.hasPrefix("/"), !claudeTurnOpen,
+      codex != nil || claude != nil
+    else { return false }
+    let notes = sideNotes
+    sideNotes = []
+    carriedNotes = notes
+    guard let claude else {
+      codex?.carriedReports = .init(
+        text: { [weak self] in
+          guard let notes = self?.carriedNotes, !notes.isEmpty else { return nil }
+          return SideSessionReports.carried(notes: notes)
+        },
+        settled: { [weak self] taken in self?.settleCarried(taken: taken) })
+      return false
+    }
+    queuedMessages.insert(QueuedMessage(text: text, attachments: attachments), at: 0)
+    state = .running
+    isTurnActive = true
+    awaitingShellRecord = true
+    let run = shellRun
+    let uuid = UUID().uuidString
+    claude.fileMessage(SideSessionReports.carried(notes: notes), uuid: uuid) { [weak self] in
+      guard let self, self.shellRun == run, self.awaitingShellRecord else { return }
+      self.awaitingShellRecord = false
+      self.lastRecordUUID = uuid
+      self.settleCarried(taken: true)
+      self.shellSettled()
+    }
+    onStateChange?()
+    return true
+  }
+
+  /// The engine took the notes `carryReports` handed it, or will not: only then are they told.
+  /// Kept otherwise, less any a newer note from the same session has replaced, which then owes
+  /// this one's continuation if that one did.
+  func settleCarried(taken: Bool) {
+    guard !carriedNotes.isEmpty else { return }
+    let notes = carriedNotes
+    carriedNotes = []
+    if taken {
+      append(Transcript.note(SideSessionReports.shown(notes: notes, waiting: 0)))
+      onReportsCarried?(notes)
+    } else {
+      var kept: [SideNote] = []
+      for note in notes {
+        if let newer = sideNotes.firstIndex(where: { $0.sessionID == note.sessionID }) {
+          if !note.quiet { sideNotes[newer].quiet = false }
+        } else {
+          kept.append(note)
+        }
+      }
+      sideNotes.insert(contentsOf: kept, at: 0)
+    }
   }
 
   /// Put type-ahead back after a restart. Drafts only: this does not open a turn, so nothing is
@@ -3946,7 +4013,13 @@ final class AgentSession {
       userShell.cancel()
       guard claudeTurnOpen else { return }
     } else if awaitingShellRecord && !claudeTurnOpen {
-      // Being filed, which takes a moment and cannot be stopped: nothing is running.
+      // Being filed, which takes a moment and cannot be stopped: nothing is running. But a message
+      // sent behind side sessions' notes (`carryReports`) heads the queue, and it is what was
+      // stopped: it is not type-ahead for a later turn to send.
+      if !carriedNotes.isEmpty, !queuedMessages.isEmpty {
+        queuedMessages[0].requiresExplicitSend = true
+        onStateChange?()
+      }
       return
     }
     isTurnActive = false
@@ -4761,6 +4834,7 @@ final class AgentSession {
       turnClosedByAgent = false
       turnReportedFailure = false
       turnReportedRetry = false
+      endedTurnInput = turnInput
       // Delivers the next type-ahead line, if any, which reopens `state`/`isTurnActive`.
       flushQueue()
       onStateChange?()
@@ -5577,6 +5651,7 @@ extension AgentSession {
       turnReportedRetry = false
       interruptedTurn = false
       hasEndedTurn = true
+      endedTurnInput = turnInput
       refreshCostEstimate()
       flushQueue()
       onStateChange?()

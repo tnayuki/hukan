@@ -2129,7 +2129,9 @@ extension Workspace {
       for index in other.sideNotes.indices where other.sideNotes[index].sessionID == old {
         other.sideNotes[index].sessionID = new
       }
-      if other.announcedWaiting.remove(old) != nil { other.announcedWaiting.insert(new) }
+      for index in other.carriedNotes.indices where other.carriedNotes[index].sessionID == old {
+        other.carriedNotes[index].sessionID = new
+      }
     }
     for terminal in terminals where terminal.deskID == old { terminal.deskID = new }
     notesChanged()

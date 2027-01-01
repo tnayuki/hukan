@@ -1063,6 +1063,125 @@ final class SessionManagementTests: XCTestCase {
     XCTAssertEqual(loose.origin?.placed, false)
   }
 
+  // MARK: Continuing the starter
+
+  /// Run one turn of `session` through its stream, opened by `input`, and report its end.
+  @MainActor
+  private func runTurn(
+    _ session: AgentSession, in f: Fixture, openedByPeer: Bool, failed: Bool = false
+  ) {
+    session.apply(ClaudeEvent(type: "system", subtype: "init", payload: [:]))
+    var user: [String: Any] = [
+      "isReplay": true, "uuid": UUID().uuidString,
+      "message": ["role": "user", "content": "go on"],
+    ]
+    user["origin"] =
+      openedByPeer ? ["kind": "peer", "name": "Caller", "body": "go on"] : ["kind": "human"]
+    session.apply(ClaudeEvent(type: "user", subtype: nil, payload: user))
+    session.apply(
+      ClaudeEvent(
+        type: "result", subtype: failed ? "error_during_execution" : "success",
+        payload: ["result": "Done", "is_error": failed]))
+    f.controller.turnEnded(session, report: "Done", failed: failed)
+  }
+
+  /// A turn its starter asked for is what the starter waits on; one the person held with the side
+  /// session themselves is not, and its note is kept for when the starter next runs.
+  @MainActor
+  func testATurnThePersonOpenedInASideSessionContinuesNobody() {
+    let f = fixture()
+    let child = add(f, "Child", startedBy: f.caller)
+    runTurn(child, in: f, openedByPeer: false)
+    XCTAssertEqual(child.endedTurnInput, .person)
+    XCTAssertEqual(f.caller.wakesSincePerson, 0)
+    XCTAssertEqual(f.caller.sideNotes.map(\.quiet), [true])
+
+    // Another's report does continue it, and takes the kept note along.
+    let other = add(f, "Other", startedBy: f.caller)
+    runTurn(other, in: f, openedByPeer: true)
+    XCTAssertEqual(other.endedTurnInput, .peer)
+    XCTAssertEqual(f.caller.wakesSincePerson, 1)
+    XCTAssertTrue(f.caller.sideNotes.isEmpty)
+  }
+
+  /// The person's turn in a side session replaces the report its starter was too busy to take, not
+  /// the starter's reason to go on.
+  @MainActor
+  func testThePersonsTurnDoesNotSwallowAReportStillOwed() {
+    let f = fixture()
+    let child = add(f, "Child", startedBy: f.caller)
+    makeWorking(f.caller)
+    runTurn(child, in: f, openedByPeer: true)
+    runTurn(child, in: f, openedByPeer: false)
+    XCTAssertEqual(f.caller.sideNotes.map(\.quiet), [false])
+  }
+
+  /// Notes on their way to an engine that then refuses them come back without losing what they
+  /// owed, and not from a session that has left meanwhile.
+  @MainActor
+  func testNotesAnEngineRefusedComeBackAsTheyStandNow() {
+    let f = fixture()
+    let child = add(f, "Child", startedBy: f.caller)
+    let gone = add(f, "Gone", startedBy: f.caller)
+    f.caller.carriedNotes = [child, gone].map {
+      SideNote(sessionID: $0.id, title: "", report: "Old", failed: false, placed: true)
+    }
+    var told: [SideNote] = []
+    f.caller.onReportsCarried = { told = $0 }
+    makeWorking(f.caller)
+    runTurn(child, in: f, openedByPeer: false)
+    f.controller.detach(gone)
+    f.caller.settleCarried(taken: false)
+    XCTAssertEqual(f.caller.sideNotes.map(\.sessionID), [child.id])
+    XCTAssertEqual(f.caller.sideNotes.map(\.report), ["Done"])
+    XCTAssertEqual(f.caller.sideNotes.map(\.quiet), [false])
+    XCTAssertTrue(told.isEmpty)
+  }
+
+  @MainActor
+  func testATurnThePersonStoppedInASideSessionContinuesNobody() {
+    let f = fixture()
+    let child = add(f, "Child", startedBy: f.caller)
+    child.interrupt()
+    runTurn(child, in: f, openedByPeer: true, failed: true)
+    XCTAssertEqual(child.lastTurnEnd, .cutByYou)
+    XCTAssertEqual(f.caller.wakesSincePerson, 0)
+    XCTAssertEqual(f.caller.sideNotes.map(\.quiet), [true])
+  }
+
+  /// A starter whose own last turn was stopped or failed is the person's to set going again.
+  @MainActor
+  func testAStarterStoppedOrFailedIsNotContinued() {
+    for stopped in [true, false] {
+      let f = fixture()
+      let child = add(f, "Child", startedBy: f.caller)
+      if stopped { f.caller.interrupt() }
+      runTurn(f.caller, in: f, openedByPeer: false, failed: true)
+      XCTAssertEqual(f.caller.lastTurnEnd, stopped ? .cutByYou : .failed)
+      f.controller.turnEnded(child, report: "Done", failed: false)
+      XCTAssertEqual(f.caller.wakesSincePerson, 0)
+      XCTAssertEqual(f.caller.sideNotes.count, 1)
+      // Going again, and done: what was held for it goes now.
+      runTurn(f.caller, in: f, openedByPeer: false)
+      XCTAssertEqual(f.caller.wakesSincePerson, 1)
+      XCTAssertTrue(f.caller.sideNotes.isEmpty)
+      f.controller.window?.close()
+    }
+  }
+
+  /// A side session standing on a card is named when a report goes, and is no report itself.
+  @MainActor
+  func testASideSessionWaitingOnThePersonContinuesNobodyByItself() {
+    let f = fixture()
+    let child = add(f, "Child", startedBy: f.caller)
+    child.state = .needsAttention
+    f.controller.detach(add(f, "Gone", startedBy: f.caller))  // looks at the starter again
+    XCTAssertEqual(f.caller.wakesSincePerson, 0)
+    let other = add(f, "Other", startedBy: f.caller)
+    f.controller.turnEnded(other, report: "Done", failed: false)
+    XCTAssertEqual(f.caller.wakesSincePerson, 1)
+  }
+
   /// The family comes along: a nested session's own side sessions join the family it went into.
   @MainActor
   func testNestingBringsItsOwnSideSessionsIntoTheFamily() {

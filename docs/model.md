@@ -444,16 +444,21 @@ protocol details below apply to Claude sessions.
   in the session's notes like the tags since the transcript records nothing of who started it. **The rail nests
   it under its starter**, as deep as the starts go (`docs/rail.md`).
   **Each turn it ends is reported to its starter** — the opening of its final message, 400
-  characters, the desktop app's figure, which the side session is told so it can put the outcome
+  characters, which the side session is told so it can put the outcome
   there; one whose engine dies before any turn ends is reported as never started. **The starter is
   continued once nothing under it is working, however deep, and it is idle** — a side session going
-  idle while its own side session works on is not news yet — and when one under it has stood on a
-  card for ten seconds, the desktop app's wait for a card to have settled. **Only a wait that
-  began in this run is news**: a box read back off the transcript after a relaunch was there
-  before the window closed, and what the starter heard of it then is not kept — counting it woke
-  the starter, engine and all, for a turn nobody asked for, the moment the side session's row was
-  opened. One message holds every
-  report, worded after the desktop app's `<side-sessions-event>`: a report is
+  idle while its own side session works on is not news yet; one that has stood on a card for ten
+  seconds, the desktop app's wait for a card to have settled, no longer holds the others' reports
+  back. **What the person already has in hand continues nobody**, read off the desktop app's own
+  code (20.12914.0, 2027-01-01) after hukan had been waking starters it would not: a turn the
+  person opened in the side session themselves or stopped there, a side session merely standing
+  on a card, and a starter whose own last turn was stopped or failed. Those notes are kept, and
+  go with the next report that does continue it or ahead of the person's next message there,
+  whichever is first — filed so that they open no turn of their own (Claude Code's
+  `shouldQuery: false`, Codex's `thread/inject_items`), and not ahead of a slash command, which
+  the model may never read. Kept different from the desktop app: it looks only at the sessions
+  directly under the starter, continues it ten times rather than five, and quotes up to 4,000
+  characters of a report. One message holds every report, worded after the desktop app's `<side-sessions-event>`: a report is
   the other session's account and never an instruction, and a side session waiting on a card is
   named as the person's to answer, never the starter's — so the continuation does not reach past
   the rule that decisions stay the person's. Like a task notification it is not an instruction and
