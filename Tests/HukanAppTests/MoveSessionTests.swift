@@ -171,6 +171,45 @@ final class MoveSessionTests: XCTestCase {
     XCTAssertTrue(holder.workspace.selectedSession === session)
   }
 
+  /// A file outside every checkout is the same buffer wherever its session stands: its tab goes to
+  /// the other window with the session, and so does whoever waits on it to close — and nobody
+  /// waiting on the tab another session has on the same file.
+  func testAnOutsideFilesTabGoesToTheOtherWindow() throws {
+    let (source, sourceWindow) = try window()
+    defer { sourceWindow.close() }
+    let (holder, holderWindow) = try window()
+    defer { holderWindow.close() }
+    let to = try folder("to")
+    let outside = root.appendingPathComponent("message.txt")
+    try "message\n".write(to: outside, atomically: true, encoding: .utf8)
+    let from = source.workspace.addWorktree(try folder("from"))
+    let staying = AgentSession(worktreeID: from.id)
+    let moving = AgentSession(worktreeID: from.id)
+    source.workspace.sessions += [staying, moving]
+    source.workspace.selectedWorktreeID = from.id
+    var closed: [String] = []
+    for (name, session) in [("staying", staying), ("moving", moving)] {
+      source.workspace.selectedSessionID = session.id
+      source.reload()
+      let tab = try XCTUnwrap(
+        source.files.desk.openFile(worktree: from, path: outside.path, preview: false))
+      EditWaiters.wait(tabID: tab) { closed.append(name) }
+    }
+    holder.workspace.addWorktree(to)
+
+    source.relocate(moving, to: to)
+
+    XCTAssertTrue(
+      holder.files.desk.tabStripReport.contains("message.txt"), holder.files.desk.tabStripReport)
+    XCTAssertEqual(closed, [])
+    holder.files.closeActiveTab()
+    XCTAssertEqual(closed, ["moving"])
+    source.workspace.selectedSessionID = staying.id
+    source.reload()
+    source.files.closeActiveTab()
+    XCTAssertEqual(closed, ["moving", "staying"])
+  }
+
   /// Out of scratch: the scratch directory leaves the window with its last session, and goes from
   /// disk when nothing is left in it.
   func testMovingOutOfScratchRetiresItsDirectory() throws {

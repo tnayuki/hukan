@@ -121,7 +121,8 @@ protocol details below apply to Claude sessions.
   the window it is in — detached, it goes. **The receiving window is told before the engine is
   asked**: Claude Code rewrites its registry record with the new directory about 10 ms before it
   answers (measured on 2.1.354; the watcher beat the answer in 10 moves of 20), and a window that
-  read it first put up a second, held row for the session about to arrive. Whatever was checked when the move was chosen is
+  read it first put up a second, held row for the session about to arrive. A tab on a file
+  outside every checkout goes along as it is. Whatever was checked when the move was chosen is
   checked again when it is sent, since a trust card may have stood in between. **It needs the
   engine up and does not bring it up**: nothing but a send and Start starts an engine — Rename is
   greyed the same way — so a stopped session is started first, by the person. A folder Claude Code

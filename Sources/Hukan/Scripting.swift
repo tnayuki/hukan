@@ -591,11 +591,11 @@ final class EditCommand: NSScriptCommand {
     switch outcome {
     case .failed(let message): return fail(message)
     case .opened: return "opened"
-    case .waiting(let worktreeID, let path):
+    case .waiting(let tabID):
       // Held, not blocked: the reply is suspended and the run loop goes on. The desk resumes it
       // when the tab closes (`onFileTabClosed`); the caller's own timeout is the only clock.
       suspendExecution()
-      EditWaiters.wait(worktreeID: worktreeID, path: path) { [self] in
+      EditWaiters.wait(tabID: tabID) { [self] in
         resumeExecution(withResult: "closed")
       }
       return nil
@@ -609,7 +609,7 @@ enum EditRequest {
     case opened
     case failed(String)
     /// Open, and to be answered when this tab closes.
-    case waiting(worktreeID: UUID, path: String)
+    case waiting(tabID: UUID)
   }
 
   /// `terminal` is the TERM_SESSION_ID the asking terminal was spawned with, when a hukan terminal
@@ -649,37 +649,32 @@ enum EditRequest {
       }
       return .failed("no session to open it on: \(text)")
     }
-    if rendered, case .file(let worktreeID, let tabPath) = opened,
+    if rendered, case .file(let worktreeID, let tabPath, _) = opened,
       WorktreeDeskViewController.isMarkdown(tabPath)
     {
       controller.openPreview(worktreeID: worktreeID, path: tabPath)
     }
-    guard case .file(let worktreeID, let tabPath) = opened, waiting else { return .opened }
-    return .waiting(worktreeID: worktreeID, path: tabPath)
+    guard case .file(_, _, let tabID) = opened, waiting else { return .opened }
+    return .waiting(tabID: tabID)
   }
 }
 
-/// The edits waiting on a tab to close, keyed by the tab identity the desk closes with — an Apple
-/// event's suspended reply, or a socket's. Each closure keeps what it answers alive (the one
-/// requirement `suspendExecution` documents), and a rename moves a key with its tab, so a
-/// waited-on file that is renamed still resumes.
+/// The edits waiting on a tab to close — an Apple event's suspended reply, or a socket's. Keyed by
+/// the tab itself, whose id outlives a rename and a move to another worktree or window: a path
+/// would not do, since two sessions can each have a tab on one file, and a waiter is waiting on
+/// its own. Each closure keeps what it answers alive (the one requirement `suspendExecution`
+/// documents).
 enum EditWaiters {
-  private static var pending: [(worktreeID: UUID, path: String, resume: () -> Void)] = []
+  private static var pending: [(tabID: UUID, resume: () -> Void)] = []
 
-  static func wait(worktreeID: UUID, path: String, resume: @escaping () -> Void) {
-    pending.append((worktreeID, path, resume))
+  static func wait(tabID: UUID, resume: @escaping () -> Void) {
+    pending.append((tabID, resume))
   }
 
-  static func fileClosed(worktreeID: UUID, path: String) {
-    let done = pending.filter { $0.worktreeID == worktreeID && $0.path == path }
+  static func tabClosed(_ tabID: UUID) {
+    let done = pending.filter { $0.tabID == tabID }
     guard !done.isEmpty else { return }
-    pending.removeAll { $0.worktreeID == worktreeID && $0.path == path }
+    pending.removeAll { $0.tabID == tabID }
     for waiter in done { waiter.resume() }
-  }
-
-  static func fileRenamed(worktreeID: UUID, from: String, to: String) {
-    pending = pending.map {
-      $0.worktreeID == worktreeID && $0.path == from ? (worktreeID, to, $0.resume) : $0
-    }
   }
 }

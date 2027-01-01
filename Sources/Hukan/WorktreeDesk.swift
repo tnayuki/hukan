@@ -241,10 +241,8 @@ final class WorktreeDeskViewController: NSViewController {
   /// re-asks git about that file so the change shows in the diffstat.
   var onFileSaved: ((UUID, String) -> Void)?
   /// A file tab left the desk — closed, or its file deleted under it. What the `edit … waiting`
-  /// verb listens for: the path is the tab's identity, so a waiter keyed on it can resume.
+  /// verb listens for, by the tab's id; the path is what it showed.
   var onFileTabClosed: ((UUID, String) -> Void)?
-  /// A file tab's identity moved with a rename, so a waiter keyed on the old path follows it.
-  var onFileTabRenamed: ((_ worktreeID: UUID, _ from: String, _ to: String) -> Void)?
   /// Ask the window for the whole width, or to put the other columns back. The desk is a column
   /// and the columns are the window's, so maximizing is asked for here, never done here.
   var onSetMaximized: ((Bool) -> Void)?
@@ -1148,8 +1146,10 @@ final class WorktreeDeskViewController: NSViewController {
   /// opens the same file in the one it is in now: the task carrying on in another place. A tab on
   /// a file the new checkout does not have closes. One holding an unsaved edit stays on the buffer
   /// it was typed into, since the edit is that worktree's, until it is saved or thrown away. A tab
-  /// that was on some other worktree already, or on an outside file keyed by its absolute path,
-  /// was never following the session and stays put.
+  /// that was on some other worktree already was never following the session and stays put. An
+  /// outside file, keyed by its absolute path, is the same buffer wherever the session stands, so
+  /// its tab goes along as it is, edit included: left on the old worktree, it would close once this
+  /// window does not hold that one — the session moved to another window, or out of scratch.
   func sessionMoved(_ session: AgentSession, from previous: UUID) {
     guard previous != session.worktreeID,
       let worktree = workspace?.worktree(id: session.worktreeID)
@@ -1160,7 +1160,11 @@ final class WorktreeDeskViewController: NSViewController {
     let before = showing ? orderedSurfaces : []
     var tabs = fileTabsByDesk[session.id] ?? []
     var gone: [FileTab] = []
-    for tab in tabs where tab.worktreeID == previous && !tab.path.hasPrefix("/") {
+    for tab in tabs where tab.worktreeID == previous {
+      if tab.path.hasPrefix("/") {
+        tab.worktreeID = worktree.id
+        continue
+      }
       if !tab.isPending, tab.content.hasUnsavedEdit { continue }
       let url = worktree.url.appendingPathComponent(tab.path)
       guard FileManager.default.fileExists(atPath: url.path) else {
@@ -1175,7 +1179,7 @@ final class WorktreeDeskViewController: NSViewController {
     let goneIDs = Set(gone.map(\.id))
     for tab in gone {
       tab.content.removeFromParent()
-      if !tab.isRendered { onFileTabClosed?(previous, tab.path) }
+      if !tab.isRendered { onFileTabClosed?(tab.id, tab.path) }
     }
     tabs.removeAll { goneIDs.contains($0.id) }
     fileTabsByDesk[session.id] = tabs
@@ -1200,13 +1204,14 @@ final class WorktreeDeskViewController: NSViewController {
   /// menu, which is the deliberate open.
   ///
   /// The tab goes on the desk on screen, whose session is nearly always in `worktree`; a desk is
-  /// a session's, so with none on screen there is nowhere for it to go.
+  /// a session's, so with none on screen there is nowhere for it to go. Returns the tab's id.
+  @discardableResult
   func openFile(
     worktree: Worktree, path: String, preview: Bool, reveal: (line: Int, term: String?)? = nil,
     rendered: Bool = false
-  ) {
+  ) -> UUID? {
     loadViewIfNeeded()
-    guard let deskID else { return }
+    guard let deskID else { return nil }
     var tabs = fileTabsByDesk[deskID] ?? []
     let preview = preview && !rendered
     let tab: FileTab
@@ -1238,6 +1243,7 @@ final class WorktreeDeskViewController: NSViewController {
     rebuildTabBar()
     applySurface()
     if let reveal { tab.content.reveal(line: reveal.line, term: reveal.term) }
+    return tab.id
   }
 
   // MARK: Mod panes
@@ -2641,7 +2647,7 @@ final class WorktreeDeskViewController: NSViewController {
       tabs.remove(at: index)
       fileTabsByDesk[deskID] = tabs
       // A preview closing is not the editor exiting: an `edit … waiting` is waiting on the source.
-      if !closed.isRendered { onFileTabClosed?(closed.worktreeID, closed.path) }
+      if !closed.isRendered { onFileTabClosed?(closed.id, closed.path) }
       return true
     case .machine(let id):
       guard let deskID, var tabs = machineTabsByDesk[deskID],
@@ -2755,11 +2761,9 @@ final class WorktreeDeskViewController: NSViewController {
     var moved = false
     for tab in fileTabs(onWorktree: worktreeID) {
       guard let path = Self.repath(tab.path, from: from, to: to) else { continue }
-      let previous = tab.path
       tab.path = path
       // A restored tab that has not been read yet only needs the new name: it opens on it.
       if !tab.isPending { tab.content.renamed(to: path) }
-      if !tab.isRendered { onFileTabRenamed?(worktreeID, previous, path) }
       moved = true
     }
     guard moved else { return }
@@ -2778,7 +2782,7 @@ final class WorktreeDeskViewController: NSViewController {
     for tab in doomed { tab.content.removeFromParent() }
     let gone = Set(doomed.map(\.id))
     for deskID in fileTabsByDesk.keys { fileTabsByDesk[deskID]?.removeAll { gone.contains($0.id) } }
-    for tab in doomed where !tab.isRendered { onFileTabClosed?(worktreeID, tab.path) }
+    for tab in doomed where !tab.isRendered { onFileTabClosed?(tab.id, tab.path) }
     reconcileSurface(previous: previous)
     rebuildTabBar()
     applySurface()

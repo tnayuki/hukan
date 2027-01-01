@@ -479,13 +479,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     // The desk's + button opens a terminal in the selected worktree, same as ⌃⌘T.
     files.onNewTerminal = { [weak self] cwd in self?.newTerminal(at: cwd) }
     // The `edit … waiting true` verbs behind the terminals' $EDITOR suspend until the tab they
-    // opened closes; the desk says when, and a rename moves the key with its tab.
-    files.desk.onFileTabClosed = { worktreeID, path in
-      EditWaiters.fileClosed(worktreeID: worktreeID, path: path)
-    }
-    files.desk.onFileTabRenamed = { worktreeID, from, to in
-      EditWaiters.fileRenamed(worktreeID: worktreeID, from: from, to: to)
-    }
+    // opened closes; the desk says when.
+    files.desk.onFileTabClosed = { tabID, _ in EditWaiters.tabClosed(tabID) }
     // A watched worktree's files moved: refresh in place, no full reload.
     workspace.onWorktreeFilesChanged = { [weak self] id, changed in
       self?.worktreeFilesChanged(id, changed: changed)
@@ -3713,8 +3708,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     /// A directory: the worktree now showing it.
     case worktree(UUID)
     /// A file: the tab's identity — the worktree whose desk holds it, and the path the tab is
-    /// keyed by (relative inside the checkout, absolute for a file no worktree may claim).
-    case file(worktreeID: UUID, tabPath: String)
+    /// keyed by (relative inside the checkout, absolute for a file no worktree may claim) — and
+    /// the tab itself, which is what a caller waits on.
+    case file(worktreeID: UUID, tabPath: String, tabID: UUID)
   }
 
   /// Open `raw` — a directory or a file — against the open worktrees, opening its repository
@@ -3839,10 +3835,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
     workspace.selectedSessionID = session.id
     reload()
     let existing = files.desk.openFilePaths.contains(path)
-    files.desk.openFile(worktree: worktree, path: path, preview: false)
+    guard let tabID = files.desk.openFile(worktree: worktree, path: path, preview: false)
+    else { return nil }
     if existing { files.desk.activeFileContent?.refreshCurrent() }
     files.desk.activeFileContent?.focus()
-    return .file(worktreeID: worktree.id, tabPath: path)
+    return .file(worktreeID: worktree.id, tabPath: path, tabID: tabID)
   }
 
   /// A Markdown file's preview, beside the source tab `show(file:in:)` just opened — the `edit`

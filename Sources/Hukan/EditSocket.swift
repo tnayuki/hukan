@@ -69,8 +69,8 @@ enum EditSocket {
       switch outcome {
       case .opened: answer(fd, "opened")
       case .failed(let message): answer(fd, "error: " + message)
-      case .waiting(let worktreeID, let path):
-        EditWaiters.wait(worktreeID: worktreeID, path: path) { answer(fd, "closed") }
+      case .waiting(let tabID):
+        EditWaiters.wait(tabID: tabID) { answer(fd, "closed") }
       }
     }
   }
