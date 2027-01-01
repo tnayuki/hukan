@@ -83,6 +83,11 @@ final class Workspace {
   var sessionsRegistryWatcher: DirectoryWatcher?
   var codexDiscovery: CodexDiscovery?
   var incomingCodexThreads = Set<String>()
+  /// Claude sessions another window is moving into a checkout of this one. The engine writes its
+  /// registry record, and files the transcript, under the new directory some 10 ms before it
+  /// answers the move, so this window can read either first — and would put up a second row for
+  /// the session about to arrive, held by what is hukan's own engine.
+  var incomingSessions = Set<UUID>()
   private var forkLifts: NSObjectProtocol?
   var onCodexAccountUsage: ((CodexUsage) -> Void)?
   /// XCTest supplies its own CLI fixture when exercising discovery.
@@ -977,6 +982,9 @@ final class Workspace {
   func adoptSession(_ detached: DetachedSession) {
     let session = detached.session
     guard !sessions.contains(where: { $0 === session }) else { return }
+    // One row per conversation: whatever this window read off the disk for it gives way to the
+    // session itself, which is the one with the engine.
+    sessions.removeAll { $0.id == session.id }
     sessions.append(session)
     terminals.append(contentsOf: detached.terminals)
     if detached.archived { archivedSessionIDs.insert(session.id) }

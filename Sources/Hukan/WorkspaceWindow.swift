@@ -3416,13 +3416,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSW
       discardUnusedScratch(target)
       return NSSound.beep()
     }
-    // The receiving window can see Codex's index update before the writer's reply.
-    // Keep its reader from creating another row for the arriving thread.
+    // The receiving window can see the move on disk before the engine's reply: Codex's index, or
+    // Claude Code's registry record and transcript. Keep its readers from creating another row
+    // for the session arriving.
+    let sessionID = session.id
     let threadID = session.codexListingID
-    let destination = threadID == nil ? nil : Self.holdingRepository(target)?.workspace
+    let destination = Self.holdingRepository(target)?.workspace
+    destination?.incomingSessions.insert(sessionID)
     if let threadID { destination?.incomingCodexThreads.insert(threadID) }
     session.moveFolder(to: target.path, trustedDirectory: trustedDirectory) {
       [weak self, weak session, weak destination] change in
+      destination?.incomingSessions.remove(sessionID)
       if let threadID { destination?.incomingCodexThreads.remove(threadID) }
       guard let self, let session else { return }
       // A scratch directory made for this move is kept only by the move, or by the card asking.

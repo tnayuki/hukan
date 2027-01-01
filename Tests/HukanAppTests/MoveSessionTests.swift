@@ -144,6 +144,33 @@ final class MoveSessionTests: XCTestCase {
     XCTAssertFalse(source.workspace.repositories.contains { $0.id == to.path })
   }
 
+  /// The engine's registry record names the new checkout before its answer arrives, so the window
+  /// taking the session can read it first. It puts up no row for a session on its way, and one it
+  /// did put up gives way to the session itself.
+  func testTheHolderKeepsOneRowForAnArrivingSession() throws {
+    let (source, sourceWindow) = try window()
+    defer { sourceWindow.close() }
+    let (holder, holderWindow) = try window()
+    defer { holderWindow.close() }
+    let to = try folder("to")
+    let session = AgentSession(worktreeID: source.workspace.addWorktree(try folder("from")).id)
+    source.workspace.sessions.append(session)
+    holder.workspace.addWorktree(to)
+    let owners = [session.id: ClaudeSessionStore.SessionOwner(pid: getpid(), cwd: to)]
+
+    holder.workspace.incomingSessions.insert(session.id)
+    holder.workspace.adoptRegisteredSessions(owners)
+    XCTAssertNil(holder.workspace.session(id: session.id))
+
+    holder.workspace.incomingSessions.remove(session.id)
+    holder.workspace.adoptRegisteredSessions(owners)
+    XCTAssertNotNil(holder.workspace.session(id: session.id))
+    source.relocate(session, to: to)
+
+    XCTAssertEqual(holder.workspace.sessions.filter { $0.id == session.id }.count, 1)
+    XCTAssertTrue(holder.workspace.selectedSession === session)
+  }
+
   /// Out of scratch: the scratch directory leaves the window with its last session, and goes from
   /// disk when nothing is left in it.
   func testMovingOutOfScratchRetiresItsDirectory() throws {

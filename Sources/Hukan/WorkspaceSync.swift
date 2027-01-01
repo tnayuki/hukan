@@ -54,7 +54,10 @@ extension Workspace {
         // A worktree holding sessions likewise becomes a worktree of its own, which is how
         // it reappears in the rail after a restart without us recording anything.
         let owner = self.worktree(atPath: path) ?? addWorktree(worktree)
-        for entry in found where known[entry.id] != nil || !past.contains(entry.id) {
+        for entry in found
+        where known[entry.id] != nil
+          || (!past.contains(entry.id) && !incomingSessions.contains(entry.id))
+        {
           let session: AgentSession
           if let existing = known.removeValue(forKey: entry.id) {
             // Already live/known — keep its current mode/effort (may hold a live change).
@@ -555,7 +558,8 @@ extension Workspace {
     // a second row for the session it already is.
     let ours = Set(sessions.compactMap(\.enginePID))
     var adopted: [(session: AgentSession, pid: pid_t)] = []
-    for (id, owner) in owners where !known.contains(id) && !ours.contains(owner.pid) {
+    for (id, owner) in owners
+    where !known.contains(id) && !ours.contains(owner.pid) && !incomingSessions.contains(id) {
       // A `claude remote-control` server, and the sessions it spawns for a phone, register here
       // like anything else — but neither is a conversation this window can carry. The server is a
       // server, and a worker's engine is not hukan's to speak to: it cannot be resumed (Claude
