@@ -273,6 +273,13 @@ final class WindowsTemplateBuilder {
       + "/v AutoLogonCount /f",
     "powercfg /change standby-timeout-ac 0 || (echo failed: standby)> %R%",
     "powercfg /change monitor-timeout-ac 0 || (echo failed: monitor)> %R%",
+    // Edge does not update by itself either, nor bring Copilot in with it: gigabytes into every
+    // copy's first minutes. Its updater's policies are read only on a managed machine, so what
+    // starts it is stopped instead. The service is left to be started, for an update by hand.
+    "sc config edgeupdate start= demand || (echo failed: Edge's update service)> %R%",
+    "powershell -NoProfile -Command \"$ErrorActionPreference = 'Stop'; "
+      + "$t = @(Get-ScheduledTask MicrosoftEdgeUpdateTaskMachine*); if (!$t) { exit 1 }; "
+      + "$t | Disable-ScheduledTask\" || (echo failed: Edge's update tasks)> %R%",
     // No notifications, and none of Windows' own suggestions: each would come up over an agent's
     // work and into its screenshots. This account's settings, so they are written as it, and the
     // service that shows toasts reads its own at the next sign-in, which is every copy's first.

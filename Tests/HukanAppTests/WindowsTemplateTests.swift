@@ -131,6 +131,15 @@ final class WindowsTemplateTests: XCTestCase {
     }
   }
 
+  func testTheFirstLogonStopsEdgeUpdatingByItself() {
+    let lines = WindowsTemplateBuilder.setupScript.components(separatedBy: "\r\n")
+    XCTAssertTrue(
+      lines.contains(
+        "sc config edgeupdate start= demand || (echo failed: Edge's update service)> %R%"))
+    let tasks = lines.first { $0.contains("MicrosoftEdgeUpdateTaskMachine*") } ?? ""
+    XCTAssertTrue(tasks.contains("Disable-ScheduledTask\" || (echo failed: "), tasks)
+  }
+
   func testTheBuildIsJudgedByWinPEsRestartAndTheFirstLogonsReport() {
     let problem = WindowsTemplateBuilder.setupProblem
     XCTAssertNotNil(problem(false, "done\r\n"))

@@ -430,9 +430,14 @@ and the reasoning behind it; read the file before changing the area it covers.
   and the Store's apps are not downloaded. Written before the first boot because that boot is
   when Windows first looks for its devices' drivers. Measured again with them, nothing was scanned
   or fetched by itself, though Settings still says it checks daily and shows no "managed by your
-  organization": what it says is not what it does. What is left is the Store's setup acquisition,
-  which installs Windows App Runtime a couple of minutes into each copy's first boot: an app
-  added once, not an update, and so not stopped.
+  organization": what it says is not what it does. **Edge updates itself apart from all that**, and
+  brings Copilot in with it: over 5GB written in the first eight minutes of every copy, the old
+  version kept beside the new. Its updater's own policies are ignored unless the machine is managed
+  (its log says "Machine is not Enterprise Managed"), so what starts it is stopped at the first
+  logon: its two scheduled tasks disabled, its service left to be started on demand — opening Edge's
+  About page still updates it. Measured with them, a copy grew 0.37GB in that time. What is left is
+  the Store's setup acquisition, which installs a few apps and runtimes (Widgets, Start Experiences,
+  Windows App Runtime) a couple of minutes into each copy's first boot, and so is not stopped.
 - **A Windows guest shows no notifications**, every app's toasts included, and Windows is told not
   to offer its own: "finish setting up your device", tips, suggestions and Start's recommendations.
   Each came up over an agent's work and into its screenshots. They are the account's settings, so
