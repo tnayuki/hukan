@@ -449,10 +449,11 @@ and the reasoning behind it; read the file before changing the area it covers.
   not when it runs**: `Vendor/update-windows-catalog.sh` writes the ARM64 consumer image of each
   language into `WindowsCatalog.swift`, so a newer Windows comes with a newer hukan — which costs
   nothing a template notices, since it installs with no network and Windows Update, run by
-  hand, moves it on from there. Microsoft's own catalog link stopped at 24H2, and the newer ones
-  are found through Windows on R's index, which also hosts some of them; so the script takes a
-  catalog only once its Authenticode signature checks out against Microsoft's root, pinned by
-  fingerprint, and the app never asks the index anything. **The ESD comes over plain http**, the only way Microsoft serves
+  hand, moves it on from there. The script asks Microsoft's update service where the newest catalog
+  is, as the Media Creation Tool has since 25H2 — the fixed link it read before stopped at 24H2, and
+  Windows on R's index, used for a while in its place, stayed at 25H2 after 26H2 was out — and takes
+  a catalog only once its Authenticode signature checks out against Microsoft's root, pinned by
+  fingerprint. The app itself never asks that service anything. **The ESD comes over plain http**, the only way Microsoft serves
   it, and is held to the catalog's checksum before anything is made from it; `Info.plist` lets
   that one host through App Transport Security. **The ISO is put back together by wimlib**, a
   dependency of the cask, as Microsoft's tool does it on Windows: Setup's files, WinPE and Setup in

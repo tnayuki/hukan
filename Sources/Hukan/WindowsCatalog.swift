@@ -2,236 +2,235 @@
 // it rather than editing this file.
 
 enum WindowsCatalog {
-  static let build = "26200.6899"
-  static let published = "2025-10-12"
+  static let build = "26300.10251"
   static let images: [WindowsImage] = [
     WindowsImage(
-      language: "ar-sa", languageName: "Arabic (Saudi Arabia)", size: 5_045_215_857,
-      sha256: "61b2a64958c8f6ee8291d8b9fb3a6f2054a498f79d8425edb1bb7f3eae964ba0",
+      language: "ar-sa", languageName: "Arabic (Saudi Arabia)", size: 6_404_823_326,
+      sha256: "718d317583ab6503a5bb588c8a299886cc4dc0e3358687e8f08dc6d822d994b6",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/e5e32742-d821-4fcf-aeb2-09e6671b20b1/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ar-sa.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/de43fd8e-d02d-4b22-be2e-6fa35c8bc643/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ar-sa.esd"
     ),
     WindowsImage(
-      language: "bg-bg", languageName: "Bulgarian (Bulgaria)", size: 4_986_583_818,
-      sha256: "a117980bbffaf49cca0921741142d39d5356e1d667d310911552bc8474c46d08",
+      language: "bg-bg", languageName: "Bulgarian (Bulgaria)", size: 6_359_487_675,
+      sha256: "5f5b5e450b809bab71e480ec162becc0dd5fbd20b5cb843cdf256a39b11bd5eb",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/5c7ed63d-b8e7-407b-8892-2aaa33651d55/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_bg-bg.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/6020fc49-f1bb-44d7-a160-696a42f1f8db/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_bg-bg.esd"
     ),
     WindowsImage(
-      language: "cs-cz", languageName: "Czech (Czechia)", size: 4_986_413_083,
-      sha256: "b54e582961e618c4261b27e3c93f98ec5be02e918a0da7598187a6fe05155bfd",
+      language: "cs-cz", languageName: "Czech (Czechia)", size: 6_340_174_013,
+      sha256: "e974ab13e42a1ede215644d3866fb3496e52dc906269337e0bc3b2af6393d08e",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/d6d8938b-8ed4-4231-b8e4-3e71a41e30f9/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_cs-cz.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/d92b1ee1-4bbe-4281-b9b6-004e64028c81/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_cs-cz.esd"
     ),
     WindowsImage(
-      language: "da-dk", languageName: "Danish (Denmark)", size: 5_013_848_014,
-      sha256: "9a78057c0a1c22e146529f8f6ec486ced8a12d0000fce61b9078a8eda014cf01",
+      language: "da-dk", languageName: "Danish (Denmark)", size: 6_363_946_407,
+      sha256: "644b6a825a7800717342b571386c85e4a134391cc4444e5c7b7fa67a412e4fe5",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/3b9f39fe-7051-41ef-a714-964ab4d7c261/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_da-dk.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/2b229a2d-8590-4570-9c37-612dd706e13d/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_da-dk.esd"
     ),
     WindowsImage(
-      language: "de-de", languageName: "German (Germany)", size: 5_093_537_094,
-      sha256: "8b9fcc59295392e1fd3a3d716431ba2e9d39840cf70d935866fb14ee7d25b4de",
+      language: "de-de", languageName: "German (Germany)", size: 6_469_342_677,
+      sha256: "f3edbd771e9999ba9ad546b6f67d8064c3f1275866fad9bdcbcd770a0b09d082",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/b8b88663-9cea-4462-a14a-ce2bc6f6f0f1/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_de-de.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/a5341bd8-e05a-461c-931a-7191a97b8cff/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_de-de.esd"
     ),
     WindowsImage(
-      language: "el-gr", languageName: "Greek (Greece)", size: 5_000_959_863,
-      sha256: "9f113ae717d004554f3715dba7799815fa74efa3c298364147960365aa608e74",
+      language: "el-gr", languageName: "Greek (Greece)", size: 6_348_614_800,
+      sha256: "3679f751fa27639697ead68949cf6af68187d71e793fec19134c03a791bff684",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/5cf755ef-7764-416e-85b3-669cb296aa84/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_el-gr.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/6b777c2e-8f6f-49e5-b51b-fd6dc07e8a2f/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_el-gr.esd"
     ),
     WindowsImage(
-      language: "en-gb", languageName: "English (United Kingdom)", size: 5_114_818_835,
-      sha256: "1c97d42cc5041fc6d884c1d13963f2f7b2048702b401442c1d659abe291d036d",
+      language: "en-gb", languageName: "English (United Kingdom)", size: 6_451_403_807,
+      sha256: "6a54bef981f2dc67a50a7d67b5cee5d56ba9e7331417aa2c1ae69e078dd82231",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/0a9facfc-6e94-4dc2-a00c-13c78596280e/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-gb.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/365e8f90-b1f6-4d41-9695-e70248408f00/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-gb.esd"
     ),
     WindowsImage(
-      language: "en-us", languageName: "English (United States)", size: 5_115_605_969,
-      sha256: "b1aeb771aae362f542d8a12747be9dae0398d02ef193f020a11171300339fb80",
+      language: "en-us", languageName: "English (United States)", size: 6_439_436_127,
+      sha256: "72a1aa95966f4b077f97a048dcdbdc09166a9bb0b8a43effd384f3976783c77a",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/826e5c00-e4bf-42b9-9419-3bc999053e41/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-us.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/a59019b7-e04b-4a43-8182-4b30dbd9e1f2/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-us.esd"
     ),
     WindowsImage(
-      language: "es-es", languageName: "Spanish (Spain)", size: 5_102_741_154,
-      sha256: "470d0f05c680aa1f2f3898163d1c02436d8d9d28a2f21647d869c98525e2252c",
+      language: "es-es", languageName: "Spanish (Spain)", size: 6_472_373_109,
+      sha256: "ac16534403a3ffd83823090d0eed03b4f7db6ee8ea6d0fe9c90bb344603a97ac",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/fb4a2358-c1f2-426b-97c8-8af4c80b75d7/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_es-es.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/c28d1a93-6df8-48e5-b904-a8d0d7d6aa4f/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_es-es.esd"
     ),
     WindowsImage(
-      language: "es-mx", languageName: "Spanish (Mexico)", size: 5_055_666_084,
-      sha256: "e6e7094f27c9ebc1f44a4d36f03f89af80bdb9b18a8be24958381a2d9f5bcfe9",
+      language: "es-mx", languageName: "Spanish (Mexico)", size: 6_409_078_589,
+      sha256: "4413b18c9dfd83bc9af7ec20b4fa6effd8638383ad5fa1b9fc740da2845058ff",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/1dc56689-d078-42ac-9955-7837ea356f38/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_es-mx.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/15e5e613-7dae-4d39-924d-46ecba6e81b0/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_es-mx.esd"
     ),
     WindowsImage(
-      language: "et-ee", languageName: "Estonian (Estonia)", size: 4_962_440_706,
-      sha256: "415abc7e8fc5e43a8f9404aa8c484199fc830d3c83bc09092f6c1b11eb4d1907",
+      language: "et-ee", languageName: "Estonian (Estonia)", size: 6_295_363_540,
+      sha256: "d5734a4a8c05718a240c14f66cf6e8d893f0ab95600822ca9c6fe7fe46bfc366",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/d4aa2deb-b1e4-4a98-bb29-6e6091d34555/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_et-ee.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/d7ba94ad-4568-4ca8-a928-6279b3cdcadf/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_et-ee.esd"
     ),
     WindowsImage(
-      language: "fi-fi", languageName: "Finnish (Finland)", size: 5_000_178_286,
-      sha256: "58e7f12baf5cfc959e943038db78261024e0f6ffa903557daceb3c23127c5cc2",
+      language: "fi-fi", languageName: "Finnish (Finland)", size: 6_339_713_523,
+      sha256: "6d239036046d29af68816199c304c98d5c5167cb4eafaaa0c349353d16ace510",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/68f2d18d-c53a-4541-aff7-a27230f762e3/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_fi-fi.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/399c9524-a5ae-493b-93db-f7660ec12428/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_fi-fi.esd"
     ),
     WindowsImage(
-      language: "fr-ca", languageName: "French (Canada)", size: 5_054_789_139,
-      sha256: "65e5e508f6e76150ba70e3064fe823a9cae72da330eef076a9d7678e71860891",
+      language: "fr-ca", languageName: "French (Canada)", size: 6_440_433_467,
+      sha256: "7a0ceb02b81bb9622d126911b6f3450a4a44bb20ed3278585f7810f7ce24d06c",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/c893ace1-96f0-4081-8de7-0b97bbdb8bb1/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_fr-ca.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/f4c59866-b199-49b2-92ad-1e4ec4fbe8af/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_fr-ca.esd"
     ),
     WindowsImage(
-      language: "fr-fr", languageName: "French (France)", size: 5_117_106_429,
-      sha256: "89cba707008c368244ea17c0f8ca58d65085a5aac2686dece3e8afb9d2470741",
+      language: "fr-fr", languageName: "French (France)", size: 6_489_542_634,
+      sha256: "a5df3a17177b51e7448dd14daa98b5a2e471bd10355f49e9c50106ebb4e72323",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/b1d006d9-3e48-414c-a87f-092ee3955d68/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_fr-fr.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/5957d0b6-ace4-4fb7-91d8-030be41ec3dc/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_fr-fr.esd"
     ),
     WindowsImage(
-      language: "he-il", languageName: "Hebrew (Israel)", size: 5_012_757_018,
-      sha256: "54f930b348562de444a02f295c68b8f4a39ed0b38e1a3f3cd5a0e3d548a885f1",
+      language: "he-il", languageName: "Hebrew (Israel)", size: 6_426_885_513,
+      sha256: "0af01fd06368345011b00e2a11da30e66b72ae026fe955e2dccc58df645ab39c",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/6cc6b80a-9f61-4689-afe3-2aae53910f42/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_he-il.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/c7790f0e-9dda-4a94-b704-d19e4c703d77/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_he-il.esd"
     ),
     WindowsImage(
-      language: "hr-hr", languageName: "Croatian (Croatia)", size: 4_961_183_156,
-      sha256: "c9037c176c79c3e96af19f702a7b55502d124fdf82ea4c3f7c47da071fa9eac2",
+      language: "hr-hr", languageName: "Croatian (Croatia)", size: 6_287_583_521,
+      sha256: "e2b19568fb1e1c39bd6571e5e10e617a5a3941910c846bc44a689cba36a19db4",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/8c0a5ad0-76c2-4bcd-ac29-6bf7938e7822/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_hr-hr.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/1f65d307-ad8e-4bdf-b8cc-f3e227e00d86/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_hr-hr.esd"
     ),
     WindowsImage(
-      language: "hu-hu", languageName: "Hungarian (Hungary)", size: 4_981_537_380,
-      sha256: "d2a77289050addbbc412d2591f9552fbe46d4e3fb293bc0112c35bc9bbf26f41",
+      language: "hu-hu", languageName: "Hungarian (Hungary)", size: 6_335_163_829,
+      sha256: "fab539e3c148820483f03ceef3afb462c7c30bf72e67d37e9883f4daf843fdb2",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/ec296750-47c1-4a08-8fa1-226bff05f8f3/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_hu-hu.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/46ada859-e032-44b9-b073-0faf235adb70/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_hu-hu.esd"
     ),
     WindowsImage(
-      language: "it-it", languageName: "Italian (Italy)", size: 5_038_019_862,
-      sha256: "dbaeabd3f1067ab8227abe146fc5f459ed8aa24a8e994ea9e7aba52f92861067",
+      language: "it-it", languageName: "Italian (Italy)", size: 6_374_838_915,
+      sha256: "5ec780825ed3d7b1380c446d849beb4ace7f30486cdb645ff1c678322e99c582",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/9e9839be-65bf-4970-8db0-c626465c25d5/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_it-it.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/b493fa05-4ff4-48d3-8b3c-c64d9caabaf0/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_it-it.esd"
     ),
     WindowsImage(
-      language: "ja-jp", languageName: "Japanese (Japan)", size: 5_211_700_452,
-      sha256: "e6d64e623976024db7b28e3900bca004de0c1d1847c0dccff40e5432c6bb7010",
+      language: "ja-jp", languageName: "Japanese (Japan)", size: 6_563_094_951,
+      sha256: "03da463568f6b75b148de76ea78956222dcb8ad4bffd6c3e7d9118537a699f95",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/5be2e479-fb2f-479f-af36-a9dbeaa48214/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ja-jp.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/bafa0a96-ff13-47cd-bc61-bae4222b259c/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ja-jp.esd"
     ),
     WindowsImage(
-      language: "ko-kr", languageName: "Korean (Korea)", size: 5_055_713_473,
-      sha256: "7009c844b8f622fdfd13be3d17c589ccc75eb8ff3d172ffdb366794e301437df",
+      language: "ko-kr", languageName: "Korean (Korea)", size: 6_378_238_619,
+      sha256: "23a47a31e87698c77409a1d4f1fa5d564be7099dc898ad6e6e3cd630301ae62c",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/735c3187-59f1-4c99-bf1c-dabbf74351e4/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ko-kr.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/9c068c8a-3956-42f8-a3cd-fdcab3b80e42/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ko-kr.esd"
     ),
     WindowsImage(
-      language: "lt-lt", languageName: "Lithuanian (Lithuania)", size: 4_955_333_356,
-      sha256: "cd0ab0c5bbb3a7490d674089a60c8e8d6c2e0018bdef7542f21b3c331719ed7c",
+      language: "lt-lt", languageName: "Lithuanian (Lithuania)", size: 6_297_750_319,
+      sha256: "59e0107e148e4e84dcac75f97de441ebff63e9393856bdfd566c33e07a42a342",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/c0be9078-5f42-46b7-ae6b-b02a3e7c24eb/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_lt-lt.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/b69f81fd-61c0-4128-ac0e-9469be745b63/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_lt-lt.esd"
     ),
     WindowsImage(
-      language: "lv-lv", languageName: "Latvian (Latvia)", size: 4_952_402_593,
-      sha256: "95e4d3ab703649f6c98d166f3bafd2342ffee9abf3b6148ead4abf6b3fe06c99",
+      language: "lv-lv", languageName: "Latvian (Latvia)", size: 6_302_811_851,
+      sha256: "7f83ef74c688d2f46f3f3c37784e5de7ea9ee124405bb19e8f5de9fb36425ffe",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/ce644b26-ab8e-4014-9fdf-8e9a69da3a34/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_lv-lv.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/c62289e0-c7c8-4160-b3cc-3bb46e0beff7/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_lv-lv.esd"
     ),
     WindowsImage(
-      language: "nb-no", languageName: "Norwegian Bokmål (Norway)", size: 4_992_778_331,
-      sha256: "4a54c731b3c5ac2dd766b50b4f1aab957d76c69e3227abf73d8082fd380f17e4",
+      language: "nb-no", languageName: "Norwegian Bokmål (Norway)", size: 6_322_365_969,
+      sha256: "ece02273658b33e0f87b7e7430b91c55d3d728649ef4566437208b8486fbeac2",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/e95bcb21-b181-4a3f-8b7a-1d0f75396736/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_nb-no.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/351a3cd1-5e98-4765-9f57-7f169b2a4e94/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_nb-no.esd"
     ),
     WindowsImage(
-      language: "nl-nl", languageName: "Dutch (Netherlands)", size: 4_993_951_090,
-      sha256: "cae16e110d48b1db8ff071f551ec9d0d80cbac5dbb4dc57eaa0365a0bc4b5b29",
+      language: "nl-nl", languageName: "Dutch (Netherlands)", size: 6_336_109_980,
+      sha256: "cfc6595e4ca10a4e924056151dc30236b07361fc2a5505eb24ec4515656740b8",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/a3df2525-1e54-48d8-94c9-8332b66efaef/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_nl-nl.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/221af3d8-60f4-4b57-ab72-0d2ac96f2302/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_nl-nl.esd"
     ),
     WindowsImage(
-      language: "pl-pl", languageName: "Polish (Poland)", size: 5_008_390_706,
-      sha256: "a866f3f488bea290f37ad0a0a58b63da11f4aa69c12b8c85ea55b81b04784218",
+      language: "pl-pl", languageName: "Polish (Poland)", size: 6_369_858_361,
+      sha256: "65fbe204df1e8ae1a985dc5d989757803cbfbac5c073ada3e1bf1a1a7d8c23c4",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/ea234c7e-2775-4d12-aede-f8c8e972d194/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_pl-pl.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/1cfacdf1-461a-46dc-85e5-3525163417a0/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_pl-pl.esd"
     ),
     WindowsImage(
-      language: "pt-br", languageName: "Portuguese (Brazil)", size: 5_058_414_244,
-      sha256: "c4817cabd9be4c0abfeed45cf04bf52eb76504352fc56e2ca14f35c019e4ea72",
+      language: "pt-br", languageName: "Portuguese (Brazil)", size: 6_418_435_708,
+      sha256: "703d180e7926c5f8925437f409908ed5168343c4369187a2a384d568e7796f4b",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/8723585a-b4aa-4e40-8102-a76fe66cfa27/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_pt-br.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/a88db6c5-2f70-4f5e-8d0f-ac2d045622e4/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_pt-br.esd"
     ),
     WindowsImage(
-      language: "pt-pt", languageName: "Portuguese (Portugal)", size: 5_025_070_200,
-      sha256: "8ca3e98d995223ed43a8630bfed19079e50694a65b992cfd96eed851c22c4989",
+      language: "pt-pt", languageName: "Portuguese (Portugal)", size: 6_387_098_261,
+      sha256: "02d9185d47f327ed6da8d37309aefe7509c323a3089a2aef591f68f66b148551",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/8f78a507-ca32-45ca-b8b4-c369b89589f3/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_pt-pt.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/47262f08-bb1e-445b-80a7-3974bf412f85/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_pt-pt.esd"
     ),
     WindowsImage(
-      language: "ro-ro", languageName: "Romanian (Romania)", size: 4_957_550_895,
-      sha256: "4dcea8afad1e944dd23dc5ca097199cd2247e9d589999c032be8c60e65c78745",
+      language: "ro-ro", languageName: "Romanian (Romania)", size: 6_292_128_484,
+      sha256: "33364f7b034f7ea403fd6fd42314ff755196d8c352dfa008063e2d08ce4857be",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/effc646d-83f7-4d34-9281-23aaf7cf4494/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ro-ro.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/bad3e093-79e6-4e07-bb73-f28bc27b1e5f/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ro-ro.esd"
     ),
     WindowsImage(
-      language: "ru-ru", languageName: "Russian (Russia)", size: 5_090_027_198,
-      sha256: "5315f149ae01548cdb1d28897d70495dac8be3ef0adcc7d38e36a1dfa679aa65",
+      language: "ru-ru", languageName: "Russian (Russia)", size: 6_404_653_397,
+      sha256: "d9d61be7bc21bfd3150a61bbbaf0207acd4320783191d7ae966bb611f0c8cee4",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/a52cc113-7ec1-42dc-880c-080305989d55/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ru-ru.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/be2c279f-ab4e-424e-8e25-4267630d575b/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_ru-ru.esd"
     ),
     WindowsImage(
-      language: "sk-sk", languageName: "Slovak (Slovakia)", size: 4_975_656_826,
-      sha256: "e499fcfd029fdd7387eddd592b5d739bf06b62c5d8c30969f647df01e732cd57",
+      language: "sk-sk", languageName: "Slovak (Slovakia)", size: 6_305_834_444,
+      sha256: "2c2d8acf9ec0bd8ea61efe744a629d3b5c0bb8c6fd7776a4201206d65d35217c",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/c17a380e-b6da-43df-9055-b345f5952a21/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_sk-sk.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/1848ef27-b5cf-4505-94fa-34068515395f/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_sk-sk.esd"
     ),
     WindowsImage(
-      language: "sl-si", languageName: "Slovenian (Slovenia)", size: 4_965_771_753,
-      sha256: "aa05f4bbd7f201281a9101df69e30a7d56ac52c0eed83fc59c2a44be0a9e8b94",
+      language: "sl-si", languageName: "Slovenian (Slovenia)", size: 6_311_788_149,
+      sha256: "f12edca5968227ddf7bf344a53f5e110eb3ed498c1ce4b75e9a3489cdb110512",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/07a1ed29-b410-4d70-b77e-302736e3ea3f/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_sl-si.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/93ba4d6f-28ac-4669-b91f-e1ba8fe98ee8/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_sl-si.esd"
     ),
     WindowsImage(
-      language: "sr-latn-rs", languageName: "Serbian (Latin, Serbia)", size: 4_992_459_700,
-      sha256: "5ee085a5d2b16d887ced80ddaf887d725ac68ec7b4e397119bbdff1247235041",
+      language: "sr-latn-rs", languageName: "Serbian (Latin, Serbia)", size: 6_315_984_156,
+      sha256: "752645516208a466d1712ea3a07c26beffeced446b88d863642986e35f0a574d",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/9ea5335c-b6b3-4713-ba22-18eaa920c75a/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_sr-latn-rs.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/4cf1c33f-d171-4b74-a0ff-8e6893794581/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_sr-latn-rs.esd"
     ),
     WindowsImage(
-      language: "sv-se", languageName: "Swedish (Sweden)", size: 4_986_286_809,
-      sha256: "b60ed6d9fc6629b7c86f085acd76f26cf72de42f26b137a5508e45b57b552f0a",
+      language: "sv-se", languageName: "Swedish (Sweden)", size: 6_324_103_023,
+      sha256: "350c8467682273401339f28866bea5e59da8d4413ede0bbe322298f141d0fb57",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/ded10536-ad1f-4ef8-adfa-1658a588e68f/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_sv-se.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/071cb758-1b10-4b37-ad5d-b22a50f25bf9/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_sv-se.esd"
     ),
     WindowsImage(
-      language: "th-th", languageName: "Thai (Thailand)", size: 5_022_899_592,
-      sha256: "c74e5cef6619c4b0f5a4b32545a923ef8d5653399458c2a706f42db5f0b5db78",
+      language: "th-th", languageName: "Thai (Thailand)", size: 6_351_661_769,
+      sha256: "f66209077f76c5a3bc8bffffb0e2a4bf5f677ef52e0ff93580c6ebbe1fd63bd0",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/46fccb46-40b5-4f84-a2a9-4c84cf2f5e6d/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_th-th.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/2a1acf89-fc64-4fcf-a79d-6752d9fc0dd5/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_th-th.esd"
     ),
     WindowsImage(
-      language: "tr-tr", languageName: "Turkish (Türkiye)", size: 5_021_662_971,
-      sha256: "b5144e131a1657d37ad80f993189d5a640289c0028add66d11827e99accb7e82",
+      language: "tr-tr", languageName: "Turkish (Türkiye)", size: 6_351_591_531,
+      sha256: "a89b36e5f53dbf3a81fa53f565be3b677870065ec876894d2a651bdb7cfe4896",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/912b6ce6-5222-424a-a972-1829f4fefa86/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_tr-tr.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/79dc69d6-8580-4965-b023-f091077d6696/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_tr-tr.esd"
     ),
     WindowsImage(
-      language: "uk-ua", languageName: "Ukrainian (Ukraine)", size: 5_018_808_572,
-      sha256: "e6c7590a779d976746b57954e7c2c796e8ba8f456eb467aea315cb1d747d25c5",
+      language: "uk-ua", languageName: "Ukrainian (Ukraine)", size: 6_338_432_100,
+      sha256: "eaa6eeb71b622603cbf01f8aa12fe6e94c74a848b26137a08ce9ca955300adb3",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/276ca234-1762-466a-868c-d155c51bd8e6/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_uk-ua.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/9d89dfaf-70d5-461e-b036-18877d0acb77/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_uk-ua.esd"
     ),
     WindowsImage(
-      language: "zh-cn", languageName: "Chinese (China)", size: 5_314_477_979,
-      sha256: "efb5714d8ddefc1cccfa3209db1bfae5e35d0abd18964ab4f15c7264f4418ca8",
+      language: "zh-cn", languageName: "Chinese (China)", size: 6_661_209_114,
+      sha256: "b67c917daca0104ec1c01e35048f569026539d7f4ed082997d9200b7b055a795",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/1f152ab3-f6c6-4303-a699-e1ed8ab24f49/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_zh-cn.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/46ffa33a-ee7f-4ca7-83c8-1505e8816c76/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_zh-cn.esd"
     ),
     WindowsImage(
-      language: "zh-tw", languageName: "Chinese (Taiwan)", size: 5_227_040_801,
-      sha256: "4ec4e65888325231408744cdc9be68eff545a246d0c3fb2f4e4ad9a5e8ac21e9",
+      language: "zh-tw", languageName: "Chinese (Taiwan)", size: 6_558_194_981,
+      sha256: "982b22a43059c6800b8026e8b1ca1942b3a97663843d2fab0ee23151b690e757",
       address:
-        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/d423af40-c89f-4a2c-9204-b84250ecc595/26200.6899.251011-1532.25h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_zh-tw.esd"
+        "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/b5ffe614-0f60-46e5-9374-e6ebfe4873c2/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_zh-tw.esd"
     ),
   ]
 }

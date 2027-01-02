@@ -47,7 +47,8 @@ final class WindowsTemplateTests: XCTestCase {
   func testABuildIsNamedByItsRelease() {
     XCTAssertEqual(WindowsTemplateBuilder.title(ofBuild: "26100.4349"), "Windows 11 24H2")
     XCTAssertEqual(WindowsTemplateBuilder.title(ofBuild: "26200.6899"), "Windows 11 25H2")
-    XCTAssertEqual(WindowsTemplateBuilder.title(ofBuild: "26300.1"), "Windows 11 (26300.1)")
+    XCTAssertEqual(WindowsTemplateBuilder.title(ofBuild: "26300.10251"), "Windows 11 26H2")
+    XCTAssertEqual(WindowsTemplateBuilder.title(ofBuild: "99999.1"), "Windows 11 (99999.1)")
   }
 
   func testLanguageComesOnlyFromAvailableUILanguagesSection() throws {

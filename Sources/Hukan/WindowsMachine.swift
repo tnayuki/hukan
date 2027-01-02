@@ -348,11 +348,13 @@ final class WindowsTemplateBuilder {
     }
   }
 
-  /// What a Windows 11 build is called, `Windows 11 25H2` for `26200.6899`: a build number is
-  /// all Microsoft's catalog gives, never the `25H2` people call it by, so a release this table
+  /// What a Windows 11 build is called, `Windows 11 26H2` for `26300.10251`: a build number is
+  /// all Microsoft's catalog gives, never the `26H2` people call it by, so a release this table
   /// has not heard of is named by its build instead.
   static func title(ofBuild build: String) -> String {
-    let releases = [22000: "21H2", 22621: "22H2", 22631: "23H2", 26100: "24H2", 26200: "25H2"]
+    let releases = [
+      22000: "21H2", 22621: "22H2", 22631: "23H2", 26100: "24H2", 26200: "25H2", 26300: "26H2",
+    ]
     let major = build.split(separator: ".").first.flatMap { Int($0) }
     return major.flatMap { releases[$0] }.map { "Windows 11 \($0)" } ?? "Windows 11 (\(build))"
   }
